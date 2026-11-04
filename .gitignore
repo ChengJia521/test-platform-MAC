@@ -21,3 +21,7 @@ screenshots/
 *.log
 logs/
 data/ui_env.json
+
+data/projects/
+data/kb/
+docs/archive/
