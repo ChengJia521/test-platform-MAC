@@ -17,3 +17,7 @@ runs/
 .venv.windows.bak/
 data/locator_fail_*.json
 screenshots/
+.tmp*/
+*.log
+logs/
+data/ui_env.json
