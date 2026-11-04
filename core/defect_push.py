@@ -26,6 +26,7 @@ import json
 import os
 import re
 import urllib.request
+from core import ca_trust as _ca_trust  # macOS 根证书
 
 from core.ui import defect_draft as _dd
 

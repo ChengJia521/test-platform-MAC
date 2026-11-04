@@ -15,6 +15,7 @@ import re
 import time
 import urllib.error
 import urllib.request
+from core import ca_trust as _ca_trust  # macOS 根证书
 
 from core import model_breaker, model_config, usage_log  # noqa: F401
 
