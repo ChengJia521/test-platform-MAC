@@ -38,6 +38,8 @@ import web.case_jobs as case_jobs  # noqa: E402
 # 追问闭环（2026-11-04）：台账（未闭环问题唯一权威存储）+ 追问文档读写。
 import web.question_store as question_store  # noqa: E402
 import web.questions_doc as questions_doc  # noqa: E402
+# 需求对齐（生成前置确认，2026-11-05）：提纲/编辑页与注入都在 web/align_views。
+import web.align_views as align_views  # noqa: E402
 # UI 执行的异步化：pytest 放后台线程 + 子进程跑，页面轮询真实进度。
 import web.exec_jobs as exec_jobs  # noqa: E402
 # 静态外观（赛博风 CSS）单独放 assets：视图函数改起来不用在 4000 行里翻样式。
@@ -337,7 +339,8 @@ placeholder="选填：不测的范围、特殊环境、已知缺陷等"></label>
 <div class="bar"><span class="hint">其他生成方式：</span>
 <button class="btn sm gray" type="button" disabled title="即将支持">缺陷补回归用例 · 即将支持</button>
 <button class="btn sm gray" type="button" disabled title="即将支持">存量回归/冒烟 · 即将支持</button>
-{_questions_entry_html(project)}</div>
+{_questions_entry_html(project)}
+{align_views.align_entry_html(project)}</div>
 <button class="btn green" type="submit">生成测试用例</button>
 <a class="btn gray" href="/cases?step=1&project={urllib.parse.quote(project)}">上一步</a>
 </form>
@@ -3760,9 +3763,11 @@ def view_api_run(form):
     ch = _chapters().get(chapter_key, {})
     cols = ["用例编号", "模块", "用例标题", "前置条件", "测试步骤", "预期结果",
             "请求方法", "请求路径", "预期状态码"]
+    from core.generator import align as _al
     _sys, _user = build_prompt(
         chapter_key + " " + ch.get("title", ""), ch.get("text", ""), [], [], cols, {},
-        count, rules=feedback_rules(chapter_key, project=project),
+        count, grill=_al.load(project) or None,
+        rules=feedback_rules(chapter_key, project=project),
         glossary=load_glossary())
     prompt = (_sys, _user)
     res = generate(prompt)

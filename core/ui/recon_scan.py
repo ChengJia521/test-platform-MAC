@@ -21,8 +21,8 @@ from core.ui import recon_entries as entries_mod
 from core.ui import selectors
 from core.ui.locator_blocks import LOCATOR_HELPERS
 from core.ui.recon_panel import (  # noqa: F401  （面板采集拆到 recon_panel）
-    MAX_PANELS, _CLEAR_MARK_JS, _mark_vis, close_panel, panel_triggers,
-    wait_panel)
+    MAX_PANELS, _CLEAR_MARK_JS, _POPUP_NAMES_JS, _mark_vis, close_panel,
+    panel_triggers, wait_panel)
 
 IDLE_TIMEOUT = 8000     # networkidle 上限：长轮询页面永远不 idle，超时要继续往下走
 NAV_TIMEOUT = 60000
@@ -172,7 +172,11 @@ def scan_page(page, project: str, path: str, url: str) -> dict:
         pass
     panels = 0
     panel_states: list[str] = []
-    for it in panel_triggers(merged, settled_entries.get("tabs")):
+    try:
+        popup_names = page.evaluate(_POPUP_NAMES_JS) or []   # aria 展开器名字
+    except Exception:                              # noqa: BLE001  取不到就退回纯词表法
+        popup_names = []
+    for it in panel_triggers(merged, settled_entries.get("tabs"), popup_names):
         name = it["name"]
         if panels >= MAX_PANELS:
             skipped.append({"name": name, "reason": f"超过单页面板上限（{MAX_PANELS}）"})

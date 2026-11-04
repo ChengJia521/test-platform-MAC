@@ -18,7 +18,8 @@ from core.agents.case_agent.graph import (DEFAULT_MAX_ITERATIONS, build_agent,
 
 def _instruction(requirement: str, project: str, kind: str,
                  lesson: str = "", facts: str = "", diff: str = "",
-                 env_facts: str = "", library: str = "") -> str:
+                 env_facts: str = "", library: str = "",
+                 align: str = "") -> str:
     """首轮 user 消息：把归档位置一起交给模型，省得它猜。
 
     lesson 是本项目历史打回口径（`core.generator.lesson_inject`）。放这一层而不是
@@ -31,6 +32,8 @@ def _instruction(requirement: str, project: str, kind: str,
     侦察拿不到的三类环境事实，未配置时是空串。
     library 同理（`core.generator.case_library`）：同场景的全绿历史用例，只做
     写法参考；库里没有相关条目时是空串。
+    align 同理（`core.generator.align`）：生成前人确认过的范围/核心/通过标准，
+    没对齐时是空串。
     """
     head = (f"请为下面的需求生成测试用例。归档要求：project=「{project}」，"
             f"kind=「{kind}」。\n\n")
@@ -44,6 +47,8 @@ def _instruction(requirement: str, project: str, kind: str,
         head += env_facts + "\n"
     if diff:
         head += diff + "\n"
+    if align:
+        head += align + "\n"
     return head + f"需求原文：\n{requirement}"
 
 
@@ -123,10 +128,16 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
     if env_facts:
         log_lines.append(f"[环境档案] 已注入 {_ep.summary(project)}，"
                          "前置条件与权限场景可直接引用")
+    # 需求对齐结论（生成前人确认的范围/核心/通过标准，core.generator.align）：
+    # 没填就是空串，提示词逐字不变——与 lesson/facts 同一条缓存纪律。
+    from core.generator import align as _al
+    align = _al.facts(project)
+    if align:
+        log_lines.append(f"[需求对齐] {_al.summary(project)}")
     state = {
         "messages": [("user", _instruction(
             requirement, project, kind, lesson, facts,
-            _diff_facts(diff_text), env_facts, library))],
+            _diff_facts(diff_text), env_facts, library, align))],
         "project": project,
         "requirement": requirement,
         "existing_cases": list(existing_cases or []),

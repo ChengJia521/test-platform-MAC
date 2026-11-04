@@ -382,6 +382,36 @@ def test_panel_triggers_pick_buttons_with_words():
     assert [t["name"] for t in ts] == ["查询", "批量导入"]
 
 
+def test_panel_triggers_popup_names_adds_structural():
+    """结构法补收：名字不含触发词、但页面标了 aria 展开器的按钮也要当入口。"""
+    from core.ui import recon_scan as rs
+    table = {"展开筛选": {"role": "button", "name": "展开筛选"},
+             "提交表单": {"role": "button", "name": "提交表单"}}
+    assert [t["name"] for t in rs.panel_triggers(table, [], ["展开筛选"])] \
+        == ["展开筛选"]
+    # 不传 popup_names 必须逐字旧行为（向后兼容，其他调用方不受影响）
+    assert rs.panel_triggers(table, []) == []
+    # 单字噪音名不采信（2026-11-05 OpenTiny 实测：站点导航按钮就叫「down」）
+    assert rs.panel_triggers(table, [], ["d"]) == []
+
+
+def test_popup_names_js_selector_is_plain_css():
+    """querySelectorAll 参数必须是纯 CSS：分段带引号是非法选择器，真实页面必抛。
+
+    2026-11-05 的教训：把 `[role=button][aria-expanded]` 用单引号包住拼进去，
+    evaluate 当场 SyntaxError，被 except 吞成「没有结构开关」——结构补收静默
+    失效，而假 table 单测全绿完全看不出。静态锁死：选择器串里不许有引号。
+    """
+    import re
+    from core.ui.recon_panel import _POPUP_NAMES_JS
+    m = re.search(r'querySelectorAll\("(.*?)"\)', _POPUP_NAMES_JS, re.S)
+    assert m, "选择器不是 querySelectorAll(\"...\") 的拼接形式"
+    sel = m.group(1)
+    assert "'" not in sel and '"' not in sel
+    for part in sel.split(","):
+        assert part.strip().startswith(("button", "[role", "summary")), part
+
+
 # ------------------------------------------------ 本轮批量修复（2026-10-27 晚）
 def test_dyn_id_only_never_enters_table():
     """仅有 uView 动态 id 的元素：不进表、留痕到 dropped（生成时只能落 TODO）。"""

@@ -78,9 +78,27 @@ def _mark_vis(page) -> int:
         return -1
 
 
-def panel_triggers(table: dict, tabs) -> list[dict]:
-    """从已采集的表里挑「可能打开面板」的按钮：含触发词的 button，同名只一次。"""
+# 结构展开器名字采集：DOM 上 aria-haspopup / aria-expanded / summary 类元素。
+# 这类元素语义就是「展开更多」，天然排除提交/删除类写操作，比按名字猜更安全。
+_POPUP_NAMES_JS = (
+    '() => Array.from(document.querySelectorAll('
+    '"button[aria-haspopup],button[aria-expanded],'
+    '[role=button][aria-haspopup],[role=button][aria-expanded],summary"))'
+    ".map(e => (e.getAttribute('aria-label')||e.title||e.textContent||'').trim())"
+    ".filter(Boolean)")
+
+
+def panel_triggers(table: dict, tabs, popup_names=None) -> list[dict]:
+    """从已采集的表里挑「可能打开面板」的按钮：含触发词的 button，同名只一次。
+
+    popup_names：调用方现场 eval `_POPUP_NAMES_JS` 传入的「aria 展开器」名字集合。
+    名字不含触发词、但结构上是展开器的按钮也收——「展开筛选」这类纯 aria 开关
+    光靠 PANEL_WORDS 必漏（2026-11-05 ego 对照实验用平台自己的 panel_triggers
+    实测：词表法只认出「批量设置」，漏掉了带 aria-haspopup 的那个开关，
+    藏进面板的字段就采不到）。不传 → 行为与旧版逐字一致（向后兼容）。
+    """
     tab_names = {str(t.get("name") or "") for t in tabs or []}
+    pops = [str(p).strip() for p in (popup_names or []) if len(str(p).strip()) >= 2]
     out, seen = [], set()
     for key, e in selectors.entries_of(table).items():
         name = str(e.get("name") or key).strip()
@@ -91,7 +109,8 @@ def panel_triggers(table: dict, tabs) -> list[dict]:
             continue               # 文件选择入口不是面板开关（点了只会要文件）
         if str(e.get("context") or "").endswith(selectors.PANEL_SUFFIX):
             continue                       # 已在某个弹层里的按钮，不再当面板入口
-        if not any(w in name for w in PANEL_WORDS):
+        if not any(w in name for w in PANEL_WORDS) and \
+                not any(p == name or p in name or name in p for p in pops):
             continue
         seen.add(name)
         out.append({"name": name, "role": "button"})
