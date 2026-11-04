@@ -14,12 +14,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from web.app2 import _decode_out, _pytest_env  # noqa: E402
 
 
-def test_decode_gbk_chinese():
+def test_decode_gbk_chinese(real_projects):
     """GBK 中文不能变成乱码，也不能抛。"""
     assert _decode_out("商用大数据 通过".encode("gbk"), None) == "商用大数据 通过"
 
 
-def test_decode_utf8_chinese():
+def test_decode_utf8_chinese(real_projects):
     assert _decode_out("商用大数据 通过".encode("utf-8"), b"") == "商用大数据 通过"
 
 

@@ -45,7 +45,7 @@ def _lines(mod) -> int:
 
 # ------------------------------------------------- ① 显隐开关是 switch 不是 checkbox
 
-def test_visibility_toggle_uses_switch_role():
+def test_visibility_toggle_uses_switch_role(real_projects):
     """「勾选N辆车的显隐开关」→ 逐个点 `div.u-switch`，不碰 checkbox。
 
     probe_stage9 真机：结果列表页 6 辆车时 `div.u-switch`=6 且全可见，
@@ -99,7 +99,7 @@ def test_plain_checkbox_still_uses_checkbox():
 
 # --------------------------------------------- ② 未通过列表：两列断言（行号 + 原因）
 
-def test_not_passed_row_uses_two_column_assertion():
+def test_not_passed_row_uses_two_column_assertion(real_projects):
     """「该行显示行号3、…、校验失败原因「车牌号为空」」→ `_expect_row`，不是连句断言。"""
     code, kind, _note = am.one(
         "3、该行显示行号3、车牌号为空、车牌颜色蓝色、校验失败原因「车牌号为空」；【开始查询】仍可点击",
@@ -109,7 +109,7 @@ def test_not_passed_row_uses_two_column_assertion():
     assert "行号3" not in code
 
 
-def test_expect_row_helper_asserts_header_and_cell():
+def test_expect_row_helper_asserts_header_and_cell(real_projects):
     """helper 断的是「表头有行号列 + 该原因的行 + 行号单元格」，不是正文连句。
 
     真机表头：行号 / 车牌号 / 车牌颜色 / (时间列) / 校验失败原因（probe_stage9_bad）。
@@ -138,7 +138,7 @@ def test_expect_row_helper_asserts_header_and_cell():
     assert '[role="row"]' in h and '[role="cell"]' in h
 
 
-def test_track_count_assertion_has_no_page_text():
+def test_track_count_assertion_has_no_page_text(real_projects):
     """「地图同时显示2条轨迹」不能断页面正文——页面上没有这句文案。
 
     真机 run 20261029-201017 test_04/05 实测正文只有「历史轨迹结果列表 全选 · 共 6 辆」，
@@ -193,7 +193,7 @@ def test_batch_prelude_builds_golden_path(real_projects):
     assert "_data_dir()" in body            # 生成器要据此补发 _data_dir helper
 
 
-def test_batch_prelude_not_added_when_case_navigates():
+def test_batch_prelude_not_added_when_case_navigates(real_projects):
     """用例自己写了上传/查询（#78 这种全流程用例）→ 不补前置，别重复跑一遍。"""
     case = {"用例标题": "【正向】结果反馈页点击【查看结果】逐条选中成功车辆轨迹上图",
             "前置条件": "1. 批量历史轨迹查询结果中含查询成功车辆5辆",

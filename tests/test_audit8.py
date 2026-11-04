@@ -195,7 +195,7 @@ def test_drop_ungrounded_only_touches_prompt_context():
     assert "查询成功" in out[1]["预期结果"]      # 不是提示语境，不碰
 
 
-def test_drop_ungrounded_keeps_real_text():
+def test_drop_ungrounded_keeps_real_text(real_projects):
     """实测文案库里有的提示语必须保留——降级它等于把证据扔掉。"""
     from core.generator import fact_fill
 

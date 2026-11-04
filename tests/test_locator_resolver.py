@@ -118,7 +118,7 @@ def ns():
     out["_LOC_TRACE"].clear()
 
 
-def test_load_kb_patches_reads_project_section(tmp_path):
+def test_load_kb_patches_reads_project_section(tmp_path, real_projects):
     folder = tmp_path / "data" / "kb"
     folder.mkdir(parents=True)
     kb = folder / "heal_kb.json"

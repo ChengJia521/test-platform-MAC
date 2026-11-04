@@ -195,7 +195,7 @@ def test_tool_is_registered():
     assert "page_fields" in names
 
 
-def test_prompt_mentions_page_fields_guidance():
+def test_prompt_mentions_page_fields_guidance(real_projects):
     from core.agents.case_agent.prompt import SYSTEM_PROMPT
     assert "page_fields" in SYSTEM_PROMPT
     # 冲突时以文档为准这条不能少，否则模型会拿界面覆盖需求口径

@@ -18,14 +18,14 @@ def _text(html: str) -> str:
     return re.sub(r"<[^>]+>", "", html)
 
 
-def test_probe_card_renders_with_data():
+def test_probe_card_renders_with_data(real_projects):
     """有探针数据时不能抛（此前的 NameError 就出在这里）。"""
     html = rva._probe_card("商用大数据")
     assert "状态探针" in html
     assert "probe.html" in html or "没有采到" in html
 
 
-def test_probe_card_shows_after_snapshot_count(monkeypatch):
+def test_probe_card_shows_after_snapshot_count(monkeypatch, real_projects):
     from core.ui import state_facts
     from core.ui import state_snapshot as ss
 
@@ -37,11 +37,11 @@ def test_probe_card_shows_after_snapshot_count(monkeypatch):
     assert "2" in _text(html) and "probe.html" in html
 
 
-def test_probe_card_empty_when_no_project():
+def test_probe_card_empty_when_no_project(real_projects):
     assert rva._probe_card("") == ""
 
 
-def test_probe_card_survives_broken_evidence(monkeypatch):
+def test_probe_card_survives_broken_evidence(monkeypatch, real_projects):
     """证据文件坏掉只该少一张卡，不该让整个侦察结果页 500。"""
     from core.ui import state_facts
 

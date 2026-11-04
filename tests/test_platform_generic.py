@@ -97,7 +97,7 @@ def test_migrate_copies_legacy_into_config_and_is_idempotent(tmp_path,
     assert pc.migrate(name, ["plates.json"]) == []              # 幂等
 
 
-def test_real_project_configs_land_in_config_dir():
+def test_real_project_configs_land_in_config_dir(real_projects):
     """商用大数据的 6 类配置已收编 config/（物理迁移落位）。"""
     for n in ("plates.json", "skip_rules.json", "precondition.json",
               "defect_webhook.json", "intent_routes.json", "data_factory.json"):
@@ -271,7 +271,7 @@ def test_cli_init_creates_scaffold(tmp_path, monkeypatch):
         encoding="utf-8"))["key_value"] == "A22222"
 
 
-def test_cli_validate_and_intent():
+def test_cli_validate_and_intent(real_projects):
     from scripts import platform_cli as cli
     assert cli.main(["validate", os.path.join(
         pc.config_dir("商用大数据"), "precondition.json")]) == 0
@@ -298,7 +298,7 @@ def test_multi_project_vocab_isolation():
     assert "探针键" not in la.ASSERT_HELPERS
 
 
-def test_demo_project_init_generate_smoke(tmp_path, monkeypatch):
+def test_demo_project_init_generate_smoke(tmp_path, monkeypatch, real_projects):
     """验收口径：全新演示项目 init + generate 冒烟（离线，不真机）。
 
     **必须落临时区**：以前这个用例直接 init 到 data/projects/演示项目/，

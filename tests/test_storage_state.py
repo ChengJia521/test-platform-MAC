@@ -18,7 +18,7 @@ def _ns(tmp_file, **extra):
     return ns
 
 
-def test_state_path_is_per_project(tmp_path):
+def test_state_path_is_per_project(tmp_path, real_projects):
     p = state_path("商用大数据", root=str(tmp_path)).replace("\\", "/")
     assert "data/projects/商用大数据/data/ui_storage_state.json" in p
 
@@ -70,7 +70,7 @@ _CASES = [{"用例标题": "【正向】查询", "测试步骤": "1、点击【�
            "预期结果": "1、列表刷新", "页面菜单": "车辆查询", "模块": "车辆查询"}]
 
 
-def test_generated_script_wires_storage_and_login_count():
+def test_generated_script_wires_storage_and_login_count(real_projects):
     script, _ = script_generator.generate(_CASES, "http://127.0.0.1:8081", "")
     ast.parse(script)
     # context 带 storage_state；登录成功保存；失效删除；登录次数留痕

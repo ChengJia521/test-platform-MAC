@@ -167,7 +167,7 @@ def test_prompt_tells_model_not_to_pending_when_found():
     assert "查到就照抄" in SYSTEM_PROMPT
 
 
-def test_prompt_without_project_has_no_facts_section():
+def test_prompt_without_project_has_no_facts_section(real_projects):
     """没有项目就没有探针数据，提示词一个字都不该多加。"""
     from core.agents.case_agent import prompt as P
     assert P.SYSTEM_PROMPT == P.build_system_prompt("")

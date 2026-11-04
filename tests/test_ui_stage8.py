@@ -55,7 +55,7 @@ _PRE_CASE = {
 }
 
 
-def test_prelude_adds_query_when_first_step_is_detail_page():
+def test_prelude_adds_query_when_first_step_is_detail_page(real_projects):
     """首步在详情页 + 用例没写导航 → 切页签 + 填车牌 + 点查询 + 等渲染。"""
     got = np.lines(_PRE_CASE, "在轨迹查询详情页轨迹概要区点击【导出数据】", "商用大数据")
     text = "\n".join(got)
@@ -64,13 +64,13 @@ def test_prelude_adds_query_when_first_step_is_detail_page():
     assert '_click_named(page, "查询")' in text
 
 
-def test_prelude_skips_when_case_writes_its_own_nav():
+def test_prelude_skips_when_case_writes_its_own_nav(real_projects):
     """用例自己写了「进入/打开/切换到」→ 绝不重复补（否则多点一次多等一次）。"""
     assert np.lines(_PRE_CASE, "进入轨迹查询详情页点击【导出数据】", "商用大数据") == []
     assert np.lines(_PRE_CASE, "点击菜单「车辆查询」", "商用大数据") == []
 
 
-def test_prelude_prefers_config_plate():
+def test_prelude_prefers_config_plate(real_projects):
     """键值优先取项目前置配置：用例正文里的「沪FH6176…csv」是**文件名示例**。"""
     assert np.plate_of(_PRE_CASE) == "沪FH6176"          # 正文确实能取到（预期里的原名）
     got = "\n".join(np.lines(_PRE_CASE, "在轨迹详情页点击【导出数据】", "商用大数据"))
@@ -226,7 +226,7 @@ def test_open_download_center_clears_dialog_and_toast():
     assert 'dispatch_event("click")' in h
 
 
-def test_second_download_waits_before_click():
+def test_second_download_waits_before_click(real_projects):
     """「间隔后再次点击」要先等上一次下载收尾，否则点了不触发 download。
 
     run 20261029-190539 test_03 实测第二次点击 30s 等不到 download 事件；

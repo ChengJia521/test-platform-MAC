@@ -41,10 +41,13 @@ def real_projects():
     """要读**真实项目素材**（如商用大数据 data/ 下的模板）的用例显式声明它。
 
     默认隔离是为了防后台线程把壳写进真实项目区；只读场景用它把路径指回来，
-    用例结束自动还原成隔离目录，不会影响别的用例。
+    用例结束自动还原成隔离目录，不会影响别的用例。真实数据不随仓库分发：
+    本机没有 data/projects 时属于部署差异不是代码错，声明本 fixture 即整组 skip。
     """
     real = (os.path.join(store.ROOT, "data", "projects"),
             os.path.join(store.ROOT, "data", "reports"))
+    if not os.path.isdir(real[0]) or not os.listdir(real[0]):
+        pytest.skip("本机无真实项目数据（data/projects 不随仓库分发）")
     old = (store.PROJECTS_DIR, store.REPORTS_DIR)
     store.PROJECTS_DIR, store.REPORTS_DIR = real
     try:

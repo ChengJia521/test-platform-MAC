@@ -26,7 +26,6 @@ def ids_section(cases: list[dict], kind: str) -> dict:
     """编号规范：按系统的编号规则重算一遍，比对是否连号且唯一。"""
     assigned = spec.assign_ids(cases, kind)
     issues: list[dict] = []
-    seen: dict[tuple[str, str], str] = {}
     per_module: dict[str, list[int]] = {}
     for case in assigned:
         no = str(case.get(spec.ID_COL, ""))
@@ -35,14 +34,10 @@ def ids_section(cases: list[dict], kind: str) -> dict:
             issues.append({"code": "G1", "detail": f"编号格式非法：{no!r}"})
             continue
         module = spec.sheet_name(case.get(spec.MODULE_KEY) or case.get("页面菜单"))
-        key = (module, no)
-        if key in seen:
-            issues.append({"code": "G1",
-                           "detail": f"编号重复：{no}（{seen[key]} / "
-                                     f"{case.get('用例标题', '')[:20]}）"})
-        # 编号是「模块内连号」：跨模块同号（两个模块各有 UI-001）合法，
-        # 判重必须带模块维度，否则多模块批次必然误报 G1（2026-10-30 实测）。
-        seen[key] = str(case.get("用例标题", ""))[:20]
+        # 判重不设这里：assigned 出自 assign_ids，必然「模块内 1..n 连续且唯一」，
+        # 「重复」分支永不可达（2026-11-04 变异实证：改动此处无任何测试变红）。
+        # 连续性的真判据在下面 per_module；跨表唯一由 write_workbook 全表连编保证，
+        # 由 test_fact_consistency 在产物级守着。
         per_module.setdefault(module, []).append(int(m.group("no")))
     for module, nums in per_module.items():
         if nums and nums != list(range(1, len(nums) + 1)):

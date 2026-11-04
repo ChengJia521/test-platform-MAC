@@ -237,7 +237,7 @@ def test_override_row_beats_deterministic_rule():
     assert kind == "llm" and "开始时间" in code and note == "单测覆盖行"
 
 
-def test_project_cache_has_evidence_backed_overrides():
+def test_project_cache_has_evidence_backed_overrides(real_projects):
     """项目断言表里的覆盖行必须带 evidence（无证据的「回填」等于猜）。"""
     import json
 

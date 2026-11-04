@@ -104,7 +104,7 @@ def test_config_can_add_new_intent(tmp_path, monkeypatch):
     assert ir.route("压测一下并发数")["intent"] == "perf"
 
 
-def test_repo_project_config_is_wired():
+def test_repo_project_config_is_wired(real_projects):
     """仓库自带的项目级配置必须真的被读进去（它是交付物，不是示例文件）。
 
     「批量查询/字段校验/历史轨迹」是商用大数据的业务说法，用户在 UI 自动化入口

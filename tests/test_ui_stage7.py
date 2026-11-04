@@ -26,7 +26,7 @@ from core.ui.locator_blocks import LOCATOR_HELPERS                  # noqa: E402
 
 
 # --------------------------------------------------------------- 图标入口
-def test_icon_hints_cover_fab_and_back():
+def test_icon_hints_cover_fab_and_back(real_projects):
     """下载中心=浮动按钮（aria-label 才是真名）；返回=页头纯图标（快照/probe 实证）。
     第二候选 button.back-btn = 卡片详情视图的 ‹（probe_stage7c 实证，86 图标 gate 依据）。"""
     assert ICON_HINTS["下载中心"] == \
@@ -104,7 +104,7 @@ def test_site_yields_to_concrete_targets():
 
 
 # --------------------------------------------------------------- 经纬度撇号
-def test_coordinate_regex_accepts_ascii_apostrophe():
+def test_coordinate_regex_accepts_ascii_apostrophe(real_projects):
     """页面真实文本「24°4.875' N 101°34.960' E」是 ASCII 撇号（probe_stage7b 实证）。"""
     code, kind, _ = am.one("车辆最后定位（经纬度）按「31°40.683′ N 032°11.877′ E」格式显示")
     assert kind == "text"
@@ -115,7 +115,7 @@ def test_coordinate_regex_accepts_ascii_apostrophe():
 
 
 # --------------------------------------------------------------- 断言覆盖行
-def test_stage7_overrides_are_evidence_backed():
+def test_stage7_overrides_are_evidence_backed(real_projects):
     """等值时段/空态/字段校验族/方向值/下载中心行：覆盖行必须带证据且优先于规则。"""
     p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                      "data", "kb", "assertions", "商用大数据.json")

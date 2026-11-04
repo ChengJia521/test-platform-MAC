@@ -166,7 +166,7 @@ def test_skip_rules_reason(tmp_path):
         skip_rules.clear_cache()
 
 
-def test_skip_rule_lands_in_generated_script():
+def test_skip_rule_lands_in_generated_script(real_projects):
     from core.ui.script_generator import generate
     cases = [{"用例标题": "【异常】第三方实时位置接口报错提示查询失败并可重试",
               "页面菜单": "车辆查询",
@@ -185,7 +185,7 @@ def _plates():
         return json.load(fh)
 
 
-def test_plates_confirmed_pool_matches_user_spec():
+def test_plates_confirmed_pool_matches_user_spec(real_projects):
     plates = _plates()
     conf = {p["plate"]: p["color"] for p in plates["plates"]}
     assert conf == {"云F07017D": "黄绿色", "云F03786D": "黄绿色",
@@ -196,7 +196,7 @@ def test_plates_confirmed_pool_matches_user_spec():
     assert plates.get("candidate") == []
 
 
-def test_assignments_target_confirmed_plates_only():
+def test_assignments_target_confirmed_plates_only(real_projects):
     plates = _plates()
     conf = {p["plate"] for p in plates["plates"]}
     reserved = {p["plate"] for p in plates.get("reserved_invalid", [])}
@@ -218,7 +218,7 @@ def test_assignments_target_confirmed_plates_only():
                     or "无数据" in a["title"]), a
 
 
-def test_factory_templates_match_plate_pool():
+def test_factory_templates_match_plate_pool(real_projects):
     """工厂产物与约定联动：正向模板行 = confirmed 池，颜色逐行一致。"""
     import openpyxl
     plates = _plates()
@@ -235,7 +235,7 @@ def test_factory_templates_match_plate_pool():
         assert rows == conf, fname
 
 
-def test_unfilled_file_picked_for_case39():
+def test_unfilled_file_picked_for_case39(real_projects):
     """造数文件接回用例链路：test_39（empty 场景）能唯一命中未填充文件。"""
     from core.ui import data_files as df
     files = df.scan_files("商用大数据")

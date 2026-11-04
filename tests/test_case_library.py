@@ -88,7 +88,7 @@ def test_retrieve_empty_when_library_missing():
 
 
 # ------------------------------------------------------------------ 注入段
-def test_block_keeps_coverage_discipline():
+def test_block_keeps_coverage_discipline(real_projects):
     text = cl.block(REQ, "商用大数据")
     if not text:
         pytest.skip("本机库无相关条目（库是可选资产，不该让测试依赖它）")

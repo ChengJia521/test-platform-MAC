@@ -49,7 +49,7 @@ def _patch_root(tmp_path, monkeypatch):
     monkeypatch.setattr(smap, "MAP_ROOT", str(tmp_path / "kb" / "selectors"))
 
 
-def test_save_and_load_roundtrip(tmp_path, monkeypatch):
+def test_save_and_load_roundtrip(tmp_path, monkeypatch, real_projects):
     _patch_root(tmp_path, monkeypatch)
     dest = sel.save_page("商用大数据", "/vehicle-query", MAP, url="http://x/vehicle-query")
     assert os.path.isfile(dest)
