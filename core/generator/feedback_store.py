@@ -145,6 +145,18 @@ def relevant_edits(chapter: str = "",
     return items[-limit:]
 
 
+def distill_answers(qa_items: list, project: str = "") -> int:
+    """closed 问答对 → 项目 review_rules：产品口径常驻每次生成（此前一轮即忘）。导入处批量调，upsert 幂等。"""
+    done = 0
+    for it in qa_items or []:
+        q = str(it.get("question", "")).strip().rstrip("？?。 ")
+        a = str(it.get("answer", "")).strip()
+        if it.get("status") == "closed" and q and len(a) > 1:
+            _upsert_rule("", q[:10], "answer", f"「{q[:10]}」已确认：{q[:40]} → {a}", [a], [it], project)
+            done += 1
+    return done
+
+
 def _clip(text, limit: int = 40) -> str:
     """把一段文本压成单行短句，避免 diff 把规则撑爆。"""
     s = re.sub(r"\s+", " ", str(text or "")).strip()

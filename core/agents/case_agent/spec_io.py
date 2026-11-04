@@ -81,6 +81,42 @@ def _dim_pending(cases: list[dict], requirement: str) -> list[dict]:
         return []
 
 
+def _fact_pending(cases: list[dict], requirement: str) -> list[dict]:
+    """约束事实未覆盖的追问项（见 core/generator/fact_scan，2026-11-04）。
+
+    表格说明列的行为约束（大小写/自动填充/唯一性…）模型不会自觉标待确认、
+    八维也扫不到；这里逐条核对用例集，没测到的进追问台账。异常同样退化为
+    不追加——与 _dim_pending 同一条铁律。
+    """
+    if not requirement:
+        return []
+    try:
+        from core.generator import fact_scan
+        return fact_scan.questions(fact_scan.coverage(
+            fact_scan.extract(requirement), cases)["missing"])
+    except Exception:  # noqa: BLE001  见上
+        return []
+
+
+def _method_pending(cases: list[dict], requirement: str) -> list[dict]:
+    """设计方法缺口 → 追问（决策表/状态转换，见 core/generator/method_check）。
+
+    此前 supplement 只打日志「报了没人补」；提到 write_workbook 这条共用出口，
+    生成/审核保存/导出三路径的缺口都进台账。台账按问题文本去重，与 supplement
+    的日志不冲突。仍不阻断——自然语言判缺口有误报空间，交产品裁决。
+    """
+    if not requirement:
+        return []
+    try:
+        from core.generator import method_check as _mc
+        m = _mc.analyze(requirement, cases)
+        return [{"question": f"设计方法缺口：{g['detail']}",
+                 "ref": f"设计方法:{g['method']}"}
+                for g in (m.get("gaps") or [])[:6]]
+    except Exception:  # noqa: BLE001  见上
+        return []
+
+
 def write_workbook(cases: list[dict], path: str,
                    kind: str = "ui", with_trace: bool = False,
                    meta: dict | None = None) -> dict[str, int]:
@@ -104,7 +140,9 @@ def write_workbook(cases: list[dict], path: str,
     # 而不是各调用点，是为了让审核保存 / 导出 / 生成三条路径口径一致。
     # meta["requirement"] 可选：有它才能判「PRD 提过没有」，措辞更指向具体缺口。
     extra_items = list((meta or {}).get("pending_items") or [])
-    extra_items += _dim_pending(cases, str((meta or {}).get("requirement") or ""))
+    req = str((meta or {}).get("requirement") or "")
+    extra_items += _dim_pending(cases, req) + _fact_pending(cases, req) \
+        + _method_pending(cases, req)
     # 待澄清编号会回写用例的标题/备注，必须先算再写行，否则落盘的是旧编号。
     # 且必须在 repair **之前**：collect_pending 是就地改传入的 dict，而 repair
     # 返回新对象——顺序反了会让调用方手里的用例看不到编号回写（单测会当场发现）。

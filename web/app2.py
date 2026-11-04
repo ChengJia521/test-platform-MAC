@@ -1761,6 +1761,13 @@ def view_questions_import_save(form):
         elif row["answer"]:
             question_store.close(project, row["id"], row["answer"], status="closed")
             n_closed += 1
+    # 口径常驻（2026-11-04 闭环）：closed 答复蒸馏进项目 review_rules，
+    # lesson_inject 把它带进之后**每一次**生成——此前只在本次补充生成用一遍就忘。
+    try:
+        from core.generator import feedback_store as _fs
+        _fs.distill_answers(question_store.items(project), project)
+    except Exception:  # noqa: BLE001  蒸馏失败不阻塞补充生成（台账已闭环）
+        pass
     # 变更段 = 已确认口径（closed）逐条列出；na/未答复不进生成。
     segs = [f"【{it['id']}】{it['question']}\n产品答复：{it['answer']}"
             for it in question_store.items(project)
