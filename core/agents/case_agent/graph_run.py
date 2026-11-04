@@ -155,6 +155,12 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
         # 所以要自己累积成完整日志，否则只能拿到最后一轮。
         out = {"draft_cases": [], "log": [], "timings": [],
                "iteration": 0, "end_reason": ""}
+        # 开局注入行（打回反哺/页面事实/环境档案/用例库/需求对齐）挂在 state 上，
+        # 不会出现在任何 stream chunk 里——此前这批行在页面与 CLI 日志上**从不显示**，
+        # 「注入了什么」只剩模型行为一个间接证据。先原样吐出，注入可观测。
+        if log_lines:
+            out["log"].extend(log_lines)
+            on_step(list(log_lines))
         for chunk in app.stream(state, config):
             for val in chunk.values():
                 if not isinstance(val, dict):
