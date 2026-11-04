@@ -51,6 +51,10 @@ start.bat
 
 访问 http://127.0.0.1:8932/ （首页/用例生成/UI自动化/接口测试/性能测试/测试报告/设置）
 
+macOS / Linux（2026-11-04 起双端）：`./start.sh`，等价于 `.venv/bin/python start.py 8932`；
+venv 不跨平台，换机器先按 `install.bat` 的等价步骤重建：
+`python3.11 -m venv .venv && .venv/bin/pip install -r requirements-platform.txt -r requirements-test.txt && .venv/bin/playwright install chromium`。
+
 `start.py` 负责三件事：① 优先用项目自带 `.venv`；② 把 `.env` 导进环境变量（**平台代码不读 .env**，少了这步 AI 功能直接失败）；
 ③ 固定 `PYTEST_PY` 指向同一解释器，并把 localhost 加进 `NO_PROXY`（本机有代理，否则接口用例 502）。
 

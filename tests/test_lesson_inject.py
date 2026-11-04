@@ -100,7 +100,7 @@ def test_budget_drops_whole_blocks(kb):
 
 def test_limits_count_items(kb):
     _seed_rules("甲项目", [_rule(f"「前端{i}」类场景生成时必须满足：前端会 trim 空格{i}",
-                                 keyword=f"k{i}") for i in range(5)])
+                                 chapter="1.1", keyword=f"k{i}") for i in range(5)])
     text = li.lessons("【1.1 台账维护】", "甲项目")
     assert sum(1 for ln in text.splitlines() if ln.startswith("- ")) <= li.MAX_RULES
 

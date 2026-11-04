@@ -33,9 +33,9 @@ from core.generator.gate_sections import (  # 纯判定段拆出去，这里只�
     scope_section as _scope_section,
     t_section as _t_section,
     threshold_section as _threshold_section,
+    gate_lines, steps_of,
 )
 from core.generator.quality_check import RULES as BASE_RULES, check_batch
-from core.ui.automatable import split_steps
 
 # UI 前置条件里的环境准备词（B-2）：无法判 PASS/FAIL，应写成状态，导航写到步骤 1。
 _FRONT_ENV = ("已打开", "打开页面", "进入页面", "打开浏览器", "浏览器",
@@ -294,17 +294,3 @@ def run_gate(cases: list[dict], kind: str = "", strict: bool = False,
     }
 
 
-def gate_lines(result: dict, limit: int = 8) -> list[str]:
-    """把门禁结果压成几行可读文本（工具返回与页面提示共用）。"""
-    lines = []
-    for item in result.get("blocked", [])[:limit]:
-        head = f"{item['code']} {item.get('title', '')}".strip()
-        lines.append(f"阻断｜{head}：{item.get('detail', '')}")
-    for item in result.get("warnings", [])[:limit]:
-        lines.append(f"待补｜{item['code']}：{item.get('detail', '')}")
-    return lines
-
-
-def steps_of(case: dict) -> list[str]:
-    """对外暴露统一切分口径，避免调用方各写一份正则（历史上就吃过亏）。"""
-    return split_steps(case.get("测试步骤", []))

@@ -87,8 +87,10 @@ def test_confcutdir_points_to_platform_root(tmp_path, monkeypatch):
     assert "--noconftest" not in args
 
 
-def test_stray_conftest_forces_noconftest(tmp_path):
+def test_stray_conftest_forces_noconftest(tmp_path, monkeypatch):
     """归档目录里被放一个 conftest.py，不能被执行。"""
+    monkeypatch.setattr(app2, "_has_module", lambda py, m: False)
+    monkeypatch.setattr(app2, "_has_allure", lambda py: False)
     run = tmp_path / "runs" / "R1"
     run.mkdir(parents=True)
     (run / "conftest.py").write_text("# 陌生钩子\n", encoding="utf-8")

@@ -16,3 +16,4 @@ screenshots/
 logs/
 .tmp*
 *.log
+.venv.windows.bak/

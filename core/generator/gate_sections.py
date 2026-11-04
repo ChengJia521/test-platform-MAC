@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 from core.agents.case_agent import spec
+from core.ui.automatable import split_steps
 from core.generator import dimensions as _dim
 
 # 待澄清编号：「T-01：…」要带标题前缀才算合规（spec.T3），所以编号常跟在
@@ -234,3 +235,19 @@ def threshold_section(cases: list[dict], requirement: str = "") -> dict:
             "summary": (f"阈值边界：{len(items)} 个阈值，{full} 个端点+越界齐全"
                         f"（{rate:.0%}）"
                         + (f"，{declared} 个已转待澄清" if declared else ""))}
+
+
+def gate_lines(result: dict, limit: int = 8) -> list[str]:
+    """把门禁结果压成几行可读文本（工具返回与页面提示共用）。"""
+    lines = []
+    for item in result.get("blocked", [])[:limit]:
+        head = f"{item['code']} {item.get('title', '')}".strip()
+        lines.append(f"阻断｜{head}：{item.get('detail', '')}")
+    for item in result.get("warnings", [])[:limit]:
+        lines.append(f"待补｜{item['code']}：{item.get('detail', '')}")
+    return lines
+
+
+def steps_of(case: dict) -> list[str]:
+    """对外暴露统一切分口径，避免调用方各写一份正则（历史上就吃过亏）。"""
+    return split_steps(case.get("测试步骤", []))
