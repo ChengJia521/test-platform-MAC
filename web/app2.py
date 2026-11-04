@@ -35,6 +35,9 @@ import web.recon_views as recon_views  # noqa: E402
 from core.agents.case_agent import spec  # noqa: E402
 from core.agents.case_agent.sheets import EXTRA_SHEETS  # noqa: E402 附加 sheet 跳过用
 import web.case_jobs as case_jobs  # noqa: E402
+# 追问闭环（2026-11-04）：台账（未闭环问题唯一权威存储）+ 追问文档读写。
+import web.question_store as question_store  # noqa: E402
+import web.questions_doc as questions_doc  # noqa: E402
 # UI 执行的异步化：pytest 放后台线程 + 子进程跑，页面轮询真实进度。
 import web.exec_jobs as exec_jobs  # noqa: E402
 # 静态外观（赛博风 CSS）单独放 assets：视图函数改起来不用在 4000 行里翻样式。
@@ -333,7 +336,8 @@ value="{esc(project)}" title="沿用第 1 步填写的项目名"></label>
 placeholder="选填：不测的范围、特殊环境、已知缺陷等"></label></div>
 <div class="bar"><span class="hint">其他生成方式：</span>
 <button class="btn sm gray" type="button" disabled title="即将支持">缺陷补回归用例 · 即将支持</button>
-<button class="btn sm gray" type="button" disabled title="即将支持">存量回归/冒烟 · 即将支持</button></div>
+<button class="btn sm gray" type="button" disabled title="即将支持">存量回归/冒烟 · 即将支持</button>
+{_questions_entry_html(project)}</div>
 <button class="btn green" type="submit">生成测试用例</button>
 <a class="btn gray" href="/cases?step=1&project={urllib.parse.quote(project)}">上一步</a>
 </form>
@@ -931,6 +935,7 @@ def view_cases_result(params):
 <input type="hidden" name="cols" value="{esc(",".join(columns))}">
 <input type="hidden" name="chapter" value="{esc(keys[0] if keys else '')}">
 <input type="hidden" name="auto_pass" value="{esc(",".join(str(i) for i in auto_pass))}">
+<input type="hidden" name="base_file" value="{esc((job or {}).get("base_file") or "")}">
 <input type="hidden" name="confirmed" id="confirmed" value="">
 {blocks}
 {auto_html}
@@ -1399,6 +1404,45 @@ def view_cases_regen_save(form):
     return view_cases_regen({"b": [bid]})
 
 
+def _answered_retag(cases: list[dict], project: str) -> int:
+    """合并前处理老用例备注里的 T-xx（2026-11-04 追问闭环）。
+
+    老文件里备注形如「T-01：问题文本」——编号是那份文件内部的，合并重排后
+    必错位。按台账状态改写：已闭环的换成「口径已答复：<答复>」（用例预期从此
+    有出处）；不适用的换成「口径已确认不适用」；未闭环的剥掉编号只留问题
+    文本（台账按文本去重，不会重复登记）。返回改写条数。
+    """
+    ledger = {question_store.norm_q(it.get("question")): it
+              for it in question_store.items(project)}
+    if not ledger:
+        return 0
+    n = 0
+    pat = re.compile(r"^(\s*)T-\d+\s*[:：]\s*(.+)$")
+    for c in cases:
+        note = str(c.get("备注") or "")
+        if "T-" not in note:
+            continue
+        lines, changed = [], False
+        for line in note.splitlines():
+            m = pat.match(line)
+            if not m:
+                lines.append(line)
+                continue
+            hit = ledger.get(question_store.norm_q(m.group(2)))
+            if hit and hit.get("status") == "closed" and hit.get("answer"):
+                lines.append(f"{m.group(1)}口径已答复：{hit['answer']}")
+            elif hit and hit.get("status") == "na":
+                lines.append(f"{m.group(1)}口径已确认不适用"
+                             f"（{str(hit.get('answer') or '产品答复').strip()}）")
+            else:
+                lines.append(f"{m.group(1)}{m.group(2)}")   # 未闭环：剥编号留问题
+            changed = True
+        if changed:
+            c["备注"] = "\n".join(lines)
+            n += 1
+    return n
+
+
 def view_cases_save(form):
     jid = form.getfirst("jid", "")
     job = case_jobs.get(jid)
@@ -1455,22 +1499,48 @@ def view_cases_save(form):
                              "priority": row.get("优先级", ""), "src": src})
 
     draft = (job or {}).get("draft_file") or ""
+    # 追问答复增强流程（2026-11-04）：base_file 非空 = 老用例 + 新用例合并出全新稿。
+    base_file = (form.getfirst("base_file") or "").strip()
+    if base_file and not os.path.exists(base_file):
+        base_file = ""                     # 主文件被移走时退回普通保存，不报错
     if cases:
         tmp = os.path.join(store.ROOT, "data", "exports",
                            f"_tmp_{store.new_run_id('x')}.xlsx")
         try:
-            sheets = spec.write_workbook(cases, tmp, kind)
+            merged = list(cases)
+            if base_file:
+                old = spec.read_workbook(base_file)
+                _answered_retag(old, project)
+                merged = old + cases
+            wmeta = {"project": project}
+            sheets = spec.write_workbook(merged, tmp, kind, meta=wmeta)
         except Exception as e:  # noqa: BLE001
             return page("保存失败", "/cases", f'<div class="err">{esc(e)}</div>')
 
         # Agent 生成时已经落库过一份（write_cases 工具的要求）。审核通过后覆盖同一个
         # 文件，否则同一次生成会留下「草稿 + 终版」两份，用户分不清该用哪个。
-        if draft and os.path.exists(draft):
+        # 增强流程例外：老稿是已交付的基线，另存全新文件，草稿清理掉。
+        if base_file:
+            rec = store.save_case_file(project, tmp, kind)
+            if draft and os.path.exists(draft) and \
+                    os.path.abspath(draft) != os.path.abspath(rec["file"]):
+                try:
+                    os.remove(draft)
+                except OSError:
+                    pass
+        elif draft and os.path.exists(draft):
             shutil.copyfile(tmp, draft)
             os.remove(tmp)
             rec = {"name": os.path.basename(draft), "file": draft}
         else:
             rec = store.save_case_file(project, tmp, kind)
+        # 追问台账（2026-11-04）：用例文件不再带待澄清清单页，问题统一进项目台账，
+        # 「导出追问文档」从这里出。按问题文本去重，重复保存幂等。
+        try:
+            question_store.register(project, wmeta.get("pending_out") or [],
+                                    src=rec.get("name", ""))
+        except Exception:  # noqa: BLE001  台账是旁路能力，不阻塞用例保存
+            pass
     else:
         # 全部打回：没有通过的用例。openpyxl 不允许零 sheet 的工作簿，硬写会抛异常，
         # 所以这里不生成文件；等补充用例在审核区确认并入时再按项目新建。
@@ -1504,6 +1574,18 @@ def view_cases_save(form):
             pass                    # 学习不成不影响保存
 
     sheet_note = "、".join(f"{k}（{v} 条）" for k, v in sheets.items())
+
+    # 追问闭环入口（2026-11-04）：有未答复问题时，保存成功页直接给「导出追问文档」。
+    try:
+        q_open = len(question_store.open_items(project))
+    except Exception:  # noqa: BLE001
+        q_open = 0
+    q_btn = (f'<a class="btn" href="/cases/questions/export?project='
+             f'{urllib.parse.quote(project)}">导出追问文档（{q_open} 条待答复）</a>'
+             if q_open else "")
+    base_note = (f'<div class="hint" style="margin-top:6px">追问答复增强：已并入主文件 '
+                 f'{esc(os.path.basename(base_file))}，老用例 + 新用例统一重排编号，'
+                 f'产出全新文件（旧稿未覆盖）。</div>' if base_file else '')
     edit_note = (f'<div class="hint" style="margin-top:8px">已记录本次 {edit_ok} 条字段修正，'
                  f'作为后续生成参考</div>' if edit_ok else '')
 
@@ -1565,12 +1647,187 @@ tick();
     return page("保存成功", "/", f"""
 {edit_note}
 {qc_note}
+{base_note}
 <div class="ok">已保存：<b>{esc(rec['name'])}</b>（通过 {len(cases)} 条 ／
 打回 {n - len(cases)} 条）<br>
 <span class="hint">分 sheet：{esc(sheet_note)}</span></div>
 <div class="bar" style="margin-top:12px">
 {'' if not rec.get('file') else f'<a class="btn" href="/download?f={urllib.parse.quote(rec["file"])}">下载</a>'}
+{q_btn}
 <a class="btn gray" href="/">返回首页</a></div>""")
+
+
+def _questions_entry_html(project: str) -> str:
+    """用例生成页的追问闭环入口：台账里有未答复问题时才显示。"""
+    try:
+        n = len(question_store.open_items(project))
+    except Exception:  # noqa: BLE001
+        n = 0
+    if not n:
+        return ""
+    return (f'<a class="btn" href="/cases/questions/import?project='
+            f'{urllib.parse.quote(project)}">导入追问答复（{n} 条待处理）</a>')
+
+
+def view_questions_export(params):
+    """导出追问文档（2026-11-04）：台账未闭环项 + 已闭环留档 → xlsx 下载。
+
+    台账为空但带了用例文件参数时，把旧文件「待澄清清单」页搬进台账再导出
+    （兼容 2026-11-04 之前的存量用例文件）。成功返回 302 到 /download。
+    """
+    project = (params.get("project", [""])[0] or "").strip()
+    src_file = (params.get("f", [""])[0] or "").strip()
+    if not project and src_file:
+        project = _project_from_case_path(src_file)
+    if not project:
+        return page("无法导出", "/cases", """
+<h1>无法导出</h1><div class="card"><div class="err">
+缺少项目名——请从用例生成页或保存成功页的「导出追问文档」按钮进入。</div>
+<a class="btn gray" href="/cases">返回用例生成</a></div>""")
+    all_items = question_store.items(project)
+    if not all_items and src_file and os.path.exists(src_file):
+        question_store.import_legacy_sheet(
+            project, src_file, src=os.path.basename(src_file))
+        all_items = question_store.items(project)
+    if not all_items:
+        return page("没有待澄清问题", "/cases", f"""
+<h1>没有待澄清问题</h1><div class="card"><div class="ok">
+项目 <b>{esc(project)}</b> 的追问台账为空：本次生成未发现需要产品确认的
+缺输入信息，无需追问。</div>
+<a class="btn gray" href="/cases">返回用例生成</a></div>""")
+    out = os.path.join(store.ROOT, "data", "exports",
+                       f"【{store.safe_name(project)}】追问文档-"
+                       f"{store.new_run_id()}.xlsx")
+    questions_doc.write_questions_xlsx(all_items, out, project)
+    return {"_redirect": f"/download?f={urllib.parse.quote(out)}"}
+
+
+def view_questions_import(params):
+    """导入追问答复（GET 表单）：选项目与主用例文件，上传填好答复的追问文档。"""
+    project = (params.get("project", [""])[0] or "").strip()
+    projects = store.list_projects()
+    if not project and projects:
+        project = projects[0]
+    files = [f for f in store.list_case_files(project, "ui")] if project else []
+    opts_p = "".join(f'<option value="{esc(p)}"'
+                     f'{" selected" if p == project else ""}>{esc(p)}</option>'
+                     for p in projects)
+    opts_f = "".join(f'<option value="{esc(f["file"])}">{esc(f["name"])}</option>'
+                     for f in files)
+    return page("导入追问答复", "/cases", f"""
+<h1>导入追问答复 · 增强用例</h1>
+<div class="sub">产品在追问文档「产品答复」列填完答复后，从这里导回平台：
+已答复口径将作为变更段增量补充用例，并入所选主文件（产出全新稿，不覆盖旧文件）。</div>
+<div class="card"><form method="post" action="/cases/questions/import"
+ enctype="multipart/form-data">
+<div class="fld"><label>项目</label><select name="project"
+ onchange="location='/cases/questions/import?project='+encodeURIComponent(this.value)">
+{opts_p}</select></div>
+<div class="fld"><label>主用例文件（补充用例将并入它，编号统一重排）</label>
+<select name="base_file">{opts_f}</select></div>
+<div class="fld"><label>已答复的追问文档（.xlsx）</label>
+<input type="file" name="qfile" accept=".xlsx"></div>
+<button class="btn green" type="submit">解析答复并开始补充生成</button>
+<a class="btn gray" href="/cases">取消</a>
+</form></div>
+<div class="hint" style="margin-top:10px">答复为「不适用 / 无此需求」的问题只闭环留档，
+不产用例；未答复的问题保持待澄清，下次导出追问文档仍会出现。</div>""")
+
+
+def view_questions_import_save(form):
+    """导入追问答复（POST）：闭环台账 → 已答口径作变更段起补充生成任务。"""
+    project = (form.getfirst("project") or "").strip()
+    base_file = (form.getfirst("base_file") or "").strip()
+    if base_file and not os.path.exists(base_file):
+        base_file = ""
+    up = _upload_field(form, "qfile")
+    if not project or up is None:
+        return page("导入失败", "/cases", """
+<h1>导入失败</h1><div class="card"><div class="err">请选择项目并上传已答复的追问文档。</div>
+<a class="btn gray" href="/cases/questions/import">返回</a></div>""")
+    qpath = _save_upload(up)
+    try:
+        answered = questions_doc.parse_answered(qpath)
+    except Exception as e:  # noqa: BLE001  格式问题要原样告诉用户
+        return page("导入失败", "/cases", f"""
+<h1>导入失败</h1><div class="card"><div class="err">{esc(e)}</div>
+<a class="btn gray" href="/cases/questions/import?project={urllib.parse.quote(project)}">返回</a></div>""")
+    # 闭环台账：真答复 → closed（进补充生成）；「不适用」类 → na（只留档）。
+    n_closed = n_na = 0
+    for row in answered:
+        if question_store.is_na_answer(row["answer"]):
+            question_store.close(project, row["id"], row["answer"], status="na")
+            n_na += 1
+        elif row["answer"]:
+            question_store.close(project, row["id"], row["answer"], status="closed")
+            n_closed += 1
+    # 变更段 = 已确认口径（closed）逐条列出；na/未答复不进生成。
+    segs = [f"【{it['id']}】{it['question']}\n产品答复：{it['answer']}"
+            for it in question_store.items(project)
+            if it.get("status") == "closed" and it.get("answer")]
+    if not segs:
+        return page("没有可补充的答复", "/cases", f"""
+<h1>没有可补充的答复</h1><div class="card"><div class="ok">
+已闭环 {n_closed + n_na} 条（含「不适用」{n_na} 条），但没有需要补充用例的口径答复。
+</div><a class="btn gray" href="/cases">返回用例生成</a></div>""")
+    change_text = ("口径澄清答复（产品已确认，作为本次生成目标）\n\n" + "\n\n".join(segs))
+    a_ch = _slot_chapters(project)
+    keys = list(a_ch)                      # 全章节做背景基线
+    requirement = _build_requirement(keys, a_ch, "", change_text)
+    if not requirement:
+        return page("无法生成", "/cases", """
+<h1>无法生成</h1><div class="card"><div class="err">拼接出的需求为空，请检查项目需求文档。</div>
+<a class="btn gray" href="/cases">返回</a></div>""")
+    doc, ver = _source_docs(project)
+    jid = case_jobs.create(project, "ui", requirement, keys, doc=doc, ver=ver,
+                           base_file=base_file)
+    open_n = len(question_store.open_items(project))
+    scope = (f"已选主文件 <b>{esc(os.path.basename(base_file))}</b>，"
+             if base_file else "未选主文件（生成结果将另存新文件），")
+    return page("补充生成中", "/cases", f"""
+<h1>按答复口径补充用例中</h1>
+<div class="sub">项目：<b>{esc(project)}</b> · {scope}已答复 <b>{n_closed}</b> 条口径 ·
+「不适用」闭环 {n_na} 条 · 保持待澄清 {open_n} 条</div>
+<div class="card">
+<div id="state" style="font-weight:600">Agent 启动中…</div>
+<div class="hint">按「检索口径 → 生成用例 → 质量门 → 修补复检」执行，通常 1～3 分钟，
+完成后进入审核区确认并入主文件。请勿关闭本页。</div>
+<div id="log" class="logbox"></div></div>
+<style>
+.logbox{{margin-top:12px;max-height:340px;overflow-y:auto;background:rgba(6,12,22,.6);
+ border:1px solid rgba(0,240,255,.25);border-radius:8px;padding:10px 12px;
+ font-size:12.5px;line-height:1.7;white-space:pre-wrap;color:#a9cfe0}}
+.logbox div{{border-bottom:1px dashed rgba(0,240,255,.12);padding:3px 0}}
+</style>
+<script>
+var jid = "{esc(jid)}";
+function tick(){{
+  fetch('/cases/job?jid=' + jid).then(function(r){{return r.json()}}).then(function(d){{
+    var st = document.getElementById('state');
+    if(!d.ok){{ st.innerHTML = '<span style="color:#ff5c7a">' + d.error + '</span>'; return; }}
+    var box = document.getElementById('log');
+    box.innerHTML = '';
+    d.steps.forEach(function(s){{
+      var el = document.createElement('div');
+      el.textContent = s;
+      box.appendChild(el);
+    }});
+    box.scrollTop = box.scrollHeight;
+    if(d.status === 'running'){{
+      st.textContent = '运行中… 已耗时 ' + d.elapsed + ' 秒'
+        + (d.count ? '，当前草稿 ' + d.count + ' 条' : '');
+      setTimeout(tick, 2000);
+    }} else if(d.status === 'done'){{
+      st.innerHTML = '<span style="color:#34d399">补充生成完成：' + d.count
+        + ' 条，正在跳转审核…</span>';
+      location.href = '/cases/result?jid=' + jid;
+    }} else {{
+      st.innerHTML = '<span style="color:#ff5c7a">生成失败：' + d.error + '</span>';
+    }}
+  }});
+}}
+tick();
+</script>""")
 
 
 def _golden(project: str = "") -> dict:

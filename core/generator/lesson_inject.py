@@ -140,7 +140,9 @@ def lessons(requirement: str = "", project: str = "",
     blocks: list[str] = []
     # 全局口径（chapter 为空）对所有项目成立，优先必注入；项目专属规则只填充
     # 剩余额度。这样「通用全局」永远常驻，不会被项目规则挤掉（契合 _shared 打底）。
-    rule_lines = _pick([{"r": r} for r in rules_g], "r", 99, seen)
+    # 全局口径同样受 MAX_RULES 硬约束（2026-11-04 修）：原先给 99 无上限，
+    # 全局规则一多整块失控，预算裁剪只能保首条、尾部全靠字数运气。
+    rule_lines = _pick([{"r": r} for r in rules_g], "r", MAX_RULES, seen)
     if len(rule_lines) < MAX_RULES:
         rule_lines += _pick([{"r": r} for r in rules_p], "r",
                             MAX_RULES - len(rule_lines), seen)

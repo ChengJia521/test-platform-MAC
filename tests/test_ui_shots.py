@@ -89,6 +89,8 @@ def test_confcutdir_points_to_platform_root(tmp_path, monkeypatch):
 
 def test_stray_conftest_forces_noconftest(tmp_path, monkeypatch):
     """归档目录里被放一个 conftest.py，不能被执行。"""
+    # 别的用例都打了桩：_pytest_args 会真起子进程探测模块，Windows 上 "PY" 恰好命中
+    # py 启动器所以没暴露，macOS 上没有这个程序直接 FileNotFoundError。
     monkeypatch.setattr(app2, "_has_module", lambda py, m: False)
     monkeypatch.setattr(app2, "_has_allure", lambda py: False)
     run = tmp_path / "runs" / "R1"

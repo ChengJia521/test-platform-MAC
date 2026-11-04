@@ -1,11 +1,16 @@
-"""用例工作簿的两个附加 Sheet：待澄清清单 + 说明与覆盖自检（2026-10-31）。
+"""用例工作簿的附加 Sheet：说明与覆盖自检（2026-10-31；2026-11-04 调整）。
+
+待澄清清单**不再随用例文件输出**（2026-11-04 用户定）：追问走独立「追问文档」
+（导出 → 产品填答复 → 导回平台增强用例），用例文件保持干净的交付形态。
+pending 数据仍照常收集（编号回写用例标题/备注的机制不变），由 write_extra_sheets
+返回给调用方，调用方落项目级追问台账（web/question_store）。
 
 模板结构固定、内容全部按本次生成结果动态填充——不写死项目名、模块名、
 章节号。生产方在 spec.write_workbook 末尾调 write_extra_sheets；消费方
 （read_workbook / _count_cases / ui extract / api cases）按 EXTRA_SHEETS 跳过，
-防止这两个 sheet 被当成用例统计。
+防止这两个 sheet 被当成用例统计（「待澄清清单」保留在白名单里是兼容存量文件）。
 
-两个 sheet 的列名刻意不含「用例标题」四字：那是「是不是用例表」的唯一判据，
+sheet 的列名刻意不含「用例标题」四字：那是「是不是用例表」的唯一判据，
 带上就会被读成用例，统计口径立刻错。
 """
 
@@ -216,27 +221,26 @@ def _style(ws, cols: tuple[str, ...]) -> None:
 
 def write_extra_sheets(wb, groups: dict[str, list[dict]], cases: list[dict],
                        meta: dict | None = None, pending: list[dict] | None = None) -> dict:
-    """在工作簿末尾追加两个附加 sheet，返回 {"pending": N}。
+    """在工作簿末尾追加「说明与覆盖自检」sheet，返回 {"pending": N}。
 
     pending 由调用方先算好再传：编号会回写用例的标题与备注，必须在用例行
     落盘之前完成，否则打印出来的是旧编号（调用方顺序：collect → 写用例 → 本函数）。
+    2026-11-04 起**不再写「待澄清清单」sheet**（用户定：追问走独立追问文档），
+    自检页只留一行汇总指向追问文档；返回的 pending 数量供调用方落追问台账。
     """
     pending = (collect_pending(cases, (meta or {}).get("pending_items"))
                if pending is None else pending)
-    ws = wb.create_sheet(EXTRA_SHEETS[0])
-    for r, it in enumerate(pending, 2):
-        ws.cell(r, 1, it["id"])
-        ws.cell(r, 2, it["question"])
-        ws.cell(r, 3, it["ref"])
-    if not pending:
-        ws.cell(2, 1, "-")
-        ws.cell(2, 2, "本次生成未发现需要产品确认的缺输入信息。")
-        ws.cell(2, 3, "-")
-    _style(ws, PENDING_COLS)
 
     ws2 = wb.create_sheet(EXTRA_SHEETS[1])
     for r, (k, v) in enumerate(selfcheck_rows(groups, cases, meta), 2):
         ws2.cell(r, 1, k)
         ws2.cell(r, 2, v)
+    # 追问汇总行：用例文件里看不到问题详情了，得告诉读者去哪拿。
+    n = len(pending)
+    ws2.cell(ws2.max_row + 1, 1, "追问与澄清")
+    ws2.cell(ws2.max_row, 2,
+             f"共 {n} 条待澄清/口径问题，不随用例文件输出——"
+             "已随「追问文档」单独导出，产品答复后从用例生成页导回以补充用例。"
+             if n else "本次生成未发现需要产品确认的缺输入信息。")
     _style(ws2, SELFCHECK_COLS)
-    return {"pending": len(pending)}
+    return {"pending": n}

@@ -67,7 +67,8 @@ _DUAL_BG_HINT = ("\n\n注意：完整需求已作为背景基线入库。上面�
 def create(project: str, kind: str, requirement: str,
            keys: list[str] | None = None,
            regen_ctx: dict | None = None,
-           doc: str = "", ver: str = "", diff: str = "") -> str:
+           doc: str = "", ver: str = "", diff: str = "",
+           base_file: str = "") -> str:
     """启动后台生成任务，返回 job id。
 
     keys 保留选中章节，供反馈归类。
@@ -76,6 +77,9 @@ def create(project: str, kind: str, requirement: str,
     doc / ver：来源文档名与版本，写进归档文件附加 sheet 的「依据文档」列。
     diff：本次代码变更（unified diff）。非空时生成链路会解析出变更面并注入
     首轮指令，让用例聚焦改动过的路由/函数；空串则提示词逐字不变。
+    base_file：追问答复增强流程的主用例文件。非空时审核保存页会把生成结果
+    **并入这份文件**（老用例 + 新用例合并重排编号，产出全新 xlsx 不覆盖旧稿），
+    而不是按普通流程另存新文件。
     """
     jid = _jid()
     ctx = regen_ctx or None
@@ -84,6 +88,7 @@ def create(project: str, kind: str, requirement: str,
              regen_round=int((ctx or {}).get("round") or 0),
              doc=str(doc or "").strip(), ver=str(ver or "").strip(),
              diff=str(diff or "").strip(),
+             base_file=str(base_file or "").strip(),
              cases=[], quality=None)
     _spawn(jid, _work, requirement, project, kind)
     return jid

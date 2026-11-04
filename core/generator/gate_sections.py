@@ -13,7 +13,6 @@ from __future__ import annotations
 import re
 
 from core.agents.case_agent import spec
-from core.ui.automatable import split_steps
 from core.generator import dimensions as _dim
 
 # 待澄清编号：「T-01：…」要带标题前缀才算合规（spec.T3），所以编号常跟在
@@ -237,17 +236,24 @@ def threshold_section(cases: list[dict], requirement: str = "") -> dict:
                         + (f"，{declared} 个已转待澄清" if declared else ""))}
 
 
-def gate_lines(result: dict, limit: int = 8) -> list[str]:
-    """把门禁结果压成几行可读文本（工具返回与页面提示共用）。"""
-    lines = []
-    for item in result.get("blocked", [])[:limit]:
-        head = f"{item['code']} {item.get('title', '')}".strip()
-        lines.append(f"阻断｜{head}：{item.get('detail', '')}")
-    for item in result.get("warnings", [])[:limit]:
-        lines.append(f"待补｜{item['code']}：{item.get('detail', '')}")
-    return lines
+def ui_subset_warnings(subset: dict, gran_section: dict) -> list[dict]:
+    """G8/G8w/G5w：UI 子集裁剪与环境准备前置的提醒（只提醒不阻断）。
 
-
-def steps_of(case: dict) -> list[str]:
-    """对外暴露统一切分口径，避免调用方各写一份正则（历史上就吃过亏）。"""
-    return split_steps(case.get("测试步骤", []))
+    2026-11-04 从 gate.py 挪过来（gate.py 编排函数顶到 310 行红线），
+    判定口径逐字未改。
+    """
+    out: list[dict] = []
+    if (subset.get("stats") or {}).get("exclude"):
+        out.append({"code": "G8", "detail": subset.get("summary") or ""})
+    if subset.get("u10"):
+        out.append({"code": "G8w",
+                    "detail": "缺前置动作（首步即查看类），补前置步骤后再进自动化："
+                              + "、".join(subset["u10"])})
+    fev = (gran_section or {}).get("front_env") or []
+    if fev:
+        out.append({"code": "G5w",
+                    "detail": "前置条件含环境准备/页面导航描述（前置只写业务状态，"
+                              "导航写进步骤 1）："
+                              + "；".join(f"{r['title']}（含「{'、'.join(r['words'])}」）"
+                                         for r in fev[:6])})
+    return out

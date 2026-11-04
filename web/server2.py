@@ -168,6 +168,9 @@ class Handler(BaseHTTPRequestHandler):
             "/cases/result": app.view_cases_result,
             # 补充用例审核区（打回后自动补生成的结果在这里确认并入）
             "/cases/regen": app.view_cases_regen,
+            # 追问闭环（2026-11-04）：追问文档导出 / 答复导入表单
+            "/cases/questions/export": app.view_questions_export,
+            "/cases/questions/import": app.view_questions_import,
             "/ui": app.view_ui,
             "/ui/exec": app.view_ui_exec,
             # 执行进度页（POST 提交后立刻跳这里，跑完自动跳 /ui/result）
@@ -223,6 +226,8 @@ class Handler(BaseHTTPRequestHandler):
             "/cases/run": app.view_cases_run,
             "/cases/save": app.view_cases_save,
             "/cases/regen/save": app.view_cases_regen_save,
+            # 追问答复导入（POST）：闭环台账 → 已答口径起补充生成任务
+            "/cases/questions/import": app.view_questions_import_save,
             # 用例生成页的环境快照（可选增强）：与 /ui/recon 同一套底层，
             # 同步跑、失败立刻给原因——平台必须能在网页上自给自足，不靠外部代跑。
             "/cases/env": case_env_views.view_cases_env,

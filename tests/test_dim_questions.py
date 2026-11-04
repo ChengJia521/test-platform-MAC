@@ -161,22 +161,28 @@ def test_pending_items_shape():
     assert all("维度缺口" in i["ref"] for i in items)
 
 
-def test_questions_land_in_pending_sheet(tmp_path):
-    """端到端：写一份交付文件，追问自动出现在「待澄清清单」末尾且编号连续。"""
+def test_questions_land_in_pending_out(tmp_path):
+    """端到端：写一份交付文件，追问经 meta["pending_out"] 带出且编号连续。
+
+    2026-11-04 起待澄清清单不随用例文件输出（追问走独立追问文档），
+    pending 数据改由 meta["pending_out"] 回传调用方落台账。
+    """
     path = str(tmp_path / "a.xlsx")
     cases = [_write(), _case("【边界】台账-编码超长被拦截", "台账维护")]
     cases[1]["备注"] = "待产品确认：超长提示文案未定义"
-    spec.write_workbook(cases, path, "ui")
-    wb = openpyxl.load_workbook(path)
-    rows = [r for r in wb["待澄清清单"].iter_rows(min_row=2, values_only=True) if r[0]]
-    ids = [r[0] for r in rows]
+    meta = {}
+    spec.write_workbook(cases, path, "ui", meta=meta)
+    rows = meta["pending_out"]
+    assert rows, "pending_out 未回传（meta 必须原地写入）"
+    ids = [r["id"] for r in rows]
     assert ids == [f"T-{i:02d}" for i in range(1, len(ids) + 1)]
     # 用例自身的待确认项在前，维度缺口追问在后（关联用例列以「维度缺口」开头）
-    assert "维度缺口" not in str(rows[0][2])
-    tail = [r for r in rows if "维度缺口" in str(r[2])]
+    assert "维度缺口" not in str(rows[0]["ref"])
+    tail = [r for r in rows if "维度缺口" in str(r["ref"])]
     assert len(tail) == 4                        # A/D/I/S 各一条
-    assert [r[0] for r in rows[-4:]] == [r[0] for r in tail]
-    assert all("是否" in str(r[1]) or "请确认" in str(r[1]) for r in tail)
+    assert [r["id"] for r in rows[-4:]] == [r["id"] for r in tail]
+    assert all("是否" in str(r["question"]) or "请确认" in str(r["question"])
+               for r in tail)
 
 
 def test_selfcheck_row_reports_questions(tmp_path):

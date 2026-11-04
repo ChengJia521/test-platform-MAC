@@ -168,7 +168,7 @@ def test_b2_save_keeps_auto_pass_only():
     captured = {}
     started = []          # 打回会真的起补生成 job —— 必须在这里拦掉
     orig = (app.spec.write_workbook, app.store.save_case_file, app.add_feedback,
-            case_jobs.create)
+            case_jobs.create, app.question_store.register)
 
     class F:
         def __init__(self, flat):
@@ -181,11 +181,14 @@ def test_b2_save_keeps_auto_pass_only():
             v = self.flat.get(k)
             return v if isinstance(v, list) else ([v] if v is not None else [])
 
-    # 第三个参数是用例类型（决定用例编号前缀 UI/API）
-    app.spec.write_workbook = lambda cs, p, kind="ui": captured.update(cases=cs) or {}
+    # 第三个参数是用例类型（决定用例编号前缀 UI/API）；meta= 是 2026-11-04 新增
+    # （pending_out 回传追问台账用），mock 必须接住，否则保存走进失败分支。
+    app.spec.write_workbook = lambda cs, p, kind="ui", **k: captured.update(cases=cs) or {}
     app.store.save_case_file = lambda pr, t, kind="ui", dest_path="": {
         "name": "fake.xlsx", "file": t}
     app.add_feedback = lambda **kw: None
+    # 追问台账是旁路能力，测试里不能真写 data/projects/验证项目/。
+    app.question_store.register = lambda *a, **k: {"next_t": 1, "items": []}
     # 打回会调 case_jobs.create → 真起后台线程跑 graph.run → 真的去打模型。
     # 这里只验落库口径，补生成必须拦住（2026-11-01 实测：不拦每次跑单测都会
     # 真调 6 次模型，既烧配额又污染耗时统计）。
@@ -220,7 +223,8 @@ def test_b2_save_keeps_auto_pass_only():
         assert started, "打回没有触发补生成，这条用例失去了对补生成入口的覆盖"
     finally:
         (app.spec.write_workbook, app.store.save_case_file,
-         app.add_feedback, case_jobs.create) = orig
+         app.add_feedback, case_jobs.create,
+         app.question_store.register) = orig
         case_jobs._JOBS.pop(jid, None)
 
 

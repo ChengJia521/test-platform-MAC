@@ -90,8 +90,8 @@ def write_workbook(cases: list[dict], path: str,
     第 1 列「用例编号」在此生成：kind 决定前缀，**跨 sheet 全表连编**（001 起，
     全表唯一——2026-11-03 改：原先按 sheet 内行序编，两个 sheet 都从 UI-001 起，
     评审引用「UI-003」指不出是哪一条）。
-    末尾固定追加「待澄清清单」「说明与覆盖自检」两个附加 sheet（内容随本次
-    结果动态填充，meta 可传 source_doc/version/chapters/rag/openapi）。
+    末尾固定追加「说明与覆盖自检」附加 sheet；「待澄清清单」2026-11-04 起不再
+    随用例文件输出——pending 数据经 meta["pending_out"] 回传调用方，走独立追问文档。
     """
     prefix = _id_prefix(kind)
     cols = STANDARD_COLS + (("req_id",) if with_trace else ())
@@ -109,6 +109,13 @@ def write_workbook(cases: list[dict], path: str,
     # 且必须在 repair **之前**：collect_pending 是就地改传入的 dict，而 repair
     # 返回新对象——顺序反了会让调用方手里的用例看不到编号回写（单测会当场发现）。
     pending = sheets.collect_pending(cases, extra_items)
+    # pending 同时回传给调用方：待澄清清单 sheet 已不随用例文件输出（2026-11-04），
+    # 追问走独立「追问文档」，调用方拿这份数据落项目级追问台账（web/question_store）。
+    # 注意必须**原地写**传入的 meta：重绑局部名调用方拿不到（meta 里其余 key
+    # 的历史行为是局部副本，唯独 pending_out 是新契约，调用方要读）。
+    if meta is None:
+        meta = {}
+    meta["pending_out"] = pending
     # 落盘前最后一次格式自愈（幂等，调用方修过也无副作用）：编号统一、空行剔除、
     # 预期能按句对齐就对齐。门禁只能报 S3/E4 不能修，这里是唯一的修复点。
     cases = repair.repair(cases)

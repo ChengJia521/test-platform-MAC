@@ -87,8 +87,12 @@ def test_by_dim_reports_all_eight():
 
 # ------------------------------------------------------------ 读文件
 def test_same_dir_json_and_xlsx_counted_once(tmp_path):
-    """同目录 cases.json + cases.xlsx 是同一批数据，读两遍会把样本算成两倍。"""
-    rows = [_case(title=f"【正向】新增保存成功{i}") for i in range(3)]
+    """同目录 cases.json + cases.xlsx 是同一批数据，读两遍会把样本算成两倍。
+
+    标题各不相同：同名标题会在 write_workbook 的 V8 去重里被合并（2026-11-04
+    起），这条测的是「双格式只读一份」，不是标题去重，别让两个闸混在一起。
+    """
+    rows = [_case(f"【正向】新增保存成功{i}") for i in range(3)]
     spec.write_workbook(rows, str(tmp_path / "cases.xlsx"), "ui")
     (tmp_path / "cases.json").write_text(
         json.dumps(rows, ensure_ascii=False), encoding="utf-8")

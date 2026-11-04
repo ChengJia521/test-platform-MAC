@@ -4,16 +4,16 @@ __pycache__/
 venv/
 .venv/
 .pytest_cache/
-data/exports/
 .idea/
 .DS_Store
+
+# 运行期产物（体积大、可再生，不入库）
 data/_archive/
 data/uploads/
+data/exports/
 data/tmp/
-data/ui_env.json
+data/projects/*/runs/
+runs/
+.venv.windows.bak/
 data/locator_fail_*.json
 screenshots/
-logs/
-.tmp*
-*.log
-.venv.windows.bak/

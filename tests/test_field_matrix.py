@@ -129,8 +129,10 @@ def test_supplement_reads_platform_chapter_marker():
     assert any("恰好8字符时可保存" in t for t in _titles(extra))
 
 
-# ---------------------------------------------------------------- 双附加 sheet
-def test_workbook_has_modules_plus_two_extra_sheets(tmp_path):
+# ---------------------------------------------------------------- 附加 sheet
+def test_workbook_has_modules_plus_selfcheck_sheet(tmp_path):
+    """2026-11-04 起「待澄清清单」不随用例文件输出（追问走独立追问文档），
+    附加 sheet 只剩「说明与覆盖自检」，且自检页有一行追问汇总。"""
     path = str(tmp_path / "c.xlsx")
     cases = [_case("【正向】台账-列表默认加载", "台账"),
              _case("【正向】状态-启用", "状态维护"),
@@ -139,12 +141,9 @@ def test_workbook_has_modules_plus_two_extra_sheets(tmp_path):
                                                        "chapters": "5.1"})
     assert ret == {"台账": 2, "状态维护": 1}
     wb = openpyxl.load_workbook(path)
-    assert wb.sheetnames == ["台账", "状态维护"] + list(sheets.EXTRA_SHEETS)
-    for name in sheets.EXTRA_SHEETS:
-        ws = wb[name]
-        assert ws.max_row >= 2, f"{name} 内容为空"
-        assert ws.cell(2, 1).value
-        assert ws.cell(2, 2).value
+    assert wb.sheetnames == ["台账", "状态维护", sheets.EXTRA_SHEETS[1]]
+    ws = wb[sheets.EXTRA_SHEETS[1]]
+    assert ws.max_row >= 2 and ws.cell(2, 1).value and ws.cell(2, 2).value
 
 
 def test_extra_sheet_headers_never_say_case_title(tmp_path):
@@ -153,24 +152,29 @@ def test_extra_sheet_headers_never_say_case_title(tmp_path):
     spec.write_workbook([_case("【正向】台账-加载")], path, "ui")
     wb = openpyxl.load_workbook(path)
     for name in sheets.EXTRA_SHEETS:
+        if name not in wb.sheetnames:
+            continue                   # 待澄清清单已不随新文件输出，只查在场的
         head = [c.value for c in wb[name][1] if c.value is not None]
         assert "用例标题" not in head
 
 
-def test_pending_sheet_matches_case_notes(tmp_path):
+def test_pending_out_matches_case_notes(tmp_path):
     path = str(tmp_path / "c.xlsx")
     cases = [_case("【边界】台账编码-超过20字符时被拦截"),
              _case("T-xx 待澄清：台账编码规则未定义")]
     cases[0]["备注"] = "待产品确认：超长提示文案未定义"
-    spec.write_workbook(cases, path, "ui")
-    wb = openpyxl.load_workbook(path)
-    rows = [r for r in wb["待澄清清单"].iter_rows(min_row=2, values_only=True) if r[0]]
+    meta = {}
+    spec.write_workbook(cases, path, "ui", meta=meta)
+    rows = meta["pending_out"]
     # 用例自身的待确认项排在最前，其后是维度缺口追问（A/D/S/I 各一条）；
     # 断言编号连续而不是总条数——追问条数随覆盖情况变，不该锁死在这里。
-    assert [r[0] for r in rows] == [f"T-{i:02d}" for i in range(1, len(rows) + 1)]
-    assert all("T-" not in str(r[2]).split("-")[0] for r in rows)
-    assert "T-02" in str(rows[1][2])          # 关联用例用最终编号
+    assert [r["id"] for r in rows] == [f"T-{i:02d}" for i in range(1, len(rows) + 1)]
+    assert all("T-" not in str(r["ref"]).split("-")[0] for r in rows)
+    assert "T-02" in str(rows[1]["ref"])      # 关联用例用最终编号
     assert "T-01" in cases[0]["备注"]         # 编号回写进用例备注
+    # 用例文件本身不再有待澄清清单页
+    wb = openpyxl.load_workbook(path)
+    assert "待澄清清单" not in wb.sheetnames
 
 
 def test_read_and_count_ignore_extra_sheets(tmp_path):
@@ -189,7 +193,7 @@ def test_read_and_count_ignore_extra_sheets(tmp_path):
 
 
 def test_generation_hook_supplements_and_rewrites(tmp_path):
-    """生成链路接到矩阵后的样子：归档文件被补齐，并带上两个附加 sheet。
+    """生成链路接到矩阵后的样子：归档文件被补齐，并带上附加自检 sheet。
 
     这条不经过模型——直接喂一段「Agent 已落库」的用例与需求原文，验证
     case_jobs 的补充挂钩确实把矩阵写进了同一份交付文件。
@@ -204,7 +208,7 @@ def test_generation_hook_supplements_and_rewrites(tmp_path):
     assert len(res["cases"]) == res["count"]
     wb = openpyxl.load_workbook(path)
     assert "公路基础数据" in wb.sheetnames
-    assert all(n in wb.sheetnames for n in sheets.EXTRA_SHEETS)
+    assert sheets.EXTRA_SHEETS[1] in wb.sheetnames   # 待澄清清单已不随文件输出
     # 补充的校验用例落在同一个模块 sheet 里，而不是另起一张
     assert len(spec.read_workbook(path)) == res["count"]
     assert app._count_cases([{"file": path}]) == res["count"]

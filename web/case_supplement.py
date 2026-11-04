@@ -142,6 +142,9 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         merged_meta["requirement"] = requirement   # 让追问措辞能点到具体缺口
         merged_meta["chapters"] = "、".join(stat.get("chapters") or [])
         spec.write_workbook(merged, path, kind, meta=merged_meta)
+        # pending 数据带出（2026-11-04）：待澄清清单不再随用例文件输出，
+        # 调用方（job 产物消费方/测试）从 res["pending"] 拿追问全集。
+        out["pending"] = merged_meta.get("pending_out") or []
     except Exception as e:  # noqa: BLE001  落盘失败不影响已生成结果
         _append_steps(jid, [f"[字段校验矩阵] 重写归档文件失败：{e}（原文件保留）"])
     return out

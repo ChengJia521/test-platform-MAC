@@ -146,9 +146,10 @@ def test_end_to_end_supplement_on_synthetic_prd(tmp_path):
 
     wb = openpyxl.load_workbook(path)
     assert wb.sheetnames[0] == "台账维护"
-    for name in sheets.EXTRA_SHEETS:
-        assert name in wb.sheetnames
-        assert wb[name].max_row >= 2, f"{name} 内容为空"
+    # 2026-11-04 起「待澄清清单」不随用例文件输出，附加 sheet 只剩自检页
+    selfcheck = sheets.EXTRA_SHEETS[1]
+    assert selfcheck in wb.sheetnames
+    assert wb[selfcheck].max_row >= 2
 
     titles = [c["用例标题"] for c in spec.read_workbook(path)]
     # 区间双向就位
@@ -161,36 +162,35 @@ def test_end_to_end_supplement_on_synthetic_prd(tmp_path):
     assert not any("运单状态" in t for t in titles)
     assert not any("图1" in t or "阈值区间" in t for t in titles)
     # 表头红线：附加 sheet 不得含「用例标题」
-    for name in sheets.EXTRA_SHEETS:
-        head = [c.value for c in wb[name][1] if c.value is not None]
-        assert "用例标题" not in head
+    head = [c.value for c in wb[selfcheck][1] if c.value is not None]
+    assert "用例标题" not in head
 
-    # 待澄清清单 ⊇ pending_confirm 检测项（同一批用例、同一段原文）
+    # 追问全集 ⊇ pending_confirm 检测项（同一批用例、同一段原文）；
+    # 2026-11-04 起追问经 res["pending"] 带出（不再写进用例文件）。
     found = pending_confirm.scan(res["cases"], PRD_MIXED, annotate=False)
     expected = {f"{it['kind']}：{it['expect'] or it['title']}"
                 for it in found.get("items") or []}
-    rows = [r for r in wb["待澄清清单"].iter_rows(min_row=2, values_only=True) if r[0]]
-    listed = {str(r[1] or "").strip() for r in rows}
+    listed = {str(it.get("question") or "").strip() for it in res.get("pending") or []}
     assert expected, "合成 PRD 未触发任何待澄清检测项，断言会变空转"
     assert expected <= listed
 
 
 # ---------------------------------------------------------------- 待澄清一致性
 def test_pending_expect_marker_lands_in_list(tmp_path):
-    """预期里就地标【待确认】是模型最常用的写法，必须进待澄清清单。"""
+    """预期里就地标【待确认】是模型最常用的写法，必须进追问全集。"""
     path = str(tmp_path / "p.xlsx")
     cases = [_case("【异常】机型-为空时提交被拦截"),
              _case("【异常】机型-导入越界值被拦截")]
     cases[0]["预期结果"] = "1、提示「机型不能为空」【待确认】。\n2、保存失败。"
     cases[1]["备注"] = "需产品确认：导入错误行提示文案"
-    spec.write_workbook(cases, path, "ui")
-    wb = openpyxl.load_workbook(path)
-    rows = [r for r in wb["待澄清清单"].iter_rows(min_row=2, values_only=True) if r[0]]
+    meta = {}
+    spec.write_workbook(cases, path, "ui", meta=meta)
+    rows = meta["pending_out"]
     # 两条用例自身的待确认项 + 维度缺口追问（A4）；这里只锁「用例产生的都在」，
     # 追问条数由 tests/test_dim_questions.py 单独约束。
     assert len(rows) >= 2
     # 问题文案要能直接拿去问产品，不是把用例标题抄一遍
-    assert any("机型不能为空" in str(r[1]) for r in rows)
+    assert any("机型不能为空" in str(r["question"]) for r in rows)
     assert all(c["备注"].startswith("T-") for c in cases)
 
 

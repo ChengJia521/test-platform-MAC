@@ -1,0 +1,49 @@
+{
+ "ts": "2026-11-04 14:28:51",
+ "rows": [
+  {
+   "project": "电商订单",
+   "base": "http://127.0.0.1:59883/",
+   "total": 5,
+   "passed": 4,
+   "failed": 1,
+   "rc": 1,
+   "violations": 0,
+   "recon_ok": true,
+   "hits": 3,
+   "todos": 0,
+   "cases_xlsx": "data\\projects\\电商订单\\cases\\ui\\电商订单-UI测试用例.xlsx",
+   "script": "data\\projects\\电商订单\\runs\\generality-20261104-142801\\script.py",
+   "tail": [
+    "-------------------------- Captured stdout teardown ---------------------------",
+    "",
+    "[失败截图] D:\\WrokBuddy\\搭建全自动化测试平台\\Test-Agent\\test-platform\\data\\projects\\电商订单\\runs\\generality-20261104-142801\\screenshots\\test_04_正向切换退款记录页签查看退款列表_chromium___142823.png",
+    "=========================== short test summary info ===========================",
+    "FAILED data/projects/电商订单/runs/generality-20261104-142801/script.py::test_04_正向切换退款记录页签查看退款列表[chromium]",
+    "1 failed, 4 passed in 22.52s"
+   ]
+  },
+  {
+   "project": "支付交易",
+   "base": "http://127.0.0.1:59883/trade",
+   "total": 5,
+   "passed": 4,
+   "failed": 1,
+   "rc": 1,
+   "violations": 0,
+   "recon_ok": true,
+   "hits": 3,
+   "todos": 0,
+   "cases_xlsx": "data\\projects\\支付交易\\cases\\ui\\支付交易-UI测试用例.xlsx",
+   "script": "data\\projects\\支付交易\\runs\\generality-20261104-142826\\script.py",
+   "tail": [
+    "-------------------------- Captured stdout teardown ---------------------------",
+    "",
+    "[失败截图] D:\\WrokBuddy\\搭建全自动化测试平台\\Test-Agent\\test-platform\\data\\projects\\支付交易\\runs\\generality-20261104-142826\\screenshots\\test_04_正向切换退款明细页签查看退款交易_chromium___142847.png",
+    "=========================== short test summary info ===========================",
+    "FAILED data/projects/支付交易/runs/generality-20261104-142826/script.py::test_04_正向切换退款明细页签查看退款交易[chromium]",
+    "1 failed, 4 passed in 21.81s"
+   ]
+  }
+ ]
+}

@@ -85,7 +85,7 @@ def main() -> None:
               f"（全局 _shared 仍对其生效，无需重复写入）。")
     else:
         n = seed("")
-        print(f"完成：{n} 条通用口径已写入全局 _shared 的 review_rules"
+        print(f"完成：{n} 条通用口径已写入全局 _shared 的口径规则库"
               f"（对所有项目常驻生效，解决冷启动）。")
         show_global()
 
