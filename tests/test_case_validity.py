@@ -1,0 +1,144 @@
+# -*- coding: utf-8 -*-
+"""用例成立性判据（case_validity）单测。
+
+背景：平台 8 维审计只查句子质量，46 条「步骤：核对呈现内容；预期：<需求说明栏
+原文>」的伪用例全量过闸。本模块给布尔结论（成立/不成立），判据必须满足：
+人工基线 78 条零误报、平台旧稿 57~65% 命中。这里的用例固化两侧的代表性样本。
+"""
+from core.generator.case_validity import (
+    _strip_enum,
+    judge,
+    judge_batch,
+)
+
+
+def _case(**kw) -> dict:
+    base = {
+        "用例编号": "UI-001",
+        "用例标题": "【正向】默认条件查询",
+        "前置条件": "1. 账号：user_001（查询权限）\n2. 数据：至少 1 个有轨迹的车辆\n3. 环境：1022 发版环境\n4. 入口：车辆查询菜单",
+        "测试步骤": "1、输入车牌「云F03786D」\n2、点击【查询】",
+        "预期结果": "1、条件区显示所填车牌号\n2、结果区显示 1 条记录，页面无报错提示",
+        "优先级": "P0",
+        "备注": "改动 2-(1)",
+        "页面菜单": "车辆查询",
+    }
+    base.update(kw)
+    return base
+
+
+# ------------------------------------------------------------ 单规则
+def test_v1_steps_expected_count_mismatch():
+    c = _case(预期结果="1、条件区显示所填车牌号")
+    assert "V1" in judge(c)
+
+
+def test_v2_step_without_action():
+    c = _case(测试步骤="1、车牌号为合法值\n2、点击【查询】")
+    assert "V2" in judge(c)
+
+
+def test_v2_clear_is_an_action():
+    """「清空输入框」是可执行动作（点控件自带清空图标），不算缺 HOW。"""
+    c = _case(测试步骤="1、清空「车牌号」\n2、点击【查询】")
+    assert "V2" not in judge(c)
+
+
+def test_v3_expectation_without_landing_point():
+    c = _case(预期结果="1、车牌号处理完毕")
+    assert "V3" in judge(c)
+
+
+def test_v3_icon_movement_is_landing():
+    """「图标沿轨迹移动」「指针停在中段」是眼睛能核的行为，不算无落点。"""
+    c = _case(预期结果="1、车辆图标位于轨迹起点并沿轨迹移动\n2、车辆图标停在轨迹中点")
+    assert "V3" not in judge(c)
+
+
+def test_v4_undecidable_or():
+    c = _case(预期结果="1、被引导至登录页或返回未授权提示")
+    assert "V4" in judge(c)
+
+
+def test_v6_condition_as_step():
+    c = _case(测试步骤="1、等待后台处理完成\n2、查看结果")
+    assert "V6" in judge(c)
+
+
+def test_v7_precondition_missing_elements():
+    c = _case(前置条件="已登录系统")
+    assert "V7" in judge(c)
+
+
+def test_v8_duplicate_title():
+    a = _case()
+    b = _case(用例编号="UI-002")
+    res = judge_batch([a, b])
+    ids = {d["id"]: d["rules"] for d in res["details"]}
+    assert "V8" in ids["UI-001"] and "V8" in ids["UI-002"]
+
+
+# ------------------------------------------------------------ V9 抄本判定
+def test_v9_flags_paragraph_copy():
+    req = "功能说明：车牌颜色：蓝色/黄色/黄绿色；其余均为错误车牌颜色，系统给出校验提示"
+    c = _case(预期结果="1、车牌颜色页面上应看到：车牌颜色：蓝色/黄色/黄绿色；其余均为错误车牌颜色")
+    assert "V9" in judge(c, req)
+
+
+def test_v9_allows_quoted_texts():
+    """需求明写的提示文案用「」按原文引用，是合法预期。"""
+    req = "校验提示：请输入车牌号"
+    c = _case(预期结果="1、页面提示「请输入车牌号」")
+    assert "V9" not in judge(c, req)
+
+
+def test_v9_allows_field_checklist():
+    """清单式断言（字段罗列）剥掉枚举项后只剩骨架，不算抄本。"""
+    req = "内容区显示车辆最后定位（经纬度）、当前位置、速度、方向、在线状态、定位时间"
+    c = _case(预期结果="1、内容区显示车辆最后定位（经纬度）、当前位置、速度、方向、在线状态、定位时间")
+    assert "V9" not in judge(c, req)
+
+
+def test_v9_allows_single_behavior_sentence():
+    """单句行为描述照需求写进预期是合法做法；整段搬运才是抄本。"""
+    req = "拖动时间轴时显示当前拖动的日期时间节点"
+    c = _case(预期结果="1、拖动时显示当前拖动的日期时间节点")
+    assert "V9" not in judge(c, req)
+
+
+def test_strip_enum_collapses_short_items():
+    assert _strip_enum("显示甲、乙、丙、丁") == "显示甲、"
+    assert _strip_enum("显示甲，这句话很长不算枚举项") == "显示甲，这句话很长不算枚举项"
+
+
+# ------------------------------------------------------------ 整批
+def test_judge_batch_summary_counts():
+    good = _case()
+    bad = _case(用例编号="UI-002", 用例标题="【正向】修改条件后查询",
+                测试步骤="1、车牌号为合法值")
+    res = judge_batch([good, bad])
+    assert res["total"] == 2 and res["invalid"] == 1
+    assert res["by_rule"].get("V2") == 1
+
+
+def test_valid_case_passes_all_rules():
+    assert judge(_case()) == []
+
+
+# ------------------------------------------------------------ 接入自检页
+def test_selfcheck_rows_report_validity():
+    """交付自检页必须给成立性结论：无效用例要能看到规则码与样例。"""
+    from core.agents.case_agent import sheets
+    bad = _case(用例标题="【正向】坏例",
+                测试步骤="1、车牌号为合法值",
+                预期结果="1、条件区显示所填车牌号\n2、页面无报错提示")
+    rows = dict(sheets.selfcheck_rows({"M": [bad]}, [bad]))
+    assert "成立性核对（V1-V9）" in rows
+    assert "成立 0/1" in rows["成立性核对（V1-V9）"] or "V2" in str(rows)
+
+
+def test_selfcheck_rows_validity_all_pass():
+    from core.agents.case_agent import sheets
+    good = _case()
+    rows = dict(sheets.selfcheck_rows({"M": [good]}, [good]))
+    assert "四问全部通过" in rows["成立性核对（V1-V9）"]

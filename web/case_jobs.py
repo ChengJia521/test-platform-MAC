@@ -1,0 +1,290 @@
+"""后台任务（job）的创建与进度查询，供长耗时操作异步执行。
+
+本模块负责**用例生成**这一条长耗时链路（Agent 一次生成要跑 4~8 轮模型调用，
+实测 1~3 分钟）。同步等会把 HTTP 请求挂死——浏览器一直转圈，用户以为卡住而
+重复提交，进而重复烧 token。所以提交后立刻返回进度页，由页面轮询拿实时日志。
+
+任务表与进度快照在 `web/job_store`，Web 测试 Agent 的任务在 `web/ui_agent_jobs`
+（本模块按老名字转出 `get` / `progress` / `create_ui_agent`，web 层调用不用改）。
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+# 门面转发：web 层与既有测试仍按 case_jobs.<名字> 取用，行为不变。
+# `_JOBS` / `_LOCK` 是**同一个对象**（不是副本），原地增删改对两边都生效。
+from web.job_store import (  # noqa: F401
+    _JOBS, _LOCK, _MAX_KEEP, _append_steps, _finish, _jid, _new_job, _spawn,
+    get, progress,
+)
+from web.ui_agent_jobs import _AGENT_LOCK, _AGENT_WAIT, create_ui_agent  # noqa: F401
+# 确定性补充层拆在 case_supplement（那里只算规则，不碰任务调度）；
+# 按老名字转出，测试与既有调用 `case_jobs._supplement_matrix` 不变。
+from web.case_supplement import supplement_matrix as _supplement_matrix  # noqa: F401
+
+# 分批生成并发度：块之间彼此独立（各自落自己的临时文件），并发跑能把总时长从
+# 「各块之和」压到「最慢那块附近」。默认 3 —— 再高容易触发中转端点限流（实测
+# 3 并发稳定，4 以上 429 概率明显上升）；被限流时用环境变量下调：
+#   set CASE_BATCH_WORKERS=2
+_BATCH_WORKERS = 3
+
+
+def batch_workers() -> int:
+    """并发块数（环境变量可调，夹在 1~4 之间：1 = 退回逐块串行）。"""
+    try:
+        n = int(os.environ.get("CASE_BATCH_WORKERS") or _BATCH_WORKERS)
+    except (TypeError, ValueError):
+        n = _BATCH_WORKERS
+    return max(1, min(4, n))
+
+
+# 每块的生成指令：要求「一次写全」而不是「一次最多 N 条」——后者会让模型
+# 一轮只写几条、反复检索试探，把轮次耗在拆着写上（实测 8 轮里 3 轮这么没的）。
+# 条数上限压到 10~13：单请求耗时 ≈ 输出体积，15~19 条时会贴到上游网关的
+# ~190s 窗口上直接 504（实测 194.4s / 189.5s 撞线）。步骤与预期也一句话封顶，
+# 长篇步骤既拉长耗时又不进自动化（step_guard 只认一句一动作）。
+_BATCH_HINT = ("\n\n注意：以上只是需求的一个片段，请只针对它生成用例，"
+               "不要涉及片段之外的内容。本块请一次写全 10~13 条用例"
+               "（正向/异常/边界都要有），单条步骤控制在 3~6 步、预期一句话"
+               "（一句一动作、带具体文案或数值），"
+               "不要分多次少量试探，也不要对同一章节重复检索；"
+               "信息够用就直接 write_cases 落库。")
+
+# 双文档输入专用：基线正文不随块下发（它 1 万字，塞进每块必撞网关窗口），
+# 改为「已入库、按需检索」。缺字段规格时让模型去查，比让它猜更可靠——
+# 2026-11-03 实测：不给这条提示时，模型会把基线里的枚举/范围凭印象补，
+# 臆造检测能拦一部分，但拦不住「看起来合理」的取值。
+_DUAL_BG_HINT = ("\n\n注意：完整需求已作为背景基线入库。上面片段里的改动点如果要用到"
+                 "字段规格、枚举取值、错误文案、边界范围，而片段里没写全，"
+                 "用 search_prd(keyword=..., source=\"baseline\") 或 read_chapter "
+                 "按章节号检索，不要凭印象编。**只为上面的改动点设计用例**——"
+                 "基线里本次没改到的功能不要全量出用例，最多补直接影响到的回归点。")
+
+# ---------------------------------------------------------------- 用例生成
+def create(project: str, kind: str, requirement: str,
+           keys: list[str] | None = None,
+           regen_ctx: dict | None = None,
+           doc: str = "", ver: str = "", diff: str = "") -> str:
+    """启动后台生成任务，返回 job id。
+
+    keys 保留选中章节，供反馈归类。
+    regen_ctx 非空表示这是「单条补生成」任务：只重写被打回的那一条，
+    结果只进 job.cases，**不在这里合并文件**——并入与否由补充审核区确认后处理。
+    doc / ver：来源文档名与版本，写进归档文件附加 sheet 的「依据文档」列。
+    diff：本次代码变更（unified diff）。非空时生成链路会解析出变更面并注入
+    首轮指令，让用例聚焦改动过的路由/函数；空串则提示词逐字不变。
+    """
+    jid = _jid()
+    ctx = regen_ctx or None
+    _new_job(jid, project=project, kind=kind, keys=list(keys or []),
+             type="regen" if ctx else "full", regen_ctx=ctx,
+             regen_round=int((ctx or {}).get("round") or 0),
+             doc=str(doc or "").strip(), ver=str(ver or "").strip(),
+             diff=str(diff or "").strip(),
+             cases=[], quality=None)
+    _spawn(jid, _work, requirement, project, kind)
+    return jid
+
+
+def _work(jid: str, requirement: str, project: str, kind: str) -> None:
+    try:
+        from core.agents.case_agent import graph
+        from core.agents.case_agent import spec
+        from core.agents.case_agent.prompt import needs_dual_doc
+        from core.generator.batch_split import split_for_generation
+
+        job = get(jid) or {}
+        doc, ver = str(job.get("doc") or ""), str(job.get("ver") or "")
+        diff = str(job.get("diff") or "")
+        # 双文档只切「本次变更」段：基线是背景，不是待覆盖需求（见 batch_split 注释）。
+        chunks = split_for_generation(requirement)
+        if needs_dual_doc(requirement):
+            # 基线正文不随块下发，改为「已入库、按需检索」，否则每块都背上 1 万字。
+            chunks = [c + _DUAL_BG_HINT for c in chunks]
+        if len(chunks) <= 1:
+            out = graph.run(chunks[0] if chunks else requirement,
+                            project=project, kind=kind,
+                            doc=doc, ver=ver, diff_text=diff,
+                            fact_source=requirement,
+                            on_step=lambda entries: _append_steps(jid, entries))
+        else:
+            out = _run_batches(jid, chunks, project, kind, doc, ver, diff,
+                               fact_source=requirement)
+        # 入口分流（core/intent_router）：需求写的是「跑 UI 用例」这类
+        # UI 自动化诉求时 Agent 不会启动模型，直接把话挂进日志等人换入口。
+        if out.get("end_reason") == "redirect":
+            r = out.get("redirect") or {}
+            _append_steps(jid, ["[分流] " + str(r.get("message") or "")])
+            _finish(jid, status="done", cases=[], count=0, quality=None,
+                    end_reason="redirect", draft_file="", redirect=r)
+            return
+        # 缺标题的条目不进交付文件，也不计入条数：它既执行不了也追溯不了。
+        # 这里统一剔除并留痕（单批/分批两条路都经过这里），避免「页面显示 88 条、
+        # 下载文件只有 58 条」这种对不上的情况（2026-10-31 真实端到端踩到）。
+        _raw = out.get("cases") or []
+        _kept = [c for c in _raw if not spec.is_blank(c)]
+        if len(_kept) != len(_raw):
+            lost = [c for c in _raw if spec.is_blank(c)]
+            # 带上原始键名：否则只知道「丢了 14 条」，不知道模型到底写了什么键，
+            # 没法判断是别名表缺项还是它压根没给标题。
+            keys = next((", ".join(list(c.keys())[:8]) for c in lost if c), "（空对象）")
+            _append_steps(jid, [f"[告警] {len(lost)} 条用例缺「用例标题」，"
+                                f"未写入交付文件（已从条数中扣除）；"
+                                f"首个缺失条目的原始键：{keys}"])
+            out["cases"], out["count"] = _kept, len(_kept)
+        out = _supplement_matrix(jid, requirement, out, kind,
+                                 meta={"source_doc": doc, "version": ver,
+                                       "project": project})
+        timings = out.get("timings") or []
+        llm_elapsed = float(out.get("llm_elapsed") or 0)
+        # 耗时留痕：一行汇总（模型名取最后一次调用的），供和网关单请求超时窗口比对。
+        model = next((str(t.get("model") or "") for t in reversed(timings)
+                      if t.get("model")), "")
+        if llm_elapsed:
+            _append_steps(jid, [f"[耗时] 模型调用合计 {llm_elapsed:.1f}s（共 "
+                                f"{len(timings)} 次）",
+                                f"[generate] elapsed={llm_elapsed:.1f}s "
+                                f"model={model or 'unknown'} "
+                                f"count={out.get('count', 0)}"])
+        _append_steps(jid, _p0_lines(out.get("cases") or [], project))
+        # **0 条产出不算成功**（2026-11-03 实测）：主模型偶尔只回一段说明、
+        # 一个工具都不调就收尾，草稿 0 条。此时报 status=done 会让用户拿到
+        # 空文件却看到"生成成功"——比报错更难查。判成 error 并说清原因。
+        if not out.get("cases"):
+            reason = str(out.get("end_reason") or "")
+            _append_steps(jid, [
+                "[失败] 本次未产出任何用例（模型未调用工具即结束）。"
+                + (f"结束原因：{reason}。" if reason else "")
+                + "请重跑，或检查模型服务是否可用。"])
+            _finish(jid, status="error",
+                    error="模型未产出任何用例（无工具调用即结束）"
+                          + (f"，结束原因 {reason}" if reason else ""),
+                    count=0, elapsed=llm_elapsed, timings=timings)
+            return
+        # 图里带回来的 quality 是**最后一次 write_cases** 的自查（模型往往分几批写），
+        # 直接展示会报「16/16 条合规」而交付文件有 106 条。合并后按整批重算一遍。
+        quality = out.get("quality")
+        try:
+            from core.generator.quality_check import check_batch
+            quality = check_batch(out.get("cases") or []) or quality
+        except Exception:  # noqa: BLE001  自检是附加信息，不该拖垮生成
+            pass
+        _finish(jid, status="done", cases=out.get("cases") or [],
+                count=out.get("count", 0), quality=quality,
+                end_reason=out.get("end_reason", ""),
+                elapsed=llm_elapsed, timings=timings,
+                draft_file=out.get("file", ""))
+    except Exception as e:  # noqa: BLE001
+        _finish(jid, status="error", error=f"{type(e).__name__}: {e}")
+
+
+def _run_batches(jid: str, chunks: list[str], project: str, kind: str,
+                 doc: str, ver: str, diff: str = "",
+                 fact_source: str = "") -> dict:
+    """分批并发生成，全部完成后按原逻辑合并重写。
+
+    并发为什么安全：每块的落库结果与上下文都放在线程局部（`tools_io`），
+    各块写自己的临时 xlsx，互不覆盖；合并只在所有块返回后进行。
+    合并口径与串行版完全一致：按块序拼 cases → 统一 normalize → 重写最后一份，
+    其余临时文件删掉，避免归档目录留一堆半成品。
+
+    diff 每块都给：变更面属于整份需求的实现侧上下文，不按章节切分；
+    文本预算仅 ~700 字符，N 块的重复注入成本可接受。
+    """
+    from core.agents.case_agent import graph, spec
+
+    total = len(chunks)
+    workers = min(batch_workers(), total)
+    _append_steps(jid, [f"[分批生成] 章节拆为 {total} 批，并发 {workers} 路生成后合并"])
+
+    def _one(i: int) -> dict:
+        ch = chunks[i - 1]
+        where = f"[批{i}]"
+        _append_steps(jid, [f"{where} 开始（{len(ch)} 字符）"])
+        req = ch + _BATCH_HINT
+        try:
+            part = graph.run(req, project=project, kind=kind, doc=doc, ver=ver,
+                             chunk=i, diff_text=diff, fact_source=fact_source,
+                             on_step=lambda entries, w=where: _append_steps(
+                                 jid, [f"{w} {e}" for e in entries]))
+        except Exception as e:  # noqa: BLE001  单块失败不拖垮其他块
+            _append_steps(jid, [f"{where} 失败：{type(e).__name__}: {e}"])
+            return {"chunk": i, "cases": [], "file": "", "timings": [],
+                    "llm_elapsed": 0.0, "end_reason": "error", "quality": None}
+        _append_steps(jid, [f"{where} 完成 {part.get('count', 0)} 条"
+                            f"（模型 {float(part.get('llm_elapsed') or 0):.1f}s）"])
+        return {"chunk": i, "cases": part.get("cases") or [],
+                "file": part.get("file") or "", "timings": part.get("timings") or [],
+                "llm_elapsed": float(part.get("llm_elapsed") or 0),
+                "end_reason": part.get("end_reason") or "", "quality": part.get("quality")}
+
+    t0 = time.time()
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        parts = list(ex.map(_one, range(1, total + 1)))
+    wall = time.time() - t0
+
+    cases, timings, files, llm_elapsed = [], [], [], 0.0
+    end_reason, quality, errors = "", None, 0
+    for p in parts:                       # ex.map 保序 = 块序，合并顺序与串行一致
+        cases.extend(p["cases"])
+        timings.extend(p["timings"])
+        llm_elapsed += p["llm_elapsed"]
+        if p["file"]:
+            files.append(p["file"])
+        if p["end_reason"] == "error":
+            errors += 1
+        elif p["end_reason"]:
+            end_reason = end_reason or p["end_reason"]
+        if p["quality"] is not None:      # 兜底：整批算不出来时至少有一块的数
+            quality = p["quality"]
+    # 各块的 quality 只能当兜底——它是**单块**的 total/clean，直接返回会让
+    # 页面报「12/12 条合规」而交付文件里有 96 条。合并后用整批重算一遍，
+    # 顺带把跨块的 T-xx 重号也检出来（单块内看不到）。
+    if total > 1:
+        try:
+            from core.generator.quality_check import check_batch
+            quality = check_batch(cases)
+        except Exception:  # noqa: BLE001  自检是附加信息，不该拖垮生成
+            pass
+    _append_steps(jid, [f"[分批生成] 并发完成：墙钟 {wall:.1f}s，"
+                        f"各块模型耗时合计 {llm_elapsed:.1f}s（串行下界）"
+                        + (f"，{errors} 块失败" if errors else "")])
+
+    path = files[-1] if files else ""
+    if path and cases:
+        spec.write_workbook(spec.normalize(cases), path, kind,
+                            meta={"source_doc": doc, "version": ver,
+                                  "project": project,
+                                  # 分批合并后的文件也要能做核对：用**完整需求原文**
+                                  # （fact_source），不是各块切片拼起来的改动段——
+                                  # 双文档模式下基线正文压根不在 chunks 里，拿切片当
+                                  # 「出处」会把基线里的真实内容判成臆造（2026-11-03）。
+                                  "requirement": fact_source or "\n".join(chunks)})
+        for old in files[:-1]:  # 其余批次的临时落盘文件已并入最后一份
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+    return {"cases": cases, "count": len(cases), "quality": quality,
+            "end_reason": "error" if errors == total else end_reason,
+            "timings": timings, "llm_elapsed": llm_elapsed, "file": path,
+            "batch_wall": round(wall, 1), "batch_workers": workers}
+
+
+def _p0_lines(cases: list[dict], project: str = "") -> list[str]:
+    """P0 占比体检的日志行（超阈值时带警示与清单，供进度页直接看）。
+
+    阈值按项目配置读（`config/case_quality.json` 的 `p0_ratio_limit`，
+    默认 30%），不在这里写死数字。
+    """
+    if not cases:
+        return []
+    try:
+        from core.generator import priority_ratio as pr
+        res = pr.analyze(cases, project=project)
+        return [f"[P0占比] {res['summary']}"] + pr.warning_lines(res)
+    except Exception as e:  # noqa: BLE001
+        return [f"[P0占比] 统计失败：{type(e).__name__}: {e}"]

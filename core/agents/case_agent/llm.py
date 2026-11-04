@@ -1,0 +1,54 @@
+"""Agent 主模型：用 ChatOpenAI 的 OpenAI 兼容模式接 GLM / DeepSeek / 自建端点。
+
+模型名、温度、最大 token、超时全部来自 `config/models.json`
+（`agent_model` / `temperature` / `max_tokens` / `timeout`），**改配置即生效**；
+密钥与网关地址同样来自该配置，代码里不出现任何密钥。
+主模型失败时（429/限流/网络）由 graph.py 在节点内回退到裸 urllib 的 CHAIN 降级链。
+"""
+
+from __future__ import annotations
+
+from core import model_config
+
+# 兼容变量：脚本可以 `llm_mod.AGENT_MODEL = "glm:glm-4.5-air"` 临时换模型
+# （scripts/demo_agent.py 就是这么用的）。这里存 import 时的快照，_agent_model()
+# 通过「有没有被改过」判断走显式覆盖还是走最新配置。
+AGENT_MODEL = model_config.agent_model()
+_BOOT_AGENT_MODEL = AGENT_MODEL
+
+# 兼容变量：import 时快照一份，供 web_agent 透出与脚本打印；
+# 真正下发用 get_llm() 里活读的配置值（改了 models.json 立刻生效）。
+TEMPERATURE = model_config.generation()["temperature"]
+MAX_TOKENS = model_config.generation()["max_tokens"]
+TIMEOUT = model_config.generation()["timeout"]
+
+
+def _agent_model() -> str:
+    """显式赋值过 AGENT_MODEL 就用它，否则读 config/models.json 的最新值。"""
+    if AGENT_MODEL != _BOOT_AGENT_MODEL:
+        return AGENT_MODEL
+    return model_config.agent_model()
+
+
+def get_llm(model: str | None = None):
+    """构造 ChatOpenAI。api_key 只从环境变量取，缺失时 _key() 会直接报错。"""
+    from langchain_openai import ChatOpenAI
+
+    from core.generator.case_generator import PROVIDERS, _key, _split_model
+
+    cfg = model_config.generation()
+    provider, name = _split_model(model or _agent_model())
+    return ChatOpenAI(
+        model=name,
+        base_url=PROVIDERS[provider],
+        api_key=_key(provider),
+        temperature=cfg["temperature"],
+        max_tokens=cfg["max_tokens"],
+        # 软窗口启用时取小值：网关对单请求另有窗口，等到本地 600s 早就被 504 了。
+        timeout=model_config.effective_timeout()[0],
+    )
+
+
+def get_llm_with_tools(tools: list):
+    """把工具 schema 绑到模型上，供 ReAct 的 model 节点使用。"""
+    return get_llm().bind_tools(tools)

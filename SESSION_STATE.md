@@ -1,0 +1,324 @@
+# 会话恢复指南（SESSION_STATE）
+
+> **用途**：DSH 会话过长后开新会话，读本文件即可恢复上下文。
+> **给新会话的第一句话**：`读 test-platform/SESSION_STATE.md，继续开发`
+>
+> 📎 **配套文档**（需要更完整上下文时再读，不必每次都读）：
+> - `docs/PROJECT_PROMPT.md` — 完整项目 prompt（架构/铁律/用户偏好/目录）
+> - `docs/HANDOFF_20261018.md` — 上次会话的决策依据与踩坑复盘
+>
+> ⚠️ **本文只写「现在是什么状态」，不写「历史流水账」。**
+> 每修一个 bug 就往这里加一行，会让每个新会话的固定成本不断膨胀。
+> 修完的 bug 不必记录；只有**还可能再次踩的约束**才写进第七节。
+> 最近更新：2026-10-31
+
+---
+
+## 一、项目
+
+**测试可视化平台**（Python，单人本地使用）。核心链路：
+
+```
+上传 PRD → AI 生成用例（按用户模板）→ 人工审核（P0/P1 必审）
+  → 生成 Playwright/requests 脚本 → 执行 → Allure 报告
+  → 按用户模板导出 Word/Markdown
+```
+
+- 工作目录：`D:\WrokBuddy\搭建全自动化测试平台\Test-Agent\test-platform`
+- 被测项目：物流车船轨迹可视化查询（中数联冷链平台）
+
+### 关键决策（勿推翻重议）
+
+| 决策 | 结论 |
+|---|---|
+| 语言/形态 | Python + 原生 `http.server`，无前端框架 |
+| 模型链 | `glm-4.7-flash` → `deepseek-flash` → `glm-4.5-air` 自动降级 |
+| DeepSeek | **可用**。必须显式关思考，否则 token +86% 且 parse-fail |
+| 关思考写法 | 厂商无关：`config/models.json` 每个 provider 填 `thinking` 模板 `{param, disabled}`，`chat()` 只做组装；换 ChatGPT/Claude/Gemini 只改配置 |
+| 评审模型 | `glm-4.5-air`（不同型号避免同源自验） |
+| 覆盖驱动 | 触发器矩阵 A~I（非扁平清单），命中必测点或标 T-xx 待澄清 |
+| 性能测试/禅道 Jira | 占位，不做 |
+| 编码规范 | ponytail（`AGENTS.md`）；测试**内容**生成按 `skills/*/SKILL.md` |
+
+---
+
+## 二、怎么跑起来
+
+```bat
+start.bat
+:: 等价于 .venv\Scripts\python.exe start.py 8932
+```
+
+访问 http://127.0.0.1:8932/ （首页/用例生成/UI自动化/接口测试/性能测试/测试报告/设置）
+
+`start.py` 负责三件事：① 优先用项目自带 `.venv`；② 把 `.env` 导进环境变量（**平台代码不读 .env**，少了这步 AI 功能直接失败）；
+③ 固定 `PYTEST_PY` 指向同一解释器，并把 localhost 加进 `NO_PROXY`（本机有代理，否则接口用例 502）。
+
+**解释器只有一个，但只认 `.venv`**：
+- `.venv` → Python 3.11.17（uv 装）。`langgraph` 装不上 3.15（pyyaml/zstandard 无 cp315 轮子），所以别用系统 3.15。
+- 误用系统 3.15 的典型现象：`web/app2.py` 顶层 `import openpyxl` 报 `ModuleNotFoundError` —— 是解释器错，不是代码错。
+- Agent 主模型 `deepseek:deepseek-flash`；`glm-4.5-air` 可用；`glm-4.7-flash` 现 429。
+
+---
+
+## 三、架构要点
+
+### 三层 prompt（system 恒定 → 可吃 GLM 缓存）
+
+`core/generator/case_generator.py`：`build_prompt()` 返回 `(system, user)` 元组。
+- **system 恒定**：角色规范 + `CHECKLIST`（触发器矩阵）+ 术语表 + 历史规则 → 跨章节逐字节一致
+- **user 动态**：主章节 / 关联章节（限 3 章各 500 字符）/ 盘问结论 / few-shot 召回 / 字段契约
+
+⚠️ **往 system 层加东西前先想清楚**：它必须恒定，任何随请求变化的内容放进去会直接毁掉缓存命中。
+
+### 三级反馈库
+
+`core/generator/feedback_store.py`：打回 → 蒸馏（同类≥3 合并，**同 chapter+keyword 只留一条且封顶 400 字符**）→ 注入。
+规则注入 system 层，无上限增长会破坏缓存——这是踩过的坑。
+
+### 数据隔离
+
+```
+data/projects/<项目>/cases/{ui,api}/  脚本 scripts/{ui,api}/  执行记录 {ui,api}/<run_id>.json
+data/reports/<项目>-<日期>/{allure-results/, report.html}
+```
+
+### 术语表
+
+`GLOSSARY.md`（项目根，用户可手改）→ `core/generator/glossary.py` → 注入 system 层，改完立即生效。
+文件缺失时的兜底**只放通用测试术语**（输入框/下拉框/必填/格式/长度/边界值等），
+不内置任何业务项目术语——换项目不会串味。
+
+---
+
+## 四、已知待修
+
+| 事项 | 状态 |
+|---|---|
+| 接口执行引擎 `view_api_exec` | **已接入**：生成 requests 脚本 → `_run_pytest` 执行 → Allure 报告 |
+| UI 侦察 + selector 映射 | 卡在无可访问的被测环境（内网 172.16.x 不通） |
+| 测试报告深化 | **概述+执行环境+失败明细+覆盖度全部自动化**（`deepening.py`）；版本/人员仍无数据源留空 |
+| 接禅道/Jira | 占位按钮 |
+
+### 字段校验矩阵 + 耗时留痕（2026-10-31 验收）
+
+- **长度区间双向**：`5~20 个字符`/`5-20 位数字`/`长度 5 至 20` → 四条边界（恰好 hi / 超过上限 hi+1 /
+  恰好 lo / 低于下限 lo-1）；只写上限不造下限；只写下限只出 lo-1，上限进待澄清。
+  解析在 `core/generator/field_spec.py`（`_len_range`），展开在 `field_matrix.py`。
+- **区间三道守卫（缺一不解析）**：数字区间 + 紧邻长度单位（个字符/字符/个字/位数字/
+  个数字/位数/位）+ 长度语义词（长度/字符数/位数/字数；字符计量后缀可自证）。
+  `5-10 分钟`、`2026-10-01`、`取第 5-20 位字符`、裸写 `5-20位` 全部不命中（有单测锁死）。
+  真实 PRD 复核：三章字段规格仍 24/22/15 条，区间 0 条（`B747-400F` 这类编码不再有误判风险）。
+- **耗时留痕**：`graph.run()` 返回 `timings`/`llm_elapsed`，job 日志有逐轮 `[耗时]` 行 +
+  收尾 `[generate] elapsed=…s model=… count=…`，job 本体带 `elapsed`/`timings`；
+  `/cases/progress` 字段集合**故意不变**（`test_case_job_progress_unchanged` 卡死）。
+- **产物项目名兜底**：`write_cases`/`export_cases` 的 `project` 依次取「模型传的 →
+  `graph.run(project=)` 注入的工具上下文 → `未命名项目`（并 warn）」。模型不传 project 是常态，
+  以前一律落「未命名项目」；现由 `tools.set_context()` + `_resolve_project()` 兜住。
+- **「依据文档」透传**：`case_jobs.create(doc=, ver=)` → `graph.run(doc=, ver=)` →
+  工具上下文 → `spec.write_workbook(meta=…)` → 附加 sheet 首行。文档名取上传记录，
+  版本只认 `data/kb/prd_docs/<项目>.json` 显式 `version`（**不从文件名猜**），没有才写「未记录」。
+- **实测（真实 PRD 5.1.5）**：`ygxnhzy` 链第 4 轮 **181.8s 被网关 504**（alb），
+  该轮是 write_cases 大输出；换 `deepseek:deepseek-flash` 直连后两次跑通
+  （8 轮 212.7s / 354.0s，单轮最长 115.0s / 118.5s，产物 105 条 / 99 条）。
+  结论写进文档：单请求控制在 ~3 分钟内，撞窗就分批或调网关超时。
+- **顺手修的真缺口**：`sheets._is_pending` 只认「待产品确认/需产品确认」，漏了模型最常用的
+  「预期里就地标【待确认】」和「T-01 缺：…，需产品确认」备注 → 真实产物里 30+ 条待确认用例
+  不在清单。改为三种写法都算，`_question` 也补了「缺：」标记与整句截断（不再把标题当问题）。
+  实测：99 条用例 → 28 条用例内待确认 + 17 条 pending_confirm 项 = 45 行清单，问题文案 0 条退化成标题。
+- **验收**：`tests/test_supplement_matrix_range.py`（15 条）+ `tests/test_field_guard_project_meta.py`
+  （16 条），全合成 fixture；全量 **679 passed / 0 failed**；`config/ci_gate.json` 的
+  `min_passed` 同步抬到 679。
+- **仍未覆盖（已知限制，别当成已解决）**：内嵌图片里的字段规格表、纯下拉截图取值
+  （无 OCR 依赖，识别不出就走待澄清）；跨字段关联校验（起止时间先后、A 必填则 B 必填）
+  不在矩阵范围，仍由模型自由发挥。
+
+> ### 外部代码审计结论（2026-10-18，备查）
+> 用户转来「其他 agent 说你写的代码有问题」截图，列 4 条。已逐条核实：
+> 1. **UI「生成脚本并执行」链路死的** —— ✅ 真 bug。`view_ui_extract` 的绿色按钮原是 `type=button` + `uiForm.submit()`，但 `go` 字段靠按钮 `value` 提交，submit 不带按钮值 → 后端永远 `go='no'` → 永远走「仅保存用例」。**已修**：加隐藏字段 `goField`，弹窗确认后置 `goField.value='yes'` 再 submit。
+> 2. **结论「有未执行也判通过」** —— ✅ 真 bug。`auto_conclusion` 不收 `not_run`，有未执行用例仍给「通过」。**已修**：加 `not_run` 参数，有未执行 ⇒ 有条件通过（全通过才给「通过」）。
+> 3. **「不通过」误判为通过** —— ✅ 真 bug。`normalize_result` 子串匹配「通过」优先于否定词。**已修**：否定词（不通过/未通过/没通过/不通）优先匹配。表头解析也改为保留空列占位，避免中间空列错位。
+> 4. **报告路径 bug（basename(report_path) 拼错打不开）** —— ❌ 误报。代码用的是 `os.path.basename(rdir)`（目录名 `项目-日期`），view 侧用同目录名重构路径，两端一致，报告能正常打开。无需改。
+> 锁测试：`tests/test_report_autofill.py`（结论）新增 `not_run` 用例；新增 `tests/test_result_stats.py`（否定词优先）。
+
+---
+
+## 五、已完成（只列「改了什么、去哪看」，不记过程）
+
+| 能力 | 位置 |
+|---|---|
+| 用例生成三步式（`/cases?step=1..3`，一步一页 + 顶部步骤条） | `web/app2.py` `view_cases` |
+| 触发器矩阵覆盖 + T-xx 待澄清占位 | `case_generator.py` `CHECKLIST` + `columns` 追加 |
+| 确定性质量校验（保存后黄条提示，不阻断） | `core/generator/quality_check.py` |
+| 多章节批量生成、few-shot 召回、关联章节瘦身 | 同 `view_cases_run` |
+| 打回写反馈库 → 蒸馏 → 注入 system | `feedback_store.py` |
+| UI 脚本生成（正则抽步骤，保留 TODO 人工补 locator） | `core/ui/script_generator.py` |
+| UI 真跑引擎（pytest + allure + 报告 + run 记录） | `app2.py` `view_ui_exec_post` |
+| 跨厂商模型横评 + 成本换算 | `scripts/model_benchmark_cross.py` |
+| 模型健康检查（判据=能否出可解析 JSON） | `core/generator/health.py` + 设置页 |
+| 降级链端到端测试 | `tests/test_fallback_chain.py` |
+| 接口脚本生成 + 执行引擎（与 UI 共用 `_run_pytest`） | `core/api/script_generator.py` + `web/app2.py` `view_api_exec` |
+| **用例规范真源进代码**（10 列 / 编号 / 样式） | `core/agents/case_agent/spec_def.py` + 人读版 `docs/standards/testcase-standard.md` + 模板生成 `scripts/make_case_template.py` |
+| **设计方法选择**（7 方法 + 3 条硬纪律，两条生成链路共用一份） | `core/generator/design_methods.py` → `prompt_order`（3.2 节）/ `case_prompt.CHECKLIST` |
+| **设计方法生成后自检**（决策表/状态转换：需求写了「当…且…」「从A变为B」，用例里有没有真做组合与非法转换；分强弱两档报、G10 只提示不阻断） | `core/generator/method_check.py` → `gate.run_gate(requirement=)` + `web/case_jobs` 日志 + 自检表「设计方法覆盖」行；锁 `tests/test_method_check.py`（14 条） |
+| **用例库召回**（同场景的全绿历史用例注入首轮 user 当写法参考；没跑过的不召回；模块名不进打分） | `core/generator/case_library.py` → `graph_run._instruction(library=)`，`CASE_LIBRARY=0` 停用；锁 `tests/test_case_library.py`（10 条） |
+| **待澄清同类问题收敛**（模型在每个模块把同一件事各问一遍：实测 85→13 条；组内用例共用一个 T-xx，产品回答一次覆盖全部） | `sheets.collect_pending` + `_merge_clusters`/`cluster_of`；extra_items（平台追问）不合并且保持在末尾；锁 `tests/test_pending_cluster.py`（5 条） |
+| **用例生成页的环境快照入口**（平台自给自足，不靠外部代跑） | `web/case_env_views.py` + `/cases/env`（`web/server2.py`） |
+| 报告概述自动填充（周期/范围从真实用例数据推导，结论按统计自动判定） | `core/reporter/report_autofill.py` + `web/app2.py` `view_report` / `view_report_autofill` |
+| 报告执行环境/失败明细/覆盖度三章节（不新造字段，从 allure-results 读） | `core/reporter/deepening.py` + renderer/exporter 三处同步 |
+| run 记录补 `run_id`/`kind` + 报告从 `summary` 取数（此前「从执行记录带入」永远为空） | `core/store.py` `save_run`/`load_runs`/`all_runs` + `core/reporter/result_stats.py` `read_runs` |
+| UI 链路修复（绿色按钮真正触发脚本生成；环境凭据一路带到执行页免重复录入） | `web/app2.py` `view_ui_extract`/`view_ui_run`/`view_ui_exec` |
+| 测试结果否定词优先 + 表头空列占位 + 结论含「未执行」口径 | `core/reporter/result_stats.py` `normalize_result`/`read_cases` + `core/reporter/report_autofill.py` `auto_conclusion` |
+| 按项目归档「一次执行」：`projects/<项目>/runs/<时间戳>/`（input.xlsx/script.py/data/report/result.json）+ 历史回看页 `/runs` | `core/runs.py` + `web/app2.py` `_run_pytest`/`view_ui_run`/`view_ui_exec_post`/`view_api_exec` + `web/runs_views.py` |
+| UI 执行异步化：POST 立刻转进度页（`/ui/progress/view`），`/ui/progress` 每 2 秒回 JSON，跑完自动跳 `/ui/result` | `web/exec_jobs.py` + `web/app2.py` `view_ui_exec_post`/`view_ui_progress`/`view_ui_result` + `web/server2.py` |
+| 执行中「停止」：`/ui/stop` 杀 pytest 进程树，已跑完部分照常出报告，结果页标注「手动停止」 | `web/exec_jobs.py` `stop()`/`_kill_tree()` + 进度页红色按钮 + `result.json.stopped` |
+| 定位器不再直写 `get_by_label`：脚本内 `_field/_fill/_select_value/_click_named` 按 placeholder → aria-label → id/name → label 解析，页签退化成文案点击 | `core/ui/locator_blocks.py` + `field_patterns.py` + `action_patterns._tab` |
+| 登录落地判定加稳定窗口（SPA 晚跳 SSO 曾导致 78/103 条空等 30 秒）+ 验证码提前判死 | `core/ui/login_blocks.py` `_wait_landing`/`_has_captcha` + `login_flow.py` |
+| 失败自动截图并挂到结果页：只在 failed/broken 拍、带失败时 URL、`broken`/`failed` 分开计数 | 平台根 `conftest.py` + `web/app2.py` `_pytest_args`/`_finalize_run`/`_shot_index` + `web/server2.py` 的 `/shot` |
+| 执行页/进度页数字口径拆分：用例数 vs 测试实例数（批量上传按数据文件参数化展开），两页都显示「98 条用例 + 5 条数据文件展开 = 103 条测试实例」 | `exec_jobs._collect_counts`/`collect_counts` + `app2._expand_note`/`_collect_for_run`/`save_collect`/`load_collect` |
+| 用例 Agent 工具层拆成三文件（行为零变化）：读工具 259 行 / 写盘+上下文 224 行 / 质量门 91 行，`tools.py` 统一 import 再暴露，`graph.TOOLS` 与页面引用不变 | `core/agents/case_agent/tools.py`、`tools_io.py`、`tools_gate.py`；行数与引用由 `tests/test_case_tools_split.py` 锁 |
+| 通用性补丁：`core/{ui,parser,generator}` 里项目名/业务词清零（示例路径、兜底术语表、`storage_state.PROJECT`、占位符都换中性写法），换项目不串味 | `core/generator/glossary.py`、`core/parser/docx_parser.py`、`core/ui/storage_state.py`、`web/app2.py`；机械拦截 `tests/test_generic_thinking.py` |
+| `thinking` 配置化：厂商无关的「关思考」模板（DeepSeek `thinking` / OpenAI `reasoning_effort` / Claude `thinking` / Gemini `thinkingConfig`），`chat()` 不再认厂商名，换模型只改配置 | `config/models.json` 的 `thinking` + `core/model_config.thinking_payload()` + `case_generator.chat()` |
+| 用量日志拆出独立模块并补两列：`prompt_cache_hit_tokens`（命中官方 prompt 缓存多少）+ `cache_hit_source`（取自哪个字段），据此判断端点吃不吃官方缓存 | `core/usage_log.py` → `data/kb/platform_usage.jsonl`（`case_generator` 保留旧名兼容） |
+| 知识库按项目分文件：金样例/评审反馈/评审规则/修正样例/PRD 章节/文档登记 6 类资产从全局单文件改成 `data/kb/<kind>/<项目>.json` + `_shared.json`，A 项目的东西不再串进 B 项目 | `core/kb_store.py`（唯一入口：`load_kb` 兜底 / `load_merged` 叠加 / `save_kb` 写入）+ `core/rag.py`、`case_agent/tools.py`、`generator/feedback_store.py`、`web/app2.py` 调用点；迁移 `scripts/migrate_kb_per_project.py`，报告 `docs/archive/kb_migration_report.md`，机械锁 `tests/test_kb_per_project.py` |
+| **通用性动态验证**：两个参考项目（电商订单 / 支付交易）从零建起，走完 init→用例→侦察→生成→真跑 pytest，两域各 5/5 通过、审计 0 违规。静态闸只能证明「没写别人的词」，这条补「换个域还跑不跑得通」 | `scripts/verify_generality.py`（一键复跑）+ `scripts/demo_biz_site.py`（本地双域靶子，不碰真实电商/支付站点）+ `scripts/reference_projects.py`（用例数据）；项目 `data/projects/{电商订单,支付交易}` |
+| 换域暴露的四个通用性缺陷（都由上面那条验证逼出来的）：侦察按 URL 命名表、生成按菜单名查表 → 单页应用命中 0；预期「输入框显示X」不借步骤里的控件名；真值长度卡 10 字把 13~24 位编号全判「无字面量」；「结果列表页」被当成批量流程专用词 | `core/ui/selector_map.py` `load_page` 单表兜底 + `assertion_rules._field_from_step` + `assertion_tokens._ASCII_ID` + `nav_prelude._BATCH_WORD`；断言锁 `tests/test_ui_generality.py` |
+| 前置配置去领域化：`precondition.json` 不再只有 `plate`（车牌），改 `key_field`（查询键控件名）/`key_value`（键值），`plate` 保留为历史别名 | `core/ui/nav_prelude.py` + `core/registry_schema.validate_precondition` + `scripts/platform_init.py` 模板 |
+| 断言落错页签：断「只在页签乙才有的控件可见」却没切过去 → 拿到隐藏面板同名控件报不可见（真机 test_05） | `core/ui/step_ctx.py` `tab_for_line`（三闸：tab_of 归属 + 预期点名该页签 + 本用例没点过；刷新/重进清空已点记录 `is_reload`）；锁 `tests/test_ui_tab_ownership.py` |
+| 选中态句式补「默认选中「X」table」这种**词序反过来**的写法（真机 10 条 TODO 全是它），并且只在快照/映射表真有 role=tab 时才断 | `core/ui/assertion_rules.py` ⓿.5 + `_tab_evidence` |
+| 结果集呈现类弱断言：有 `<table>` 证据才断行数>0，空态句一律不接 | `core/ui/assertion_struct.py` `_result_set`/`_table_evidence` |
+| 门禁可判定率加「按用例」口径（断言条数占比 78.3% 容易被读成「四分之一用例测不了」；实际含 TODO 用例 83/98） | `scripts/ci_gate_run.case_todo_stat` + `scripts/ci_gate.py` 第三维 detail |
+| 工程债清理：CSS 从 app2 拆出；`registry_schema` 拆两片后 **business_words.json / trace_boundary.json 首次进 validate_file**（此前 300 行顶死加不进去）；删空目录 `core/evaluator/`；性能页改成如实说明「只生成用例、不执行压测」 | `web/assets.py` + `core/registry_schema_selectors.py` + `core/registry_schema_generic.py` + `web/app2.view_perf` |
+| `script_steps` 重新回到 300 行以内（加页签上下文后 365）：按职责拆两块——「控件属于哪个页签 / 这一步是否刷新」与「断言挂哪一步」都不依赖生成流程 | `core/ui/step_ctx.py`（62 行）+ `core/ui/step_targets.py`（72 行）+ `script_steps` 267 行；对外签名与行为不变（`body_from_units` 多出的 `project`/`module` 早已在上一轮加） |
+| 借主语与批量的两处真机回归（各由一次改动引入，均已修）：① 借控件名抢在断言缓存之前 → 缓存里带证据的定稿断言被顶掉（test_28）；② 批量前置流程原来要「批量/模板/上传」字样才补，用例一个字没提就被整段丢掉（test_60） | `core/ui/assertion_map.py`（缓存命中之后再借）+ `core/ui/nav_prelude.py`（护栏改为「项目没有正向模板文件才留一行 TODO」）；锁 `tests/test_ui_stage8.py` / `test_ui_step_guard.py` |
+
+**踩过的坑记在第七节，代码位置查第八节。**
+
+---
+
+## 六、待办
+
+| # | 事项 | 卡在什么 |
+|---|---|---|
+| 0 | **UI / 接口自动化「参考技能包再超越」**（用户 2026-11-02 明确）：以 `requirement-test-workbench` + `testcase-generator` 为下限基线，两块都要做出它没有的（真机回归 / 断言证据链 / 可判定率 / 门禁）。**先只打磨用例生成，收口后再开** | 用例生成这一环尚未收口 |
+| 1 | UI 侦察 + selector 映射表 | 已可用（`/ui/recon` 与 `/cases/env` 两个入口）；剩「快照过期提醒」与未命中项的局部补采 |
+| 2 | 接口脚本的请求体/断言深化（当前只发无参请求） | 需真实接口文档 + 可访问环境 |
+| 3 | 接禅道/Jira | 等平台稳定 |
+
+---
+
+## 七、关键约束（踩过坑，新会话必看）
+
+**代码层**
+
+1. **重复函数定义**：改 `chat`/`build_prompt` 后必须 `grep -oE "^def <name>" | sort | uniq -d` 确认只有一份。第二份会静默覆盖第一份。
+2. **按行区间替换文本**：匹配终止符时容易吞掉后面的代码。替换后必须 `py_compile` + 核对模块顶层名字是否齐全。
+3. **f-string 里嵌同款引号**会语法错误。**内嵌 CSS/JS 的花括号必须成对双写**（`if(x){{ … }}`）；写成 `if(x){ … }}` 会报 `f-string: invalid syntax`，且报错行号指向表达式内部、很难一眼看出。
+4. **模型返回非 dict**：JSON 数组元素可能是字符串/标量，渲染前必须 `isinstance(c, dict)` 过滤。
+5. **`parse_qs` 默认 latin-1**：中文 URL 参数必须 `encoding='utf-8'`。
+6. **openpyxl 合并单元格只读**：清行前先 `unmerge_cells`。
+
+**平台层**
+
+7. **system 层必须恒定**：反馈规则合并要封顶（`MAX_RULE_CHARS=400`），否则注入文本无限增长破坏缓存。
+8. **探测插件必须在子进程解释器里做**：`_has_allure(py)` 用 subprocess，不能在平台进程 `find_spec`（site-packages 不同，永远 False）。
+9. **`/download` 与 `/ui/exec` 有目录白名单**：新加的文件入口必须同样限制，否则可读 `.env` 或执行任意文件。
+10. **conftest 只允许平台根那一个**：`_pytest_args` 默认给 `--confcutdir=<平台根>`（失败截图钩子在平台根 `conftest.py`），并先用 `_has_stray_conftest()` 探脚本目录链——归档目录里被放一个 `conftest.py` 就降级为 `--noconftest`。**不能只写 `--noconftest`**：那样平台根的钩子也不加载，永远没有截图。
+11. **多线程未加写锁**：`save_run`/`add_feedback`/usage log 是「读-改-覆写」。当前单人使用安全；**若要多人共用，必须先加锁**。
+12. **子进程 env 必须继承 `os.environ`**：只传 `BASE_URL/TEST_USER` 这类表单字段，子进程缺 `SystemRoot/PATH/TEMP`，Windows 上连 `import asyncio` 都失败（`OSError WinError 10106`），pytest 收集阶段整轮死掉、进度永远 0。统一走 `app2._pytest_env()`（已内置 os.environ 打底）。
+13. **同一 run_id 只能有一个 pytest 进程**：两次写同一个 `allure-results` 会互相污染计数。`exec_jobs.start()` 对「已存在的 running job」直接返回原 job，不再起第二个。
+14. **定位器不要直写 `get_by_label`**：后台/OA 系统的 `<label>` 基本不与控件关联，直写就是每条白等 30 秒（2026-10-27 实测 78/103 命中这一句）。一律走 `core/ui/locator_blocks.py` 的 `_field/_fill/_select_value/_click_named`，改翻译器的产出格式要同步 `tests/test_ui_script_gen.py` 与 `scripts/selftest_step_values.py`（它们钉住产出文本）。
+15. **「落到业务页」必须带稳定窗口**：SPA 从根路径起跳时先渲染空壳，1~3 秒后才被路由守卫踢到 SSO。只要 URL 不含 login 就判 app 会让整轮在登录页上空等（`login_blocks._APP_SETTLE`）。
+16. **停止要杀进程树**：只 kill pytest 父进程会留孤儿 Chromium（端口/配置目录冲突），Windows 用 `taskkill /F /T`。停止后返回码固定 -3（-1 超时 / -2 起不来）。
+17. **`_save_ui_env` 只覆盖非空字段**：三项整体覆写曾把已记住的账号密码清成空串，现象是「每条都超时」，完全看不出是凭据丢了。
+18. **「用例数」和「测试实例数」是两个数**：批量上传用例带 `@pytest.mark.parametrize("batch_file", [...])`，一条用例按数据文件展开成 N 个实例。执行页报用例数、进度页报实例数，只报一个就会被当成「少跑了」。收集统一走 `exec_jobs._collect_counts()` → `{total: 实例数, base: 用例数}`，文案由 `app2._expand_note()` 生成，**数字对不上（base≥total / 缺一个）时它返回空串**——宁可不显示，也不显示「0 条用例 + 103 条展开」。
+19. **知识库写回要用 `load_own` 读，不能用 `load_merged`**：`load_merged` 是「通用 + 本项目」，拿它的结果去 `save_kb` 会把 `_shared` 的通用条目整份抄进项目文件，用得越久文件越胖（多项目各抄一份，改通用规则时旧的抄本还留着）。规则是「读来注入用 merged，读来改/写用 own」。机械锁 `tests/test_kb_per_project.py::test_write_does_not_copy_shared_into_project`。
+20. **`--collect-only` 不能带 `-v`**：`-v` 会把 `-q` 抵掉，输出变成 `<Dir>/<Function test_x[chromium]>` 树形文本，按 `::` 数节点得 0，用例数会退化成「等于实例数」（98 被算成 103）。`_pytest_args` 只在真执行时加 `-v`，`_node_ids()` 另留 `<Function …>` 兜底正则。
+20. **失败截图靠 conftest 自己拍，不靠 `--screenshot` 的产物**：`--screenshot=only-on-failure` 只把 png 丢到 `--output/<slug>/` 且不挂 allure，broken（setup 挂掉）连用例行都没有。平台根 `conftest.py` 的 `pytest_runtest_makereport` 在 failed/broken 时 `page.screenshot` + `allure.attach` URL，并把 `{node, shot, url, status, phase}` 追加进 `artifacts/ui/shots.jsonl`。**索引必须由产生截图的一侧写**——收尾端拿 allure 的 `fullName` 反推 nodeid 不保证逐字相等（参数化后差一截）。
+21. **`--output` 必须正斜杠，但中文路径没问题**：实测 `--output=D:/…/搭建全自动化测试平台/…/artifacts` 能正常落盘，坑在反斜杠（PYTEST_ADDOPTS 走 POSIX shlex 会当转义）和空格分隔。目录必须先 `os.makedirs`，否则 pytest-playwright 只在日志里嘀咕一句、png 一张不落。**截图不可用 `--output` 当唯一来源**：`ui/` 目录下那份才是规范命名（`test_09-1a2b3c.png`，ASCII 安全）。
+22. **截图短名只取 `test_<数字>` 前缀 + nodeid 短哈希**：用例名里有中文、emoji（`点击🔍`）和参数化后缀，整段清洗后要么超长要么把参数带进来。同一个 `test_38` 展开成两个参数实例，靠哈希区分，否则后一张覆盖前一张。
+23. **`broken` 与 `failed` 必须分开统计**：`_finalize_run` 现在写 `broken`/`skipped`；老 `result.json` 没有这两个键时页面按 0 处理，**绝不能并进 failed**——那是历史上「91 条未通过显示成 5 条」的根因。conftest 在 call 阶段只能记 `failed`，最终以 allure 的 `status` 为准（Playwright 的 TimeoutError 会被判 `broken`）。
+24. **截图走 `/shot` 而不是 `/download`**：`/download` 带 `Content-Disposition: attachment`，`<img>` 直接裂图。`/shot` 是 inline + 只放 png/jpg/webp，白名单同 `/download`（PROJECTS_DIR / REPORTS_DIR）。
+
+**模型层**
+
+20. **推理模型别用**：GLM-5.3 系列思考关不掉（两个参数都 400），思考占 79% 且 parse-fail。
+21. **DeepSeek 默认开思考**，必须显式关。
+22. **JSON 解析容错三步**：去围栏 → 取 `[`~`]` → 正则抢救完整 `{...}`（救回过 35 条）。
+23. **单次生成 15~30 条为宜**，一次 50 条失败重试代价高。
+
+**记忆层**
+
+24. **Hindsight 已配 Cloud key**（2026-10-18，`~/.hindsight/coding-agent.json`）。
+    本文件是**权威版本**；记忆里的是历史快照，两者冲突以本文件为准。
+
+**报告层**
+
+25. **无数据源的字段别编**：版本/人员平台里没有，编 `V1.0`/`成家` 会被当真数据。留空显示「待补充」。
+26. **报告章节号是耦合点**：HTML/Markdown/Word 三处各自硬编码「5/6/7/8」，加章节要三处同改（`report_renderer.py` + `report_exporter.py` 的 `to_markdown`/`to_docx`）。
+27. **Allure 口径**：`broken`=阻塞、`skipped`=未执行；run 记录只存扁平 `summary`，报告侧按此读。
+
+**会话/缓存层**
+
+28. **压缩会触发缓存失效（高消耗陷阱）**：稳定前缀（系统提示+40 工具 schema）≈38K，只有总输入 >60K 才进前缀缓存（命中率 99.6%），<40K 永远 0%。主动 `compress` 把上下文压回 40–50K 会令每轮整段 38K 前缀被上游重计费——本会话因此多花 ~2.52M token（占输入 48%）。**规则：只有逼近 90K 硬墙才压缩；平时让上下文自然涨过 60K 暖缓存，别预防性压小。**
+29. **零散问答并成少回合**：回合数越少，38K 稳定前缀重计次数越少（每轮小请求都按 0% 命中重计前缀）。读+改+验证尽量合一。
+30. **长空闲后首轮必冷重计**：空闲 >数分钟上游缓存多被逐出，恢复后第一轮整段冷重计（本会话 #46 空闲 1.7h 造成 63K miss）。活跃调试时避免长间隙。
+31. **`diagnostics.renderNone` 不适用**：当前独立使用 DSH，无 magpie/claude 类中继，上游重放/缺失是 TTL/驱逐而非上游 transcript 校验，盲目开启只会禁用 ACP 渲染且无收益。
+
+**页面层**
+
+32. **用例生成是三步流程，必须一步一页**：`view_cases` 按 `?step=` 只渲染当前步，
+    顶部步骤条显示进度。前置未完成时后续步不可点（`.step.dis`）。
+    解析产物 `data/kb/prd_chapters.json` 是唯一的「PRD 已就绪」判据——删 PRD 必须一并删它。
+
+---
+
+## 八、文件速查
+
+| 想做什么 | 改哪里 |
+|---|---|
+| 改 prompt 覆盖规则 | `core/generator/case_generator.py` 的 `CHECKLIST`（触发器矩阵，在 system 层） |
+| 改术语 | `GLOSSARY.md`（兜底在 `core/generator/glossary.py`，只放通用测试术语） |
+| 改模型链 / 换厂商 | `config/models.json`（`chain` / `agent_model` / `review_model` / `providers.<代号>.thinking`） |
+| 看平台自己的 token 消耗与缓存命中 | `data/kb/platform_usage.jsonl`（写入与汇总在 `core/usage_log.py`） |
+| 读写金样例/评审反馈/规则/修正样例/PRD 章节/文档登记 | `core/kb_store.py`（`load_kb` 兜底 / `load_merged` 叠加 / `save_kb` 写入）；**别再拼 `data/kb/xxx.json`** |
+| 给某个项目配通用规则 | `data/kb/<kind>/_shared.json`（对每个项目都生效） |
+| 改页面 | `web/app2.py`（路由注册在 `web/server2.py`） |
+| 改用例生成流程 | `web/app2.py` 的 `view_cases_run` |
+| 改导出（保模板格式） | `core/exporter/excel_exporter.py` |
+| 改质量校验规则 | `core/generator/quality_check.py` 的 `RULES` |
+| 改报告深化三章节 | `core/reporter/deepening.py` |
+| 改报告渲染 | `core/reporter/report_renderer.py` + `report_exporter.py` |
+| 改 UI 脚本生成 | `core/ui/script_generator.py` |
+| 改执行引擎（UI/接口共用） | `web/app2.py` 的 `_pytest_env`/`_pytest_args`/`_finalize_run` + `_guard_script`（`PYTEST_PY` 常量） |
+| 改异步执行/进度/停止 | `web/exec_jobs.py`（job 表/Popen/`stop()`）+ `web/app2.py` 的 `view_ui_progress_page`/`view_ui_result` |
+| 改「用例数/实例数」口径文案 | `core` 侧 `exec_jobs._collect_counts` + `app2._expand_note`（页面只认这两个，别在页面里自己算） |
+| 改脚本内定位器策略 | `core/ui/locator_blocks.py`（`_field/_fill/_select_value/_click_named`） |
+| 改登录/OA-SSO 处理 | `core/ui/login_blocks.py`（`_wait_landing`/`_has_captcha`）+ `login_flow.py` + `login_template.py` |
+| 改「一次执行」的归档目录结构 | `core/runs.py`（run_dir/result.json/`list_runs`） |
+| 改历史运行页 | `web/runs_views.py`（`/runs`、`/runs/view`） |
+| 改接口脚本生成 | `core/api/script_generator.py` |
+| 看 skill 规范 | `skills/*/SKILL.md` + `AGENTS.md` |
+| 改用例 Agent 工具层 | 读工具 `core/agents/case_agent/tools.py`；写盘+上下文 `tools_io.py`；质量门 `tools_gate.py`（三者都经 `tools` 转出，引用路径不变） |
+| 改多步骤页面形态 | `web/app2.py` `view_cases` 的 `?step=` + `skills/stepwise-ui-flow/SKILL.md` |
+| 验证「换一个业务域还能不能跑通」 | `scripts/verify_generality.py`（起 `scripts/demo_biz_site.py` 本地双域站点 → 侦察 → 生成 → 真跑）；报告落 `logs/generality_report.json` |
+| 改页面外观（赛博风 CSS） | `web/assets.py`（纯静态字符串，逻辑不在里面） |
+| 看某个配置 JSON 的 schema | `core/registry_schema.py` 门面；选择器两表在 `registry_schema_selectors.py`，通用性红线两类在 `registry_schema_generic.py` |
+
+---
+
+## 九、用户的偏好
+
+- 回复**先结论后依据**，砍客套话
+- 讨厌无来源生成（用例必须来自 PRD）
+- 讨厌重复手工操作（要批量、要一键）
+- 要求页面适配（表格不能撑破页面）
+- 关键节点人工审核（P0/P1 必审）
+- 不需要每次提醒会话删除的事
+
+---
+
+## 十、恢复后的第一个动作
+
+1. 按「四、已知待修」或「六、待办」挑一项
+4. **动手前先看第七节约束**（尤其是 1/2/7/8）

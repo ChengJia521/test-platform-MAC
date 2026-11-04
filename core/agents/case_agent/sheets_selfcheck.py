@@ -1,0 +1,264 @@
+"""「说明与覆盖自检」sheet 的逐行内容（从 sheets.py 拆出，逻辑基本原样）。
+
+为什么单独成文件：sheets.py 已顶到 300 行约定线，而这一块只依赖 `cases + meta`、
+纯计算不碰 openpyxl，跟「待澄清清单」的编号回写没有耦合。拆开后加新条目
+（设计方法覆盖、环境核对…）不再挤占 sheets.py 的预算。
+
+对外的名字仍从 sheets 取（`sheets.selfcheck_rows` 有测试与调用方直接用）。
+"""
+
+from __future__ import annotations
+
+# 覆盖矩阵 A~I：维度 → (标题, 判定关键词)。判定只看用例实际内容，不采信声明。
+DIM_ROWS = (
+    ("A", "数据输入与校验（必填/唯一性/枚举/数值/长度/日期格式）",
+     ("必填", "唯一", "重复", "枚举", "越界", "负数", "非数字", "长度", "超长",
+      "字符", "格式", "日期", "数值", "为空")),
+    ("B", "列表与查询（默认加载/精确/模糊/组合/重置/分页）",
+     ("查询", "列表", "筛选", "重置", "分页", "排序", "搜索", "默认加载")),
+    ("C", "鉴权与角色", ("未登录", "登录", "权限", "角色", "会话", "越权", "鉴权")),
+    ("D", "资源标识（详情只读/编辑回显/删除确认/被引用禁止）",
+     ("详情", "查看", "编辑", "回显", "删除", "引用")),
+    ("E", "时间与状态（启用停用/有效期）",
+     ("启用", "停用", "有效期", "生效", "失效", "状态")),
+    ("F", "重复与一致性（连续点击/防重复/导入重复行）",
+     ("连续点击", "重复提交", "幂等", "二次提交", "重复行", "连续两次")),
+    ("G", "错误与可用性（提示指明字段/导入失败逐行可查/空结果不报错）",
+     ("提示", "错误", "导入失败", "空结果", "无数据", "报错", "拦截")),
+)
+_NFR_KWS = ("性能", "并发", "响应时间", "sla", "吞吐", "压测")
+
+FORMAT_NOTE = ("10 列固定（用例编号/用例标题/前置条件/测试步骤/预期结果/优先级/备注/"
+               "页面菜单/测试结果/截图）；用例编号跨 sheet 全表连编（sheet 内连续、"
+               "全表唯一）；优先级 P0/P1/P2；"
+               "步骤以「1、」编号；预期与步骤一一对应；测试结果与截图生成阶段留空。")
+PRIORITY_NOTE = ("P0=核心主流程、必填与唯一性校验、导入错误行拦截；"
+                 "P1=常规查询/编辑/查看/删除/导入导出；"
+                 "P2=边界值、超长截断、需求待确认场景。")
+
+
+def _hit_count(cases: list[dict], kws: tuple[str, ...]) -> int:
+    n = 0
+    for c in cases:
+        blob = " ".join(str(c.get(k) or "") for k in
+                        ("用例标题", "测试步骤", "预期结果")).lower()
+        if any(k.lower() in blob for k in kws):
+            n += 1
+    return n
+
+
+def _chain_text() -> str:
+    try:
+        from core import model_config
+        return " → ".join(model_config.status().get("chain") or []) or "未配置"
+    except Exception:  # noqa: BLE001  配置坏了不该让写盘失败
+        return "未配置"
+
+
+def _method_rows(cases: list[dict], meta: dict) -> list[tuple[str, str]]:
+    """设计方法覆盖（决策表/状态转换）：判不出就不写「未覆盖」，如实说不可判定。"""
+    try:
+        from core.generator import method_check as _mc
+        res = _mc.analyze(str(meta.get("requirement") or ""), cases)
+        rows = [("设计方法覆盖", res["summary"])]
+        for line in _mc.gate_lines(res, 5):
+            rows.append(("设计方法待补", line))
+        return rows
+    except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
+        return [("设计方法覆盖", f"未统计（{type(e).__name__}: {e}）")]
+
+
+def _validity_rows(cases: list[dict], meta: dict) -> list[tuple[str, str]]:
+    """成立性核对（V1-V9，2026-11-04）：这条用例**是不是一条用例**。
+
+    与上面的 8 维审计分工：8 维查「句子写得好不好」，这里查「能不能被执行、
+    能不能判 PASS/FAIL、是不是需求说明栏的抄本」。放在交付结论之后——
+    一批「看着像用例」的产出，先过这一关才轮得到谈质量分档。
+    """
+    try:
+        from core.generator import case_validity as _cv
+        res = _cv.judge_batch(cases, str(meta.get("requirement") or ""))
+        head = (f"成立 {res['valid']}/{res['total']} 条，重复覆盖组 {res['duplicate_groups']} 组"
+                if res["invalid"] else
+                f"成立 {res['valid']}/{res['total']} 条（四问全部通过）")
+        rows = [("成立性核对（V1-V9）", head)]
+        for k, v in res["by_rule"].items():
+            rows.append((f"成立性 {k} {_cv.RULES[k]}", f"{v} 条"))
+        for d in res["details"][:5]:
+            rows.append(("成立性样例",
+                         f"{d['id']} [{','.join(d['rules'])}] {d['title'][:44]}"))
+        return rows
+    except Exception as e:  # noqa: BLE001  判定失败不该让写盘失败
+        return [("成立性核对（V1-V9）", f"未统计（{type(e).__name__}: {e}）")]
+
+
+def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
+                   meta: dict | None = None) -> list[tuple[str, str]]:
+    """「说明与覆盖自检」逐行内容：全部按本次结果动态填。"""
+    meta = dict(meta or {})
+    doc = str(meta.get("source_doc") or "").strip() or "未记录（本次生成未携带来源文档名）"
+    ver = str(meta.get("version") or "").strip()
+    chapters = str(meta.get("chapters") or "").strip() or "全部上传章节"
+    sheets = "；".join(f"{name} {len(g)} 条" for name, g in groups.items()) or "无"
+    # 交付结论放**第一行**：评审第一眼看的是「能不能交付、几比几、卡在哪」，
+    # 而不是「依据文档」这类元信息。8 维 16 分制，与 G1-G13 的生成期自检分开
+    # 报——两套分数混在一张表里，会让人拿高分去汇报、到评审现场被打回。
+    rows: list[tuple[str, str]] = []
+    try:
+        from core.generator import audit8 as _a8
+
+        _res = _a8.audit(cases, str(meta.get("requirement") or ""),
+                         str(meta.get("project") or ""))
+        rows.append(("交付结论", _res["summary"]))
+        for _s in _res["scores"]:
+            if _s["score"] < 2:
+                rows.append((f"审计 {_s['dim']} {_a8.DIMMETA[_s['dim']]}",
+                             f"{_s['score']}/2：{_s['evidence'][:120]}"))
+    except Exception as e:  # noqa: BLE001  审计失败不该让写盘失败
+        rows.append(("交付结论", f"未审计（{type(e).__name__}: {e}）"))
+    rows += _validity_rows(cases, meta)
+    rows += [
+        ("依据文档", f"{doc}（版本：{ver or '未标注'}；覆盖章节：{chapters}）"),
+        ("覆盖页签", sheets),
+        ("用例总数", f"{len(cases)} 条"),
+    ]
+    # P0 占比体检（只警示不拦）：占比超阈值时把警示与 P0 清单一起写进自检表，
+    # 人工打开文件第一眼就能看到「这批判例是不是把什么都标成 P0 了」。
+    try:
+        from core.generator import priority_ratio as _pr
+        res = _pr.analyze(cases, project=str(meta.get("project") or ""))
+        rows.append(("P0 占比", res["summary"]))
+        for line in _pr.warning_lines(res):
+            rows.append(("P0 占比警示", line))
+    except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
+        rows.append(("P0 占比", f"未统计（{type(e).__name__}: {e}）"))
+    rows += [
+        ("生成方法", f"平台自动生成（用例生成 Agent）· 模型链：{_chain_text()}"),
+        ("RAG 检索状态", str(meta.get("rag") or "").strip() or "未执行"),
+    ]
+    # 环境符合度（方案 2，只报告不改写）：拿环境侦察事实核对这批用例的枚举取值，
+    # 并统计「注入后可消除的待确认」。零侦察项目如实说明，不报任何越界。
+    if str(meta.get("project") or "").strip():
+        # 环境档案先行：账号/数据/依赖是侦察拿不到的三类事实，报告先说清
+        # 「给没给」。没给不是错误，但必须让看报告的人知道缺口在哪。
+        try:
+            from core.generator import env_profile as _ep
+            rows.append(("环境档案", _ep.summary(str(meta.get("project") or ""))))
+        except Exception as e:  # noqa: BLE001  档案坏了不该让写盘失败
+            rows.append(("环境档案", f"未统计（{type(e).__name__}: {e}）"))
+        try:
+            from core.generator import env_audit as _ea
+            res = _ea.audit(cases, str(meta.get("project") or ""))
+            rows.append(("环境符合度", _ea.summary(res)))
+            _snap = _ea.snapshot_line(res)
+            if _snap:
+                # 核对结论的可信度 = 快照的可信度：报告必须自己交代数据是哪天的，
+                # 过期就要说「仅供参考」，否则环境改版后旧结论会被当成现状。
+                rows.append(("环境快照", _snap))
+            for line in _ea.warning_lines(res):
+                rows.append(("环境核对警示", line))
+        except Exception as e:  # noqa: BLE001  核对失败不该让写盘失败
+            rows.append(("环境符合度", f"未统计（{type(e).__name__}: {e}）"))
+    for _key, label, kws in DIM_ROWS:
+        n = _hit_count(cases, kws)
+        # 口径写明是「关键词命中」而不是「真覆盖」：2026-11-03 实测这个数字
+        # 虚高得离谱（页面没有列表、没有分页，B 维却报 48/50 条覆盖），
+        # 评审据此判断「这块测透了」就是被误导。命中数只能当线索，
+        # 覆盖与否以下面的「事实核对」为准。
+        rows.append((f"{_key} {label}",
+                     (f"关键词命中 {n} 条（命中数≠覆盖数，以「事实核对」为准）"
+                      if n else "未触发（本批未产出该维度用例）")))
+    # 需求点账本（2026-11-04）：覆盖不再只是「关键词命中几条」，而是「从 PRD
+    # 确定性抽出来的需求点里，有多少条被本批用例映射到」。分母来自原文，
+    # 不随模块怎么切、优先级怎么填而变——这是评审能复核的那个数。
+    req = str(meta.get("requirement") or "")
+    if req:
+        try:
+            from core.generator import traceability as _tr
+            _pts = _tr.extract_points(req)
+            if _pts:
+                _r = _tr.check(_pts, cases, soft=0.15,
+                               project=str(meta.get("project") or ""))
+                _miss = "；".join(f"{p['id']} {p['text'][:26]}"
+                                 for p in _r["uncovered"][:6])
+                rows.append(("需求点覆盖（账本）",
+                             f"{_r['covered_points']}/{_r['total_points']} 条需求点有用例"
+                             f"（{_r['coverage']:.0%}）"
+                             + (f"；未覆盖：{_miss}" if _miss else "")))
+        except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
+            rows.append(("需求点覆盖（账本）", f"未统计（{type(e).__name__}: {e}）"))
+        try:
+            from core.generator import scope_guard as _sg
+            rows.append(("串台核对",
+                         _sg.check(cases, req,
+                                   str(meta.get("project") or "")).summary()))
+        except Exception as e:  # noqa: BLE001
+            rows.append(("串台核对", f"未统计（{type(e).__name__}: {e}）"))
+        try:
+            from core.generator import sections as _sec
+            _imp = _sec.impact_sections(req)
+            rows.append(("改动作用域",
+                         f"变更段 + 受影响章节共 {len(_imp)} 段："
+                         + "、".join(t[:16] for t, _c in _imp[:8])))
+        except Exception as e:  # noqa: BLE001
+            rows.append(("改动作用域", f"未统计（{type(e).__name__}: {e}）"))
+        try:
+            from core.generator import gate_sections as _gs
+            _thr = _gs.threshold_section(cases, req)
+            rows.append(("阈值边界（trio）", _thr["summary"]))
+        except Exception as e:  # noqa: BLE001
+            rows.append(("阈值边界（trio）", f"未统计（{type(e).__name__}: {e}）"))
+    # 口径提醒单列一行（全局固定）：上面每行的括号提醒只在该维度有命中时
+    # 才出现，批次里某个维度为 0 时整表就看不到这句提醒——而「为 0」恰恰
+    # 是最需要提醒的时候（可能是维度没覆盖，也可能是关键词没命中）。
+    rows.append(("覆盖口径",
+                 "各维度的数字是「关键词命中条数」，命中数≠覆盖数；"
+                 "覆盖与否以「事实核对」维为准（该维给出控件与数值的事实核对结果）"))
+    # 权限/依赖/幂等/安全缺的是 PRD 口径，平台不臆造而是进待澄清清单追问；
+    # 这里给一行汇总，打开文件就知道「缺的那些已经问出去了」。
+    try:
+        from core.generator import dim_questions as _dq
+        rows.append(("维度缺口追问",
+                     _dq.summary(_dq.collect(groups, str(meta.get("requirement") or "")))))
+    except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
+        rows.append(("维度缺口追问", f"未统计（{type(e).__name__}: {e}）"))
+    # 待澄清收敛：同类问题在清单里已合并为一次提问（清单行数 = 实际要回答的问题数）。
+    # 这里只做只读计数——绝不能在这里再调 collect_pending：它会就地回写编号，
+    # 第二次编号会覆盖第一次写进备注的 T-xx（两次分组结果不同时备注就指错了）。
+    try:
+        from core.agents.case_agent import sheets as _sh
+        n = sum(1 for c in cases if _sh._is_pending(c))
+        rows.append(("待澄清收敛",
+                     f"含待确认内容的用例 {n} 条；清单中同类问题已合并为一次提问，"
+                     "行数即需要产品回答的问题数"
+                     if n else "无需产品确认的缺输入信息"))
+    except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
+        rows.append(("待澄清收敛", f"未统计（{type(e).__name__}: {e}）"))
+    # 事实核对（2026-11-03 新增）：拿需求原文 + 侦察快照逐条核对控件与边界值。
+    # 自检表原先只数条数不查真伪，虚高的覆盖数会误导评审——这一维给出
+    # 「哪条用例引用了页面上不存在的控件」的具体清单。
+    try:
+        from core.generator import fact_audit as _fa
+        _req = str(meta.get("requirement") or "")
+        _proj = str(meta.get("project") or "")
+        res = _fa.audit(cases, _req, _proj)
+        rows.append(("事实核对", res["summary"]))
+        for line in _fa.warning_lines(res, 5):
+            rows.append(("事实核对警示", line))
+    except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
+        rows.append(("事实核对", f"未统计（{type(e).__name__}: {e}）"))
+    rows += _method_rows(cases, meta)
+    if str(meta.get("openapi") or "").strip():
+        rows.append(("H 接口契约", f"已覆盖（{meta['openapi']}）"))
+    else:
+        rows.append(("H 接口契约", "未触发（本次未提供 OpenAPI 定义）"))
+    nfr = _hit_count(cases, _NFR_KWS)
+    if nfr:
+        rows.append(("I 非功能", f"已覆盖（{nfr} 条）"))
+    else:
+        rows.append(("I 非功能", "未触发（PRD 未提 SLA/性能指标）"))
+    rows += [("格式说明", FORMAT_NOTE), ("优先级口径", PRIORITY_NOTE)]
+    return rows
+
+
+__all__ = ["DIM_ROWS", "FORMAT_NOTE", "PRIORITY_NOTE", "selfcheck_rows"]

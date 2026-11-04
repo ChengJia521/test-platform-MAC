@@ -1,0 +1,208 @@
+# -*- coding: utf-8 -*-
+"""用例成立性判据（2026-11-04）：一条用例是不是真的能被执行、能判 PASS/FAIL。
+
+## 为什么需要这一层
+
+平台原有的 8 维交付审计查的是「句子写得好不好」：控件有没有出处、预期有没有
+可判定实体、步骤与预期是否对齐。实测一批 97 条的产物里，46 条是
+「步骤：定位到 X，逐项核对呈现内容与需求原文是否一致；预期：X 页面上应看到
+<需求说明栏原文>」——**所有维度全部通过**：出处就是需求原文（自证）、实体就是
+照抄的枚举与数字、条数也对齐了。人工一眼就知道那不是用例。
+
+本模块补的是**用例层**判据，回答测试工程师的四个问题：
+
+1. 实现错了这条会 FAIL 吗（预期唯一、有可观测落点）；
+2. 预期能不能判（不许「或 / 若 / 待确认 / 见澄清清单」）；
+3. 换个人照着能执行吗（每步有动作、前置写清数据怎么来）；
+4. 和别的用例重复覆盖吗（页面 + 控件 + 输入类别三元组）。
+
+判据全部是**语言模式**，不含任何业务名词——这是项目的通用性红线：换一个
+完全不相干的需求文档，同一套判据照样成立。
+
+## 与 8 维审计的分工
+
+8 维审计给分档（可交付 / 有条件 / 打回），本模块给布尔结论（成立 / 不成立）。
+两者不可互相替代：一句写得漂亮的需求复述，8 维可能满分，但这里判不成立。
+"""
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from difflib import SequenceMatcher
+
+__all__ = ["judge", "judge_batch", "RULES"]
+
+# ---------------------------------------------------------------- 语言模式词表
+# 动作：一句步骤至少要有一个能落到界面上的动词。「等待 X 变为 Y」不是动作，
+# 是条件——要写「点击什么、观察哪里」（V3.2 test_point_validation §1）。
+_ACT = re.compile(
+    r"点击|输入|选择|上传|下载|查看|读取|切换|打开|勾选|发起|修改|保持|记录|"
+    r"准备|开启|尝试|拖动|观察|使用|进入|切回|分别|依次|将|填|全选|停留|退出|"
+    r"重新|核对|确认|删除|计算|访问|登录|播放|暂停|勾选|双击|滚动|刷新|提交|"
+    r"设置|定位到|前往|返回|另存|导出|导入|勾选|拖动|缩放|悬浮|数到|清空|等待\b"
+)
+# 落点：预期里能被眼睛核到的东西。只有「正常 / 成功」而没有对象，等于没说。
+_LAND = re.compile(
+    r"\d|「[^」]{1,40}」|【[^】]{1,20}】|"
+    r"置灰|拦截|回显|禁用|无刷新|不出现|不显示|不自动|被拒绝|被清空|"
+    r"可点击|不可点击|一致|可见|完整|正确|失败|成功|为空|空态|保持不变|无报错|无提示|"
+    r"选中|标红|高亮|置灰|跳转|重定向|弹出|关闭|消失|刷新|显示|展示|呈现|进入|加载|通过|渲染|"
+    # 「图标沿线段移动」「指针停在原地」也是眼睛能核的行为（动没动、停没停）；
+    # 「页面出现提示」本身可判（有/无提示）；「重定向到登录页」与跳转同级。
+    r"提示|移动|停在|静止|复位|"
+    r"≥|≤|=|条|行|项|次"
+)
+# 预期不唯一 / 口径未定却硬写断言：一律判不成立，应挪到待澄清清单。
+_UNDECIDABLE = re.compile(
+    r"或第二次|或被|或给出|或返回|（或|，或|,或|"
+    r"若实际|若实现|若采用|两种实现|均合理|口径待|判定口径见|需产品确认|"
+    r"见\s*Q\d|见澄清清单|以产品确认|待定|待澄清|"
+    r"正常显示|合理展示|一切正常|功能正常|显示正常|适当|流畅|可能|大概"
+)
+# 不可观测的内部状态：页面上根本看不到，执行人无从判。
+_INTERNAL = re.compile(r"无内部溢出|无异常堆栈|内部截断|不卡死|无幽灵数据|内存无泄漏|线程安全")
+# 「条件当操作」：句子以条件开头，没说要做哪个动作。
+_COND_AS_STEP = re.compile(r"^(?:等待|口径待|若|按「|当.{0,8}时|假设)")
+# 前置四要素（V3.2 交付标准 / 项目 pre_cond）：账号、数据、环境、入口。
+_PRE = re.compile(r"账号|角色|数据|环境|版本|入口|路径")
+# 编号前缀；一张表里的步骤 / 预期行。
+_NUM = re.compile(r"^\s*\d{1,3}\s*[、.．)]\s*")
+
+
+def _lines(text: str) -> list[str]:
+    out = []
+    for ln in str(text or "").splitlines():
+        s = _NUM.sub("", ln).strip()
+        if s:
+            out.append(s)
+    return out
+
+
+def _key(case: dict) -> tuple[str]:
+    """重复覆盖键 = 规范化后的完整标题（去掉【分类】前缀与空白）。
+
+    只认「同一件事写了两遍」这一种零误报的重复：不同控件、不同非法等价类
+    哪怕预期措辞一模一样（都是「被拦截」），也能各自发现各自的缺陷，不能算重复。
+    早期版本用「页面+控件+输入类别」三元组，控件名把「正向」当成了控件，
+    导致 78 条人工基线里 64 条被误判重复——判据自身没验就上线，比没有判据更糟。
+    """
+    t = re.sub(r"^【[^】]{1,6}】", "", str(case.get("用例标题") or "")).strip()
+    return (re.sub(r"\s+", "", t),)
+
+
+RULES = {
+    "V1": "步骤与预期条数不等",
+    "V2": "步骤里有一句没有可执行动作",
+    "V3": "预期里有一句没有可观测落点",
+    "V4": "预期含不唯一/待确认/未定口径表述",
+    "V5": "预期含不可观测的内部状态",
+    "V6": "以条件当操作（缺 HOW）",
+    "V7": "前置条件缺四要素",
+    "V8": "与另一条用例重复覆盖",
+    "V9": "预期直接照抄需求原文",
+}
+
+
+def judge(case: dict, requirement: str = "") -> list[str]:
+    """单条用例 → 问题码列表；空列表表示成立。"""
+    bad: list[str] = []
+    steps = _lines(case.get("测试步骤"))
+    expects = _lines(case.get("预期结果"))
+    if len(steps) != len(expects):
+        bad.append("V1")
+    for s in steps:
+        if not _ACT.search(s):
+            bad.append("V2")
+        # 「等待 X 后再次发起操作」是条件+动作；只有整句没有任何动作时，
+        # 条件句才算「以条件当操作」（真正的缺 HOW）。
+        if _COND_AS_STEP.search(s) and not _ACT.search(_COND_AS_STEP.sub("", s)):
+            bad.append("V6")
+    for e in expects:
+        if not _LAND.search(e):
+            bad.append("V3")
+        if _UNDECIDABLE.search(e):
+            bad.append("V4")
+        if _INTERNAL.search(e):
+            bad.append("V5")
+        if _COND_AS_STEP.search(e):
+            bad.append("V6")
+    pre = str(case.get("前置条件") or "")
+    if len(_PRE.findall(pre)) < 3:
+        bad.append("V7")
+    # V9：预期整段照抄需求说明栏。三条豁免都是**合法形态**：
+    # ① 需求明写的提示文案用「」按原文引用——先剥引号再比对；
+    # ② 清单式断言（「区域可见：甲、乙、丙」）——短枚举项剥掉后只剩骨架；
+    # ③ 日期/时间/数值——值本来就该从需求取，把值抄对不是抄本，比对前打码。
+    # 实测标定（2026-11-04）：合法行为句（页面流转/带值断言）与需求的连续重合
+    # ≤16 字；说明栏成段搬运 ≥25 字。阈值取 18，两侧都有余量。
+    if requirement:
+        req_n = _mask_values(re.sub(r"\s+", "", requirement))
+        for e in expects:
+            prose = _strip_enum(re.sub(r"「[^」]{1,60}」", "", e))
+            prose = _mask_values(prose)
+            if len(prose) < 20:
+                continue                      # 单句行为描述照需求写，是合法预期
+            m = SequenceMatcher(None, prose, req_n, autojunk=False) \
+                .find_longest_match(0, len(prose), 0, len(req_n))
+            if m.size >= 18:
+                bad.append("V9")
+                break
+    return sorted(set(bad))
+
+
+_ENUM_ITEM = re.compile(r"[、，,]\s*[^\s、，,。；：]{1,8}(?=[、，,。；]|$)")
+# 日期时间与数值：YYYY-MM-DD HH:MM / HH:MM / 纯数字。这些是带出处的值。
+_VALUES = re.compile(
+    r"\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?"
+    r"|\d{1,2}:\d{2}(?::\d{2})?"
+    r"|\d+(?:\.\d+)?"
+)
+
+
+def _mask_values(s: str) -> str:
+    return _VALUES.sub("#", str(s or ""))
+
+
+def _strip_enum(s: str) -> str:
+    """剥掉短枚举项：反复把「、后跟 ≤8 字的项」折叠成分隔符，直到不再变化。"""
+    prev = None
+    while prev != s:
+        prev = s
+        s = _ENUM_ITEM.sub("、", s)
+    return re.sub(r"[、，,]{2,}", "、", s)   # 折叠剥完后留下的连续分隔符
+
+
+def _bigrams(text: str) -> set[str]:
+    t = re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", str(text or ""))
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def judge_batch(cases: list[dict], requirement: str = "") -> dict:
+    """整批判定；返回逐条问题 + 按规则统计 + 重复组。"""
+    detail: list[dict] = []
+    groups: dict[tuple, list[str]] = defaultdict(list)
+    for c in cases or []:
+        cid = str(c.get("用例编号") or c.get("用例标题") or "?")
+        groups[_key(c)].append(cid)
+        bad = judge(c, requirement)
+        detail.append({"id": cid, "title": str(c.get("用例标题") or ""),
+                       "rules": bad})
+    dup = {k: v for k, v in groups.items() if len(v) > 1}
+    dup_ids = {cid for ids in dup.values() for cid in ids}
+    for d in detail:
+        if d["id"] in dup_ids and "V8" not in d["rules"]:
+            d["rules"] = sorted(set(d["rules"] + ["V8"]))
+    by_rule: dict[str, int] = defaultdict(int)
+    for d in detail:
+        for r in d["rules"]:
+            by_rule[r] += 1
+    bad_rows = [d for d in detail if d["rules"]]
+    return {
+        "total": len(detail),
+        "valid": len(detail) - len(bad_rows),
+        "invalid": len(bad_rows),
+        "by_rule": dict(sorted(by_rule.items())),
+        "duplicate_groups": len(dup),
+        "details": bad_rows,
+        "rules": RULES,
+    }

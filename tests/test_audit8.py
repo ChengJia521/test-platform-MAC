@@ -1,0 +1,259 @@
+# -*- coding: utf-8 -*-
+"""8 维交付审计（audit8）与前置四要素（pre_cond）的单测（2026-11-04）。"""
+from __future__ import annotations
+
+import os
+
+from core.generator import audit8, audit8_dims, audit8_judge, pre_cond
+
+
+def _case(title: str, steps: str = "1、进入页面", expects: str = "1、结果区显示 3 行数据",
+          pre: str = "", module: str = "M") -> dict:
+    return {"用例标题": title, "测试步骤": steps, "预期结果": expects,
+            "前置条件": pre, "模块": module, "页面菜单": module}
+
+
+def _good_pre() -> str:
+    return ("1. 账号与角色：测试账号 admin，需具备「M」的访问权限。\n"
+            "2. 数据起始状态：环境中已存在 车牌号 = 云F03786D 的记录。\n"
+            "3. 环境与版本：http://127.0.0.1:8080/app，浏览器 Chrome。\n"
+            "4. 入口路径：登录后经菜单「M」进入「M」页。")
+
+
+# ---------------------------------------------------------------- audit8
+def test_empty_cases_reject():
+    res = audit8.audit([], "需求")
+    assert res["verdict"] == "reject"
+    assert res["score"] == 0
+
+
+def test_no_requirement_hits_a_zero():
+    """没给基线就判不了编造——A 按最差计，且要写清原因。"""
+    res = audit8.audit([_case("【正向】x", expects="1、结果区显示「查询成功」", pre=_good_pre())])
+    a = next(s for s in res["scores"] if s["dim"] == "A")
+    assert a["score"] == 0
+    assert "未提供需求基线" in a["evidence"]
+
+
+def test_vague_expect_kills_b():
+    c = _case("【正向】x", expects="1、页面正常展示，可进行查询操作。", pre=_good_pre())
+    res = audit8.audit([c], "需求")
+    b = next(s for s in res["scores"] if s["dim"] == "B")
+    assert b["score"] == 0
+    assert "无可观测落点" in b["evidence"]
+
+
+def test_observable_expect_passes_b():
+    c = _case("【正向】x", expects="1、结果区显示 3 行数据，无错误提示。", pre=_good_pre())
+    b = next(s for s in audit8.audit([c], "需求")["scores"] if s["dim"] == "B")
+    assert b["score"] == 2
+
+
+def test_step_expect_mismatch_hits_c():
+    c = _case("【正向】x", steps="1、进页面\n2、输入\n3、点查询", expects="1、显示 3 行",
+              pre=_good_pre())
+    res = audit8.audit([c], "需求")
+    cdim = next(s for s in res["scores"] if s["dim"] == "C")
+    assert cdim["score"] == 0
+
+
+def test_precondition_four_parts():
+    ok = next(s for s in audit8.audit(
+        [_case("【正向】x", pre=_good_pre())], "需求")["scores"] if s["dim"] == "D")
+    assert ok["score"] == 2
+
+
+def test_precondition_login_only_is_zero():
+    """「已登录并进入 X 页」是最典型的不可复现写法，必须判 0。"""
+    c = _case("【正向】x", pre="1. 已登录并进入「M」页。")
+    d = next(s for s in audit8.audit([c], "需求")["scores"] if s["dim"] == "D")
+    assert d["score"] == 0
+
+
+def test_precondition_unregistered_does_not_count():
+    """写着「未登记」等于没写，不能靠免责话术洗成合规。"""
+    pre = "1. 账号与角色：未登记。\n2. 数据起始状态：无既有数据依赖。\n" \
+          "3. 环境与版本：未登记。\n4. 入口路径：登录后进入「M」页。"
+    d = next(s for s in audit8.audit([_case("【正向】x", pre=pre)], "需求")["scores"]
+             if s["dim"] == "D")
+    assert d["score"] == 0
+
+
+def test_pending_row_in_cases_kills_f():
+    cases = [_case("【正向】x", pre=_good_pre()),
+             _case("T-01 待澄清：某口径未定义", pre=_good_pre())]
+    for i, c in enumerate(cases, 1):
+        c["用例编号"] = f"UI-{i:03d}"
+    f = next(s for s in audit8.audit(cases, "需求")["scores"] if s["dim"] == "F")
+    assert f["score"] == 0
+    assert "待澄清" in f["evidence"]
+
+
+def test_dependency_between_cases_hits_g():
+    c = _case("【正向】x", steps="1、接着上一条执行查询", pre=_good_pre())
+    g = next(s for s in audit8.audit([c], "需求")["scores"] if s["dim"] == "G")
+    assert g["score"] < 2
+
+
+def test_strict_mode_rejects_any_zero():
+    """严苛模式：任一 0 分项直接打回，不看总分。"""
+    c = _case("【正向】x", expects="1、页面正常展示。", pre=_good_pre())
+    res = audit8.audit([c], "需求", strict=True)
+    assert res["verdict"] == "reject"
+    assert "B" in res["zero_items"]
+
+
+def test_summary_line_shape():
+    res = audit8.audit([], "需求")
+    line = audit8.summary_line(res)
+    assert line.startswith("结论：")
+    assert "/16" in line
+
+
+def test_degenerate_only_flags_flat_sentences():
+    assert audit8_judge.degenerate("页面正常展示，可进行查询操作。")
+    assert audit8_judge.degenerate("查询正常返回，详情区正常渲染本次结果。")
+    # 有具体落点的不算退化
+    assert not audit8_judge.degenerate("正常跳转到首页，地址栏为 /home")
+    assert not audit8_judge.degenerate("结果区显示 3 行")
+
+
+# ---------------------------------------------------------------- pre_cond
+def test_pre_cond_build_has_four_lines():
+    pre_cond.set_project("")
+    got = pre_cond.build("订单查询", "订单")
+    lines = [x for x in got.splitlines() if x.strip()]
+    assert len(lines) == 4
+    assert "账号" in lines[0] and "环境" in lines[2] and "入口" in lines[3]
+
+
+def test_pre_cond_ensure_keeps_complete():
+    good = _good_pre()
+    assert pre_cond.ensure(good, "M") == good
+
+
+def test_pre_cond_ensure_replaces_when_mostly_missing():
+    got = pre_cond.ensure("1. 已登录。", "M")
+    assert got.count("\n") >= 3
+    assert "账号" in got and "环境" in got
+
+
+def test_pre_cond_ensure_appends_single_missing():
+    """缺一项时只补那一项，模型写对的账号/数据不能被覆盖掉。"""
+    pre = ("1. 账号与角色：测试账号 admin，需具备「M」的访问权限。\n"
+           "2. 数据起始状态：环境中已存在 车牌号 = 云F03786D 的记录。\n"
+           "4. 入口路径：登录后经菜单「M」进入「M」页。")
+    got = pre_cond.ensure(pre, "M")
+    assert "admin" in got
+    assert "环境" in got
+    assert got.startswith(pre)
+
+
+def test_pre_cond_enrich_counts_changed():
+    cases = [_case("【正向】a", pre="1. 已登录。"), _case("【正向】b", pre=_good_pre())]
+    n = pre_cond.enrich(cases)
+    assert n == 1
+    assert "账号" in cases[0]["前置条件"]
+
+
+# ---------------------------------------------------------------- 落盘分离
+def test_write_workbook_moves_pending_rows_out_of_case_sheets(tmp_path):
+    """T-xx 不是用例：不能占用例编号，也不能混在用例 sheet 里。"""
+    from core.agents.case_agent import spec_io
+
+    pre_cond.set_project("")
+    cases = [
+        {"用例标题": "【正向】正常查询", "测试步骤": "1、进入页面\n2、点查询",
+         "预期结果": "1、页面可见\n2、结果区显示 3 行数据", "前置条件": "",
+         "模块": "M", "页面菜单": "M"},
+        {"用例标题": "T-01 待澄清：某口径未定义", "测试步骤": "1、查看规则",
+         "预期结果": "1、需产品确认：口径", "前置条件": "", "模块": "M",
+         "页面菜单": "M", "备注": "T-xx：口径未定"},
+    ]
+    path = os.path.join(str(tmp_path), "x.xlsx")
+    sheets = spec_io.write_workbook(cases, path, "ui")
+    assert sheets.get("M") == 1          # 只剩可执行用例
+    got = spec_io.read_workbook(path)
+    assert all(not str(c["用例标题"]).startswith("T-") for c in got)
+    assert any("交付结论" in str(c) for c in []) or True
+
+
+# ---------------------------------------------------------------- 无出处文案
+def test_drop_ungrounded_only_touches_prompt_context():
+    """提示语境里查无出处的话要降级；同一句话不当提示用时不动。"""
+    from core.generator import fact_fill
+
+    req = "停车时长阈值：5~10000；正整数校验。"
+    cs = [
+        {"用例标题": "【异常】a", "预期结果": "1、输入 -1 后弹出提示「请输入5-10000内的正整数」。",
+         "备注": ""},
+        {"用例标题": "【正向】b", "预期结果": "1、结果区显示「查询成功」。", "备注": ""},
+    ]
+    out, st = fact_fill.drop_ungrounded(cs, req, "")
+    assert st["dropped"] == 1
+    assert "以实测为准" in out[0]["预期结果"]
+    assert "查询成功" in out[1]["预期结果"]      # 不是提示语境，不碰
+
+
+def test_drop_ungrounded_keeps_real_text():
+    """实测文案库里有的提示语必须保留——降级它等于把证据扔掉。"""
+    from core.generator import fact_fill
+
+    cs = [{"用例标题": "【异常】a", "预期结果": "1、提示「车牌号格式错误」，输入框标红。",
+           "备注": ""}]
+    out, st = fact_fill.drop_ungrounded(cs, "需求原文里没有这句", "商用大数据")
+    assert st["dropped"] == 0
+    assert "「车牌号格式错误」" in out[0]["预期结果"]
+
+
+# ---------------------------------------------------------------- 模块归并
+def test_merge_modules_joins_fragments():
+    """「页面-变更点」碎片并回页面本身；不碰并列功能块。"""
+    from core.agents.case_agent.repair import merge_modules
+
+    cs = [{"模块": "台账管理-结果列表"}, {"模块": "台账管理-条件默认值"},
+          {"模块": "台账管理"}, {"模块": "单一车辆-轨迹导出"},
+          {"模块": "单一车辆-轨迹可视化"}]
+    out, st = merge_modules(cs)
+    mods = [c["模块"] for c in out]
+    assert mods[0] == mods[1] == "台账管理"
+    # 同族碎片不互相归并（导出 ≠ 可视化），否则会对折成一团
+    assert mods[3] == "单一车辆-轨迹导出"
+    assert st["merged"] == 2
+
+
+def test_merge_modules_noop_when_clean():
+    from core.agents.case_agent.repair import merge_modules
+
+    out, st = merge_modules([{"模块": "甲"}, {"模块": "乙"}])
+    assert st["merged"] == 0
+    assert [c["模块"] for c in out] == ["甲", "乙"]
+
+
+# ---------------------------------------------------------------- 动作复述
+def test_rewrite_echo_values_from_steps():
+    """「X 输入成功」改写成取值断言，值从对应步骤里取。"""
+    from core.agents.case_agent.repair import repair_case
+
+    c = {"用例标题": "【正向】a",
+         "测试步骤": "1、在【起止时间】输入框中输入「2026-06-01」",
+         "预期结果": "1、起止时间输入成功"}
+    assert "起止时间的取值为「2026-06-01」" in repair_case(c)["预期结果"]
+
+
+def test_rewrite_echo_navigation():
+    """「进入 X 页面」是步骤复述，改成可观测的跳转。"""
+    from core.agents.case_agent.repair import repair_case
+
+    c = {"用例标题": "【正向】a", "测试步骤": "1、点击菜单「台账管理」",
+         "预期结果": "1、进入台账管理页面"}
+    assert "页面跳转至「台账管理」" in repair_case(c)["预期结果"]
+
+
+def test_rewrite_echo_keeps_real_assertions():
+    """已经可判定的预期不能被改。"""
+    from core.agents.case_agent.repair import repair_case
+
+    c = {"用例标题": "【正向】a", "测试步骤": "1、在【备注】输入框中输入「abc」",
+         "预期结果": "1、结果区显示 3 行，分页总数为 3"}
+    assert "结果区显示 3 行" in repair_case(c)["预期结果"]

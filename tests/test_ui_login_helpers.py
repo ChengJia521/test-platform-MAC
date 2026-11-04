@@ -1,0 +1,135 @@
+"""登录辅助块的行为回归（不联网、不开浏览器）。
+
+钉住 2026-10-26 在真实 Casdoor 登录页上踩到的两个坑：
+
+1. **选错账号框**：那页有 4 个 input，其中 `#normal_login_application`（预填
+   HighwayVisualization）、`#normal_login_organization`（预填 ErpPlus）的 id 都含
+   "login"，用 `input[id*="login"]` 会先命中它们，把用户名写进「应用」框；真正的
+   账号框是 `#input`（placeholder=请输入用户名）。`_find_user_box` 必须按语义打分
+   并排除 应用/组织。
+2. **反复重登被限流**：服务端同账号第 4 次起返回「登录尝试次数过多，请 12 分钟后
+   重试」。所以登录失败只能报一次、后续用例直接跳过（`_abort_page` 只记首条原因），
+   绝不能让 100 多条用例各试一次。
+"""
+
+import os
+
+import pytest
+
+from core.ui.login_template import LOGIN_HELPERS
+
+
+class Skip(Exception):
+    pass
+
+
+class FakePytest:
+    @staticmethod
+    def skip(msg):
+        raise Skip(msg)
+
+
+def _ns(**extra):
+    """把登录辅助块 exec 进一个独立命名空间（等同生成脚本里的运行环境）。"""
+    from core.ui.storage_state import STORAGE_HELPERS as _ST
+    ns = {"os": os, "pytest": FakePytest, "BASE_URL": "http://172.16.41.212:8086/"}
+    exec(compile(LOGIN_HELPERS, "<login_helpers>", "exec"), ns)
+    exec(compile(_ST, "<storage_helpers>", "exec"), ns)
+    ns.update(extra)
+    return ns
+
+
+class El:
+    def __init__(self, itype="text", val="", **attrs):
+        self.type, self.value, self.attrs = itype, val, attrs
+
+    def get_attribute(self, name):
+        if name == "type":
+            return self.type
+        return self.attrs.get(name)
+
+    def input_value(self):
+        return self.value
+
+    def fill(self, v):
+        self.value = v
+
+
+class Loc:
+    def __init__(self, els):
+        self.els = els
+
+    def count(self):
+        return len(self.els)
+
+    def nth(self, i):
+        return self.els[i]
+
+    def first(self):
+        return self.els[0]
+
+
+class Page:
+    def __init__(self, els):
+        self.els = els
+
+    def locator(self, _selector):
+        return Loc(self.els)
+
+
+# 真实 Casdoor 授权页的 input 布局（2026-10-26 抓取，顺序与 id 原样）
+CASDOOR = [
+    El(id="normal_login_application", val="HighwayVisualization"),   # 预填、只读
+    El(id="normal_login_organization", val="ErpPlus"),               # 预填、只读
+    El(id="input", placeholder="请输入用户名"),                       # ← 真正的账号框
+    El(itype="password", id="normal_login_password", placeholder="请输入密码"),
+]
+
+
+def test_find_user_box_picks_real_username_not_application():
+    """账号框必须选中 placeholder=请输入用户名 的那个，不能是「应用」「组织」。"""
+    box = _ns()["_find_user_box"](Page(CASDOOR))
+    assert box is not None
+    assert box.get_attribute("id") == "input"
+    assert box.get_attribute("placeholder") == "请输入用户名"
+
+
+def test_find_user_box_skips_password_and_noise():
+    """密码框、应用框、组织框都不该被选成账号框（只留一个合法候选时也能选对）。"""
+    ns = _ns()
+    only_noise = [CASDOOR[0], CASDOOR[1], CASDOOR[3]]
+    assert ns["_find_user_box"](Page(only_noise)) is None
+    # 中文 placeholder 优先于英文 id：即便顺序颠倒也要选带「账号」的那个
+    swapped = [El(id="some_field"), El(id="x", placeholder="请输入账号")]
+    assert ns["_find_user_box"](Page(swapped)).get_attribute("placeholder") == "请输入账号"
+
+
+def test_login_url_hints_cover_real_chain():
+    """真实跳转链上的每一跳都要被认成「还没到业务页」。"""
+    ns = _ns()
+    for url in (
+        "http://172.16.41.212:8086/login?redirect=/vehicle-query",
+        "https://erpplus-auth.zgslwl.com/login/oauth/authorize?client_id=d1c492&state=abc",
+        "http://172.16.41.212:8086/login/callback?code=xyz&state=abc",
+    ):
+        assert ns["_is_login_url"](url), url
+    # 业务页不能误判
+    assert not ns["_is_login_url"]("http://172.16.41.212:8086/vehicle-query")
+
+
+def test_abort_page_reports_first_reason_only():
+    """登录失败只报一次原因：100 条用例共用同一份说明，而不是各记一条。"""
+    ns = _ns()
+    with pytest.raises(Skip, match="第一次"):
+        ns["_abort_page"]("第一次失败的原因")
+    with pytest.raises(Skip, match="第一次"):
+        ns["_abort_page"]("第二次失败的原因")       # 仍报第一条
+    assert ns["_LOGIN_ABORT"] == ["第一次失败的原因"]
+
+
+def test_ensure_login_short_circuits_after_abort():
+    """已经失败过就不再碰登录表单（这是不被服务端限流的关键）。"""
+    ns = _ns(TEST_USER="u", TEST_PASS="p")
+    ns["_LOGIN_ABORT"].append("前面已经失败")
+    with pytest.raises(Skip, match="前面已经失败"):
+        ns["_ensure_login"](Page(CASDOOR))

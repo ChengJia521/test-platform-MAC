@@ -1,0 +1,164 @@
+"""用例首步落在「要先查一次才有的页面」时，补一段前置导航。
+
+病史（2026-10-29 收官）：#87/#88 的首步是「在轨迹查询详情页轨迹概要区点击
+【导出数据】」，用例的「前置条件」列是空的——没写怎么到那个页面。生成的脚本
+从首页直接点【导出数据】，整条断在第 1 步，看起来像功能缺失（真机 run
+20261029-175105 test_19/test_20 的失败文案就是这个）。
+
+规则（全部可解释，不猜）：
+- 目标容器：首步文本里出现「X详情页 / X结果列表页 / 轨迹概要区 / 详情视图」；
+- 页签：用例（标题+步骤+预期）提到「轨迹/历史」且没提「实时」→ 历史轨迹，
+  否则用默认页签（默认就是实时位置，不必点）；
+- 车牌：优先取用例正文里写明的车牌；正文没写才用项目前置配置里的默认牌；
+- 查询按钮：页签不同按钮不同——历史轨迹是【查询】，实时位置是 🔍（语义名「搜索」）；
+- **只在首步没有任何导航动词时补**：用例自己写了「进入/打开/切换到」就绝不重复。
+
+前置配置真源：`data/projects/<项目>/config/precondition.json`
+    {"key_field": "车牌号", "key_value": "云F03786D",
+     "query_button": "查询", "wait_ms": 8000}
+`key_field` 是**查询键的控件名**、`key_value` 是环境里确有其数据的键值——两者都是
+项目事实，必须由人配置；平台不猜控件名（换个领域就是订单号/交易号/手机号）。
+`plate` 是 `key_value` 的历史别名，保留读取只为存量项目不改文件也能跑。
+缺文件/坏文件 → 只补「切页签」这种零信息量的动作，其余留 TODO，不臆造键值。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+
+__all__ = ["plate_of", "load", "lines", "batch_lines"]
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+# 需要「先查一次」才出现的容器。顺序即优先级（先长词）。
+_CONTAINER = re.compile(
+    r"结果列表页|结果详情页|查询结果详情|轨迹详情|详情视图|轨迹概要区|详情页")
+# 首步已经自己写了导航 → 不补。
+_NAV_WORD = re.compile(r"进入|打开|切换|点开|跳转|访问|前往|回到|返回")
+# 车牌：省简称 + 字母 + 4~6 位（与 locator_click._PLATE_TEXT_RE 同口径）。
+_PLATE = re.compile(r"[\u4e00-\u9fa5][A-Z][A-Z0-9]{4,6}")
+# 「实时」出现即视为实时位置上下文，不切历史轨迹。
+_REALTIME = re.compile(r"实时位置|实时定位|实时轨迹")
+_HISTORY = re.compile(r"历史轨迹|轨迹概要|轨迹详情|轨迹数据|停留点")
+
+_DEFAULTS = {"key_field": "", "key_value": "", "plate": "",
+             "query_button": "", "wait_ms": 8000}
+
+
+def load(project: str) -> dict:
+    """读项目前置配置（缺失/坏文件 → 空配置，绝不阻断生成）。
+
+    路径走 core/project_config.py（config/ 优先，遗留 data/ 兜底）。
+    """
+    got = dict(_DEFAULTS)
+    try:
+        from core import project_config as _pc
+        data = _pc.load(project, "precondition.json", None, cache=False)
+        # scope 见 project_config.path：项目级配置不回退全局，避免分层重复
+    except Exception:                     # noqa: BLE001 配置坏不当阻断
+        data = None
+    if isinstance(data, dict):
+        got.update({k: v for k, v in data.items() if k in _DEFAULTS})
+    return got
+
+
+def plate_of(case: dict) -> str:
+    """用例正文里写明的车牌（步骤优先，其次预期）；没有返回空串。"""
+    for key in ("测试步骤", "预期结果"):
+        m = _PLATE.search(str(case.get(key) or ""))
+        if m:
+            return m.group(0)
+    return ""
+
+
+def _tab_of(case: dict) -> str:
+    text = "%s %s %s" % (case.get("用例标题") or "", case.get("测试步骤") or "",
+                         case.get("预期结果") or "")
+    if _REALTIME.search(text):
+        return ""
+    return "历史轨迹" if _HISTORY.search(text) else ""
+
+
+# ---------------------------------------------------- 批量结果列表页（中间状态）
+# 「前置条件：历史轨迹结果列表页查询成功车辆不少于6辆」这类用例**一个导航步骤都没有**
+# （真机 run 20261029-201017 test_05：首步「勾选5辆车的显隐开关」直接落在列表页上，
+# 生成的脚本从首页点开关，`div.u-switch` 一个可见的都没有 → 15s 空转）。
+# 平台不可能凭空造出「已查询成功」的中间态，只能把主流程跑一遍：
+# 上传正向模板 → 开始校验 → 开始查询 → 查看结果。用的都是脚本里已有的 helper。
+_LIST_WORD = re.compile(r"结果列表")
+_FEED_WORD = re.compile(r"上传|开始校验|开始查询|查看结果")
+
+
+def batch_lines(case: dict, project: str) -> list[str]:
+    """用例从「批量结果列表页」开始且自己没走主流程 → 补一段 golden path。
+
+    不加「必须出现批量二字」的闸：本项目真机的批量流程前缀也不写「批量」
+    （实测 test_60 就一个字没有，加了闸当场失效）。真正的护栏是下面这一步——
+    项目 `data/` 下没有对应正向模板时只补一行 TODO，不放任何动作，所以换域
+    项目即使误判也只会多一行提示，不会点到不存在的按钮。
+    """
+    text = "%s %s %s" % (case.get("用例标题") or "", case.get("前置条件") or "",
+                         case.get("测试步骤") or "")
+    if not _LIST_WORD.search(text):
+        return []
+    if _FEED_WORD.search(str(case.get("测试步骤") or "")):
+        return []                       # 用例自己写了上传/查询，别抢
+    tab = "" if _REALTIME.search(text) else ("历史轨迹" if _HISTORY.search(text) else "")
+    tab = tab or "实时位置"
+    from core.ui.data_files import _quote as _qte
+    from core.ui.data_files import scan_files as _scan
+    files = [f for f in _scan(project) if tab in f and "正向" in f]
+    # 黄金路径要的是**最简正向模板**：同场景多模板时（如「阈值边界值5与10000-正向」），
+    # 名字最短的就是基础模板；装饰词多的模板是给特定边界用例的，不该当公共前置
+    # （2026-11-02：新增边界模板后 files[0] 按名排序抢走黄金路径，实测 stage9）。
+    files.sort(key=len)
+    head = ["    # 前置流程（用例从「%s结果列表页」开始，见 core/ui/nav_prelude.py）" % tab]
+    if not files:
+        return head + ['    # TODO: 项目 data/ 下没有「%s + 正向」模板，'
+                       "主流程补不了（补数据文件后自动生效）" % tab]
+    return head + [
+        f'    _upload(page, os.path.join(_data_dir(), {_qte(files[0])}), {tab!r})',
+        '    _click_named(page, "开始校验")',
+        '    expect(page.get_by_text("数据校验")).to_be_visible(timeout=15000)',
+        '    _click_named(page, "开始查询")',
+        '    expect(page.get_by_text("查询结果反馈")).to_be_visible(timeout=180000)',
+        '    _click_named(page, "查看结果")',
+        '    page.wait_for_timeout(3000)  # 等结果列表渲染',
+    ]
+
+
+def lines(case: dict, first_step: str, project: str) -> list[str]:
+    """返回前置导航语句（空列表 = 不需要补）。first_step 传首步原文。"""
+    batch = batch_lines(case, project)
+    if batch:
+        return batch
+    step = str(first_step or "")
+    if not step or not _CONTAINER.search(step):
+        return []
+    if _NAV_WORD.search(step):            # 用例自己写了导航，别抢
+        return []
+    cfg = load(project)
+    # 键值优先级：项目前置配置 > 用例正文。配置是「环境里确有数据」的声明，
+    # 用例正文里的值可能只出现在预期里（导出文件名示例），拿去查必空 → 详情页
+    # 是空的，反而给「缺导出入口」造伪证据。
+    value = str(cfg.get("key_value") or "") or str(cfg.get("plate") or "") \
+        or plate_of(case)
+    field = str(cfg.get("key_field") or "").strip()
+    tab = _tab_of(case)
+    out = ["    # 前置导航（用例未写怎么到这里，见 core/ui/nav_prelude.py）"]
+    if tab:
+        out.append(f'    _click_named(page, "{tab}")')
+        out.append(f'    page.wait_for_timeout(1500)  # 等页签条件区渲染')
+    if not (field and value):
+        out.append("    # TODO: 前置配置缺 key_field/key_value（查询键控件名与"
+                   "环境里确有的键值），前置查询补不了"
+                   "（config/precondition.json）")
+        return out
+    out.append(f'    _fill(page, "{field}", "{value}")')
+    btn = str(cfg.get("query_button") or ("查询" if tab else "搜索"))
+    out.append(f'    _click_named(page, "{btn}")  # 发起前置查询')
+    out.append(f'    page.wait_for_timeout({int(cfg.get("wait_ms") or 8000)})'
+               "  # 等详情页渲染")
+    return out

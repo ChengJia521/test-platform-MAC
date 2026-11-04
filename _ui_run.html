@@ -1,0 +1,366 @@
+<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
+<title>执行UI自动化</title><style>*{box-sizing:border-box}
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+ margin:0;padding:0;background:#03050a;color:#e6f6ff;font-size:13px}
+/* 深空底：青色细网格 + 顶部青光晕 + 底部品红微光 */
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+ background:
+  radial-gradient(ellipse 55% 38% at 15% 0%,rgba(0,240,255,.16),transparent),
+  radial-gradient(ellipse 50% 35% at 95% 100%,rgba(255,45,149,.14),transparent),
+  repeating-linear-gradient(0deg,rgba(0,240,255,.05) 0 1px,transparent 1px 40px),
+  repeating-linear-gradient(90deg,rgba(0,240,255,.05) 0 1px,transparent 1px 40px)}
+/* 扫描线：每 7s 从上到下扫过，pointer-events:none 不挡点击 */
+body::after{content:"";position:fixed;left:0;right:0;height:140px;z-index:1;
+ pointer-events:none;
+ background:linear-gradient(180deg,transparent,rgba(0,240,255,.10),transparent);
+ animation:cyberscan 7s linear infinite}
+@keyframes cyberscan{0%{top:-140px}100%{top:100%}}
+a{color:#8ff3ff}
+.top{background:rgba(6,10,20,.75);backdrop-filter:blur(12px);
+ border-bottom:1px solid rgba(0,240,255,.3);padding:0 24px;display:flex;
+ align-items:center;gap:4px;height:52px;position:sticky;top:0;z-index:9}
+.top .logo{font-weight:700;font-size:15px;margin-right:20px;color:#eaffff;
+ letter-spacing:1px;text-shadow:0 0 10px rgba(0,240,255,.6)}
+.top a:not(.btn){padding:6px 14px;border-radius:6px;color:#8fb6cc;
+ text-decoration:none;font-size:13px}
+.top a:not(.btn):hover{background:rgba(0,240,255,.12);color:#eaffff}
+.top a.on{background:rgba(0,240,255,.18);color:#00f0ff;font-weight:600;
+ text-shadow:0 0 10px rgba(0,240,255,.8)}
+.wrap{max-width:1260px;margin:0 auto;padding:20px 24px}
+h1{font-size:19px;margin:0 0 3px;color:#eaffff;letter-spacing:1.5px;
+ text-shadow:0 0 14px rgba(0,240,255,.6)}
+.sub{color:#8fb6cc;font-size:12.5px;margin-bottom:16px}
+.card{background:rgba(10,16,28,.62);border:1px solid rgba(0,240,255,.35);
+ border-radius:8px;padding:16px;margin-bottom:14px;position:relative;
+ backdrop-filter:blur(10px);box-shadow:0 0 24px rgba(0,240,255,.12)}
+/* HUD 角标：左上青、右下品红 */
+.card::before{content:"";position:absolute;top:-1px;left:-1px;width:22px;height:22px;
+ border-top:2px solid #00f0ff;border-left:2px solid #00f0ff;
+ border-top-left-radius:8px;filter:drop-shadow(0 0 5px #00f0ff)}
+.card::after{content:"";position:absolute;bottom:-1px;right:-1px;width:22px;height:22px;
+ border-bottom:2px solid #ff2d95;border-right:2px solid #ff2d95;
+ border-bottom-right-radius:8px;filter:drop-shadow(0 0 5px #ff2d95)}
+h2{font-size:15px;margin:0 0 12px;padding-bottom:7px;color:#8ff3ff;
+ border-bottom:1px solid rgba(0,240,255,.2)}
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+.tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin-top:10px;
+ border-radius:8px}
+.tbl-wrap table{min-width:760px}
+input[type=text],input[type=number],input[type=url],select{max-width:100%}
+textarea{max-width:100%}
+input[type=checkbox],input[type=radio]{accent-color:#00f0ff}
+input[type=file]{font-size:12px;color:#8fb6cc}
+input[type=file]::file-selector-button{background:rgba(6,12,22,.7);color:#8ff3ff;
+ border:1px solid rgba(0,240,255,.3);border-radius:6px;padding:5px 10px;margin-right:8px;
+ font-size:12px;font-family:inherit;cursor:pointer}
+input[type=file]::file-selector-button:hover{background:rgba(0,240,255,.14);
+ border-color:#00f0ff;color:#eaffff}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+@media(max-width:900px){
+ .grid2{grid-template-columns:1fr}
+ .wrap{padding:14px 12px}
+ body{font-size:13px}
+ .top{height:auto;flex-wrap:wrap;padding:8px 12px;gap:2px}
+ .top .logo{margin-right:10px}
+ .top a:not(.btn){padding:5px 9px;font-size:12.5px}
+ table{font-size:12px}
+ th,td{padding:6px 7px}
+}
+@media(max-width:600px){
+ .kpis{grid-template-columns:repeat(2,1fr)}
+ .bar label{width:100%}
+ .bar label input,.bar label select{width:100%}
+}
+th{background:rgba(0,240,255,.1);color:#8ff3ff;padding:7px 9px;text-align:left;
+ border-bottom:1px solid #00f0ff}
+td{border-bottom:1px solid rgba(0,240,255,.12);padding:7px 9px;vertical-align:top;
+ color:#d8ecf5}
+tr:nth-child(even) td{background:rgba(0,240,255,.04)}
+tr:hover td{background:rgba(0,240,255,.08)}
+.btn{display:inline-block;padding:7px 15px;border:1px solid transparent;
+ border-radius:6px;text-decoration:none;font-size:13px;cursor:pointer;
+ color:#03050a;font-weight:700;
+ background:linear-gradient(135deg,#00f0ff,#ff2d95);
+ box-shadow:0 0 22px rgba(0,240,255,.55);transition:.15s}
+.btn:hover{transform:translateY(-1px);box-shadow:0 0 28px rgba(255,45,149,.6)}
+.btn.gray{background:rgba(6,12,22,.6);color:#8fb6cc;
+ border:1px solid rgba(0,240,255,.3);font-weight:400;box-shadow:none}
+.btn.gray:hover{background:rgba(0,240,255,.12);color:#eaffff;
+ border-color:#00f0ff;box-shadow:0 0 12px rgba(0,240,255,.25)}
+.btn.green{background:rgba(6,12,22,.6);color:#34d399;
+ border:1px solid rgba(52,211,153,.5);font-weight:400;box-shadow:none}
+.btn.green:hover{background:rgba(52,211,153,.14);color:#34d399;
+ box-shadow:0 0 12px rgba(52,211,153,.25)}
+.btn.red{background:rgba(6,12,22,.6);color:#ff5c7a;
+ border:1px solid rgba(255,92,122,.5);font-weight:400;box-shadow:none}
+.btn.red:hover{background:rgba(255,92,122,.14);color:#ff5c7a;
+ box-shadow:0 0 12px rgba(255,92,122,.25)}
+.btn[disabled]{background:rgba(18,24,36,.7);color:#5d7a90;
+ border:1px solid rgba(0,240,255,.15);cursor:not-allowed;box-shadow:none;font-weight:400}
+.btn.sm{padding:4px 10px;font-size:12px}
+.bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+select,input[type=text],input[type=number],input[type=url]{font-size:13px;
+ padding:6px 8px;border-radius:6px;border:1px solid rgba(0,240,255,.3);
+ background:rgba(6,12,22,.7);color:#e6f6ff}
+select option{background:#0a1120;color:#e6f6ff}
+textarea{width:100%;font-size:12px;border:1px solid rgba(0,240,255,.3);
+ border-radius:6px;padding:6px;background:rgba(6,12,22,.7);color:#e6f6ff}
+select:focus,input[type=text]:focus,input[type=number]:focus,input[type=url]:focus,
+textarea:focus{border-color:#00f0ff;box-shadow:0 0 12px rgba(0,240,255,.4);outline:none}
+.tag{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;
+ margin-right:4px;border:1px solid rgba(0,240,255,.3);background:rgba(0,240,255,.1);
+ color:#8ff3ff}
+.tag.enum{background:rgba(0,240,255,.12);border-color:rgba(0,240,255,.45);color:#8ff3ff}
+.tag.pattern{background:rgba(232,196,106,.1);border-color:rgba(232,196,106,.45);
+ color:#e8c46a}
+.tag.text{background:rgba(143,182,204,.1);border-color:rgba(143,182,204,.3);
+ color:#8fb6cc}
+.pill{display:inline-block;border:1px solid rgba(0,240,255,.3);border-radius:12px;
+ padding:2px 9px;margin:2px 4px 2px 0;font-size:12px;font-weight:600;
+ background:rgba(0,240,255,.08);color:#8ff3ff}
+.pill .n{font-weight:400;color:#8fb6cc;margin-left:3px}
+.hint{color:#8fb6cc;font-size:12px;line-height:1.6}
+.sample{background:rgba(6,12,22,.55);border-left:3px solid rgba(0,240,255,.45);
+ padding:5px 9px;font-size:11.5px;color:#8fb6cc;margin-top:4px;white-space:pre-wrap}
+.note{background:rgba(232,196,106,.1);border:1px solid rgba(232,196,106,.4);
+ border-radius:6px;padding:7px 10px;font-size:12px;color:#e8c46a;margin-top:7px}
+.ok{background:rgba(52,211,153,.1);border:1px solid rgba(52,211,153,.45);
+ border-radius:6px;padding:7px 10px;font-size:12px;color:#34d399;margin-top:7px}
+.err{background:rgba(255,92,122,.1);border:1px solid rgba(255,92,122,.45);
+ border-radius:6px;padding:7px 10px;font-size:12px;color:#ff5c7a;margin-top:7px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+ gap:12px;margin-bottom:14px}
+.kpi{background:rgba(10,16,28,.62);border:1px solid rgba(0,240,255,.35);
+ border-radius:8px;padding:14px 16px;position:relative;backdrop-filter:blur(10px);
+ box-shadow:0 0 24px rgba(0,240,255,.12)}
+.kpi::before{content:"";position:absolute;top:-1px;left:-1px;width:16px;height:16px;
+ border-top:2px solid #00f0ff;border-left:2px solid #00f0ff;
+ border-top-left-radius:8px;filter:drop-shadow(0 0 5px #00f0ff)}
+.kpi::after{content:"";position:absolute;bottom:-1px;right:-1px;width:16px;height:16px;
+ border-bottom:2px solid #ff2d95;border-right:2px solid #ff2d95;
+ border-bottom-right-radius:8px;filter:drop-shadow(0 0 5px #ff2d95)}
+.kpi b{display:block;font-size:24px;margin-bottom:3px;color:#00f0ff;
+ text-shadow:0 0 16px rgba(0,240,255,.6)}
+.kpi span{color:#8fb6cc;font-size:12px}
+.date-grp{border:1px solid rgba(0,240,255,.35);border-radius:8px;
+ background:rgba(10,16,28,.62);margin-bottom:10px;backdrop-filter:blur(10px)}
+.date-hd{padding:11px 14px;cursor:pointer;display:flex;justify-content:space-between;
+ align-items:center;font-size:13px}
+.date-hd:hover{background:rgba(0,240,255,.08)}
+.date-hd b{font-size:14px;color:#eaffff}
+.date-body{display:none;border-top:1px solid rgba(0,240,255,.2);padding:10px 14px}
+.file-row{display:flex;justify-content:space-between;align-items:center;
+ padding:7px 0;border-bottom:1px solid rgba(0,240,255,.12)}
+.file-row:last-child{border-bottom:none}
+.chk{display:flex;gap:8px;align-items:flex-start;padding:9px 0;
+ border-bottom:1px solid rgba(0,240,255,.12)}
+.chk:last-child{border-bottom:none}
+.chk input{margin-top:3px}
+.chk .t{font-weight:600;margin-bottom:2px}
+.chk .r{color:#8fb6cc;font-size:11.5px}
+.chk .src{display:inline-block;margin-right:8px;padding:0 6px;border-radius:3px;
+ color:#00f0ff;border:1px solid rgba(0,240,255,.35);font-size:11px;line-height:16px}
+.sec-title{font-size:13px;font-weight:600;margin:14px 0 8px;color:#8ff3ff}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+/* 报告工具条 + 报告 iframe 容器（铺满导航以下，外层不滚动） */
+.rpt-page{margin:-20px -24px -20px;height:calc(100vh - 52px);display:flex;
+ flex-direction:column;overflow:hidden}
+.rpt-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;
+ flex-wrap:wrap;height:30px;padding:0 24px;flex:0 0 30px}
+.rpt-bar.tall{flex:0 0 38px;height:38px;border-bottom:1px solid rgba(0,240,255,.2)}
+.rpt-title{font-size:15px;font-weight:700;color:#eaffff;letter-spacing:1.5px;
+ text-shadow:0 0 12px rgba(0,240,255,.6)}
+.rpt-acts{display:flex;gap:8px;align-items:center}
+.card.rpt-frame{padding:0;overflow:hidden;margin-bottom:0;border-radius:0;
+ border-left:0;border-right:0;border-bottom:0;background:rgba(10,16,28,.62);
+ flex:1 1 auto;min-height:0}
+.card.rpt-frame::before,.card.rpt-frame::after{display:none}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-track{background:rgba(6,12,22,.5)}
+::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#00f0ff,#ff2d95);
+ border-radius:5px}
+
+/* 步骤条（用例生成 / UI自动化 共用） */
+.steps{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+.step{display:flex;align-items:center;gap:7px;padding:8px 14px;border-radius:20px;
+ font-size:13px;border:1px solid rgba(0,240,255,.3);background:rgba(10,16,28,.62);
+ color:#8fb6cc}
+.step .n{width:19px;height:19px;border-radius:50%;background:rgba(0,240,255,.12);
+ color:#8ff3ff;font-size:11.5px;font-weight:700;display:inline-flex;
+ align-items:center;justify-content:center}
+.step.on{border-color:#00f0ff;background:rgba(0,240,255,.14);color:#00f0ff;
+ font-weight:600;box-shadow:0 0 16px rgba(0,240,255,.3)}
+.step.on .n{background:#00f0ff;color:#03050a}
+.step.done .n{background:#34d399;color:#03050a}
+.step.dis{opacity:.45;cursor:not-allowed}
+a.step:hover{text-decoration:none;border-color:#00f0ff}
+</style></head><body>
+<div class="top"><span class="logo">测试可视化平台</span><a href="/" class="">首页</a><a href="/cases" class="">用例生成</a><a href="/ui" class="on">UI自动化</a><a href="/api" class="">接口测试</a><a href="/perf" class="">性能测试</a><a href="/runs" class="">历史运行</a><a href="/report" class="">测试报告</a>
+<a class="btn gray sm" href="/settings">接入禅道/Jira数据</a></div>
+<div class="wrap"><div style="margin:0 0 12px"><a class="btn gray sm" href="/ui">← 返回上一步（重新选用例）</a></div>
+<h1>UI自动化 · 3 执行</h1>
+<div class="sub">项目 商用大数据 · 脚本已生成，共 39 条用例可执行，
+11 条未实现（执行时 skip，不计入失败率），0 条人工执行，
+0 条跳过</div>
+<div class="hint">其中批量上传用例将按数据文件展开，实际执行约 <b>56</b> 条测试实例（50 条用例 + 6 条数据文件展开）</div>
+<div class="ok">使用映射表 8 条 · 环境侦察命中率 8/12（67%），未命中：保存、查询时段、停车时长阈值、返回；其中 2 项存在于其它 tab（缺切换动作）</div><div class="card"><h2>侦察命中率</h2>
+<div class="sub">命中 <b>8</b>/12（67%）·
+未命中 <b>4</b> 个元素词
+· 低置信 10</div>
+<div class="hint">统计口径：用例每个「点击 / 输入 / 选择 / 上传」目标名能否在映射表里
+查到。未命中不猜 role：点击类按多 role 兜底（标 low-conf），输入/上传类直接落
+TODO 并标「未实现」。点下列任一条可展开所在用例与步骤原文。</div>
+<form action="/ui/recon/fill" method="post">
+<input type="hidden" name="project" value="商用大数据">
+<input type="hidden" name="url" value="http://172.16.41.212:8086/">
+<table style="width:100%;border-collapse:collapse;font-size:12.5px"><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="保存" checked></td><td colspan="3"><details><summary><b>保存</b> <span class="hint">· 用例 22 · 步骤 2</span></summary><div class="hint">用例：【异常】车牌号-为空时提交被拦截</div><div style="white-space:pre-wrap">步骤原文：点击【保存】。</div><div style="white-space:pre-wrap">处置：低置信（多 role 兜底，执行页可跳过） · 映射表未命中，按多 role 兜底</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="保存" checked></td><td colspan="3"><details><summary><b>保存</b> <span class="hint">· 用例 23 · 步骤 2</span></summary><div class="hint">用例：【异常】车牌颜色-为空时提交被拦截</div><div style="white-space:pre-wrap">步骤原文：点击【保存】。</div><div style="white-space:pre-wrap">处置：低置信（多 role 兜底，执行页可跳过） · 映射表未命中，按多 role 兜底</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="查询时段" checked></td><td colspan="3"><details><summary><b>查询时段</b> <span class="hint">· 用例 28 · 步骤 1</span></summary><div class="hint">用例：【异常】查询时段-为空时提交被拦截</div><div style="white-space:pre-wrap">步骤原文：清空「查询时段」。</div><div style="white-space:pre-wrap">处置：auto-ctx · 自动补切换到「历史轨迹」</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="保存" checked></td><td colspan="3"><details><summary><b>保存</b> <span class="hint">· 用例 28 · 步骤 2</span></summary><div class="hint">用例：【异常】查询时段-为空时提交被拦截</div><div style="white-space:pre-wrap">步骤原文：点击【保存】。</div><div style="white-space:pre-wrap">处置：低置信（多 role 兜底，执行页可跳过） · 映射表未命中，按多 role 兜底</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="停车时长阈值" checked></td><td colspan="3"><details><summary><b>停车时长阈值</b> <span class="hint">· 用例 29 · 步骤 1</span></summary><div class="hint">用例：【异常】停车时长阈值-输入负数时被拦截</div><div style="white-space:pre-wrap">步骤原文：在「停车时长阈值」输入框输入「-1」。</div><div style="white-space:pre-wrap">处置：auto-ctx · 自动补切换到「历史轨迹」</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="保存" checked></td><td colspan="3"><details><summary><b>保存</b> <span class="hint">· 用例 29 · 步骤 2</span></summary><div class="hint">用例：【异常】停车时长阈值-输入负数时被拦截</div><div style="white-space:pre-wrap">步骤原文：点击【保存】。</div><div style="white-space:pre-wrap">处置：低置信（多 role 兜底，执行页可跳过） · 映射表未命中，按多 role 兜底</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="停车时长阈值" checked></td><td colspan="3"><details><summary><b>停车时长阈值</b> <span class="hint">· 用例 30 · 步骤 1</span></summary><div class="hint">用例：【异常】停车时长阈值-输入非数字字符时被拦截</div><div style="white-space:pre-wrap">步骤原文：在「停车时长阈值」输入框输入「abc」。</div><div style="white-space:pre-wrap">处置：auto-ctx · 自动补切换到「历史轨迹」</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="保存" checked></td><td colspan="3"><details><summary><b>保存</b> <span class="hint">· 用例 30 · 步骤 2</span></summary><div class="hint">用例：【异常】停车时长阈值-输入非数字字符时被拦截</div><div style="white-space:pre-wrap">步骤原文：点击【保存】。</div><div style="white-space:pre-wrap">处置：低置信（多 role 兜底，执行页可跳过） · 映射表未命中，按多 role 兜底</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="查询时段" checked></td><td colspan="3"><details><summary><b>查询时段</b> <span class="hint">· 用例 35 · 步骤 1</span></summary><div class="hint">用例：【边界】查询结果为空时展示空态</div><div style="white-space:pre-wrap">步骤原文：在「查询时段」输入框输入一个不存在的值。</div><div style="white-space:pre-wrap">处置：auto-ctx · 自动补切换到「历史轨迹」</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="保存" checked></td><td colspan="3"><details><summary><b>保存</b> <span class="hint">· 用例 36 · 步骤 2</span></summary><div class="hint">用例：【异常】安全-输入脚本片段按原文处理</div><div style="white-space:pre-wrap">步骤原文：点击【保存】。</div><div style="white-space:pre-wrap">处置：低置信（多 role 兜底，执行页可跳过） · 映射表未命中，按多 role 兜底</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="保存" checked></td><td colspan="3"><details><summary><b>保存</b> <span class="hint">· 用例 37 · 步骤 1</span></summary><div class="hint">用例：【异常】幂等-连续两次提交不重复写入</div><div style="white-space:pre-wrap">步骤原文：点击【保存】。</div><div style="white-space:pre-wrap">处置：低置信（多 role 兜底，执行页可跳过） · 映射表未命中，按多 role 兜底</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="保存" checked></td><td colspan="3"><details><summary><b>保存</b> <span class="hint">· 用例 37 · 步骤 2</span></summary><div class="hint">用例：【异常】幂等-连续两次提交不重复写入</div><div style="white-space:pre-wrap">步骤原文：连续两次点击【保存】。</div><div style="white-space:pre-wrap">处置：低置信（多 role 兜底，执行页可跳过） · 映射表未命中，按多 role 兜底</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="返回" checked></td><td colspan="3"><details><summary><b>返回</b> <span class="hint">· 用例 39 · 步骤 1</span></summary><div class="hint">用例：【正向】批量实时位置结果列表页点击返回回到默认单车查询条件</div><div style="white-space:pre-wrap">步骤原文：点击结果列表页左上角【返回】</div><div style="white-space:pre-wrap">处置：低置信（多 role 兜底，执行页可跳过） · 映射表未命中，按多 role 兜底</div></details></td></tr><tr><td style="vertical-align:top"><input type="checkbox" name="term" value="返回" checked></td><td colspan="3"><details><summary><b>返回</b> <span class="hint">· 用例 42 · 步骤 1</span></summary><div class="hint">用例：【正向】批量历史轨迹结果列表页点击返回回到默认单车查询配置</div><div style="white-space:pre-wrap">步骤原文：点击结果列表页左上角【返回】</div><div style="white-space:pre-wrap">处置：低置信（多 role 兜底，执行页可跳过） · 映射表未命中，按多 role 兜底</div></details></td></tr></table>
+<div class="bar" style="margin-top:8px"><button class="btn" type="submit">补侦察选中的词</button><span class="hint">在已登录的当前页面逐个尝试：滚动、展开折叠菜单、进入 iframe、点击后等待渲染；抓到就写回映射表，并记录来源页面。</span></div>
+</form>
+<div class="hint">映射表支持手工编辑（data/kb/selectors/&lt;项目&gt;/&lt;页面&gt;.json）：
+补上 role/selector 后加 <code>"manual": true</code>，生成时优先读手工条目，
+重跑侦察 / 补侦察都不会覆盖它。未命中明细已落盘到
+data/projects/&lt;项目&gt;/recon-miss-&lt;日期&gt;.json。</div>
+</div><div class="err">未实现 11 条（未命中且无兜底，执行时 skip，不计入失败率）：【异常】车牌号-为空时提交被拦截——预期标注【待确认】，真值未定，需人工确认后再生成断言；【异常】车牌颜色-为空时提交被拦截——预期标注【待确认】，真值未定，需人工确认后再生成断言；【异常】查询条件-全部为空时直接查询——预期标注【待确认】，真值未定，需人工确认后再生成断言；【正向】查询条件-单条件精确查询——预期标注【待确认】，真值未定，需人工确认后再生成断言；【正向】查询条件-组合过滤——预期标注【待确认】，真值未定，需人工确认后再生成断言，等 11 条</div>
+<div class="hint">执行模式：无头模式（headless，不弹窗口）</div>
+<div class="hint">　·　若测试地址会跳到 SSO 登录页（跨域 OAuth），脚本自动登录一次、整套用例复用登录态；登录失败会写明原因并立即停止重试（避免被限流）</div>
+<div class="card"><h2>生成的脚本</h2>
+<textarea rows="18">&quot;&quot;&quot;Auto-generated Playwright suite.
+
+Generated by the test platform from reviewed test cases.
+Run with:  pytest test_ui_generated.py --alluredir=allure-results
+&quot;&quot;&quot;
+
+import os
+import re
+import time
+import warnings
+
+import pytest
+from playwright.sync_api import Page, expect
+
+BASE_URL = &quot;http://172.16.41.212:8086/vehicle-query&quot;
+
+
+import time
+
+# --------------------------------------------------------------- 登录辅助
+# 被测地址常被 SPA/SSO 重定向到另一个域名的登录页；这里跟着跳转走、按语义识别账号框，
+# 登不进去就立刻说明卡在哪一步（且整轮不再重试，见 _abort_page）。
+TEST_USER = (os.environ.get(&quot;TEST_USERNAME&quot;) or os.environ.get(&quot;TEST_USER&quot;)
+             or &quot;&quot;).strip()
+TEST_PASS = (os.environ.get(&quot;TEST_PASSWORD&quot;) or os.environ.get(&quot;TEST_PASS&quot;)
+             or &quot;&quot;).strip()
+
+# 登录失败现场截图放这里（与 _artifacts 的 screenshots/ 同一个目录，方便一起看）。
+_SCREENSHOT_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(globals().get(&quot;__file__&quot;) or &quot;.&quot;)), &quot;screenshots&quot;)
+# 当前 page：_abort_page 在深层调用里，没有参数可传 page，用模块级引用取现场。
+_cur_page = None
+
+# URL 里出现这些片段就认为「还没到业务页」。callback 也算：它只是换 token 的中转。
+_LOGIN_URL_HINTS = (&quot;login&quot;, &quot;signin&quot;, &quot;sign-in&quot;, &quot;logon&quot;, &quot;sso&quot;, &quot;oauth&quot;,
+                    &quot;authorize&quot;, &quot;passport&quot;, &quot;cas/&quot;, &quot;auth/&quot;, &quot;callback&quot;)
+# 账号框的语义线索（placeholder / aria-label / 标题里的中文）
+_USER_HINTS = (&quot;用户名&quot;, &quot;用户&quot;, &quot;账号&quot;, &quot;帐号&quot;, &quot;登录名&quot;, &quot;手机&quot;, &quot;电话&quot;, &quot;邮箱&quot;,
+               &quot;工号&quot;, &quot;员工号&quot;)
+_USER_ATTR_WORDS = (&quot;username&quot;, &quot;userid&quot;, &quot;user_id&quot;, &quot;loginid&quot;, &quot;login_id&quot;, &quot;account&quot;, &quot;phone&quot;, &quot;mobile&quot;, &quot;email&quot;, &quot;user&quot;)
+# 这些框不是账号框（Casdoor 的「应用」「组织」就属此类，且 id 里带 login 极易误中）
+_NOT_USER_WORDS = (&quot;application&quot;, &quot;organization&quot;, &quot;tenant&quot;, &quot;namespace&quot;, &quot;captcha&quot;,
+                   &quot;verify&quot;, &quot;vcode&quot;, &quot;smscode&quot;, &quot;search&quot;, &quot;keyword&quot;, &quot;query&quot;,
+                   &quot;应用&quot;, &quot;组织&quot;, &quot;租户&quot;, &quot;验证码&quot;, &quot;校验码&quot;, &quot;搜索&quot;, &quot;查询&quot;, &quot;筛选&quot;)
+_SUBMIT_TEXTS = (&quot;登录&quot;, &quot;登 录&quot;, &quot;立即登录&quot;, &quot;授权&quot;, &quot;确认授权&quot;, &quot;同意授权&quot;, &quot;同意并登录&quot;, &quot;确定&quot;, &quot;下一步&quot;, &quot;提交&quot;)
+
+
+def _cur_url(page) -&gt; str:
+    &quot;&quot;&quot;当前地址；页面跳转途中读不到时返回空串而不是抛。&quot;&quot;&quot;
+    try:
+        return page.url or &quot;&quot;
+    except Exception:
+        return &quot;&quot;
+
+
+def _pwd_visible(page) -&gt; bool:
+    &quot;&quot;&quot;有没有可见的密码框——判断登录页最硬的证据。&quot;&quot;&quot;
+    try:
+        return page.locator(&#x27;input[type=&quot;password&quot;]:visible&#x27;).count() &gt; 0
+    except Exception:              # 页面导航中 / 已关闭
+        return False
+
+
+def _has_content(page) -&gt; bool:
+    &quot;&quot;&quot;主体有没有渲染出文字（Vue 空壳 &lt;div id=&quot;app&quot;&gt;&lt;/div&gt; 不算）。&quot;&quot;&quot;
+    try:
+        return len(page.locator(&quot;body:visible&quot;).inner_text(timeout=1000).strip()) &gt; 3
+    except Exception:
+        return False
+
+
+def _is_login_url(url: str) -&gt; bool:
+    low = (url or &quot;&quot;).lower()
+    return any(h in low for h in _LOGIN_URL_HINTS)
+
+
+# 落到业务页要「地址连续 N 次采样不变」才算数。未登录时给足 8 次（≈2.4 秒）：
+# SPA 从 8086/ 起跳时先渲染空壳，过 1~3 秒才被路由守卫踢到 SSO，判早了后面
+# 每条用例都会在登录页上空等 30 秒。本次会话已登录过则只需 0.6 秒。
+_APP_SETTLE = 8
+_APP_SETTLE_FAST = 4
+_LOGIN_OK = []          # 本次会话已成功登录（context 是 session 级，登录只做一次）
+
+
+def _has_captcha(page) -&gt; bool:
+    &quot;&quot;&quot;登录页要人肉识别的验证码/二次验证——自动登录不可能过，早点说清楚。
+
+    只认**可见**的控件：不少系统在 DOM 里预埋隐藏的验证码容器，一误判就会把
+    本来能自动登录的页面直接判死。
+    &quot;&quot;&quot;
+    for sel in (&#x27;input[placeholder*=&quot;验证码&quot;]:visible&#x27;,
+                &#x27;input[placeholder*=&quot;校验码&quot;]:visible&#x27;,
+                &#x27;input[name*=&quot;captcha&quot;]:visible&#x27;,
+                &#x27;img[src*=&quot;captcha&quot;]:visible&#x27;):
+        try:
+            if page.locator(sel).count():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _page_hint(page, limit: int = 120) -&gt; str:
+    &quot;&quot;&quot;抓一段页面文字放进 skip 原因里——登录失败时用户最想知道站点在报什么。&quot;&quot;&quot;
+    try:
+        txt = &quot; &quot;.join(page.locator(&quot;body&quot;).inner_text(timeout=3000).split())
+    except Exception:
+        return &quot;&quot;
+    return (txt[:limit] + &quot;…&quot;) if len(txt) &gt; limit else txt
+
+
+# 登录失败只尝试一次，之后整轮跳过：每试一次都算一次尝试，实测第 4 次起
+# 服务端就返回「登录尝试次数过多，请 12 分钟后重试」，越试越锁。
+_LOGIN_ABORT = []
+
+
+def _snap(page, tag: str = &quot;fail&quot;) -&gt; str:
+    &quot;&quot;&quot;失败现场截图，返回路径（失败返回空串）：没图的时候只能靠猜停在哪个界面。&quot;&quot;&quot;
+    try:
+        os.makedirs(_SCREENSHOT_DIR, exist_ok=True)
+        path = os.path.join(_SCREENSHOT_DIR, &quot;%s_%s.png&quot; % (tag, time.strftime(&quot;%H%M%S&quot;)))
+        if page is not None:
+            page.screenshot(path=path, full_page=True)
+            return path
+    except Exception:     </textarea>
+<div class="bar" style="margin-top:10px">
+<a class="btn" href="/ui/exec?run=20261103-165145&amp;project=%E5%95%86%E7%94%A8%E5%A4%A7%E6%95%B0%E6%8D%AE&amp;url=http%3A%2F%2F172.16.41.212%3A8086%2F&amp;user=user_001&amp;pass=ChinaUnidata_%401219">开始执行</a>
+<a class="btn gray" href="/download?f=D%3A%5CWrokBuddy%5C%E6%90%AD%E5%BB%BA%E5%85%A8%E8%87%AA%E5%8A%A8%E5%8C%96%E6%B5%8B%E8%AF%95%E5%B9%B3%E5%8F%B0%5CTest-Agent%5Ctest-platform%5Cdata%5Cprojects%5C%E5%95%86%E7%94%A8%E5%A4%A7%E6%95%B0%E6%8D%AE%5Cruns%5C20261103-165145%5Cscript.py">下载脚本</a>
+</div>
+<div class="hint">本次归档目录：D:\WrokBuddy\搭建全自动化测试平台\Test-Agent\test-platform\data\projects\商用大数据\runs\20261103-165145<br>
+执行结束后该目录下会有 input.xlsx / script.py / data/ / report/ / result.json。</div></div></div>
+<script>
+function tog(id){var e=document.getElementById(id); if(!e) return;
+ var open=e.getAttribute('data-disp')||'block';
+ var hidden=getComputedStyle(e).display==='none';
+ e.style.display=hidden?open:'none'}
+</script></body></html>

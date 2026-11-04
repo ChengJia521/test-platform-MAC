@@ -1,0 +1,236 @@
+"""标准用例工作簿的写出 / 读回 / 格式转换。
+
+从 spec.py 拆出来的原因：样式 + 编号 + xlsx/docx/markdown 三种输出本身就有
+160 行，和归一化校验放一起会顶破单文件 300 行红线。
+
+依赖方向是单向的：`spec_def`（常量）→ `spec_normalize`（整形判定）→ 本模块（写出）。
+对外统一由 `spec` 门面暴露，调用点不用改。
+"""
+
+from __future__ import annotations
+
+import os
+import re
+
+import openpyxl
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+
+from core.agents.case_agent import repair, sheets
+from core.agents.case_agent.spec_def import (ID_COL, KIND_PREFIX, MODULE_KEY,
+                                             STANDARD_COLS, _COL_WIDTH,
+                                             _HEADER_FILL, _HEADER_HEIGHT,
+                                             _LEFT_ALIGN)
+from core.agents.case_agent.spec_normalize import group_by_module, is_blank
+
+# ------------------------------------------------------------- 写出
+def style_sheet(ws, cols=STANDARD_COLS) -> None:
+    """§3.6 样式：微软雅黑、表头 4472C4 白字加粗、列宽、冻结首行。"""
+    head_font = Font(name="微软雅黑", size=11, bold=True, color="FFFFFF")
+    head_fill = PatternFill(fill_type="solid", fgColor=_HEADER_FILL)
+    body_font = Font(name="微软雅黑", size=10, color="000000")
+    for i, col in enumerate(cols, 1):
+        cell = ws.cell(1, i, col)
+        cell.font, cell.fill = head_font, head_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center",
+                                   wrap_text=True)
+        ws.column_dimensions[get_column_letter(i)].width = _COL_WIDTH.get(col, 16)
+    ws.row_dimensions[1].height = _HEADER_HEIGHT
+    for row in ws.iter_rows(min_row=2, max_col=len(cols)):
+        for cell in row:
+            col = cols[cell.column - 1]
+            cell.font = body_font
+            cell.alignment = Alignment(
+                horizontal="left" if col in _LEFT_ALIGN else "center",
+                vertical="center", wrap_text=True)
+    ws.freeze_panes = "A2"
+
+
+def _id_prefix(kind: str) -> str:
+    """kind（ui/api）→ 编号前缀（UI/API）；未知类型退回大写原名。"""
+    k = str(kind or "").strip().lower()
+    return KIND_PREFIX.get(k, str(kind or "UI").strip().upper() or "UI")
+
+
+def assign_ids(cases: list[dict], kind: str = "ui") -> list[dict]:
+    """按模块分组后组内连号：UI-001 / API-001，每个模块都从 001 起。
+
+    编号是系统列，不信任模型给的值（normalize 已清空，这里再盖一次）。
+    返回新的 dict 列表，不改传入对象。
+    """
+    prefix = _id_prefix(kind)
+    out: list[dict] = []
+    for _name, group in group_by_module(cases).items():
+        for i, case in enumerate(group, 1):
+            row = dict(case)
+            row[ID_COL] = f"{prefix}-{i:03d}"
+            out.append(row)
+    return out
+
+
+def _dim_pending(cases: list[dict], requirement: str) -> list[dict]:
+    """A/D/S/I 维度缺口的追问项（见 core/generator/dim_questions）。
+
+    任何异常都退化为「不追加」：追问是附加信息，不该让用例文件写不出去。
+    """
+    try:
+        from core.generator import dim_questions
+        return dim_questions.as_pending_items(
+            dim_questions.collect(group_by_module(cases), requirement))
+    except Exception:  # noqa: BLE001  见上
+        return []
+
+
+def write_workbook(cases: list[dict], path: str,
+                   kind: str = "ui", with_trace: bool = False,
+                   meta: dict | None = None) -> dict[str, int]:
+    """一个模块一个 sheet 写出标准 10 列工作簿，返回 {sheet 名: 用例条数}。
+
+    with_trace=True 时追加 req_id 列（溯源），默认保持 10 列兼容存量。
+    第 1 列「用例编号」在此生成：kind 决定前缀，**跨 sheet 全表连编**（001 起，
+    全表唯一——2026-11-03 改：原先按 sheet 内行序编，两个 sheet 都从 UI-001 起，
+    评审引用「UI-003」指不出是哪一条）。
+    末尾固定追加「待澄清清单」「说明与覆盖自检」两个附加 sheet（内容随本次
+    结果动态填充，meta 可传 source_doc/version/chapters/rag/openapi）。
+    """
+    prefix = _id_prefix(kind)
+    cols = STANDARD_COLS + (("req_id",) if with_trace else ())
+    # 标题为空的行不写：执行不了也追溯不了，写出去只会在「未分类」sheet 里留一片
+    # 空白，用户还以为拿到了整批（2026-10-31 实测 88 条里有 30 行空白）。
+    # 丢了多少由调用方统计并回给模型，不能在这里静默吞掉。
+    cases = [c for c in cases if not is_blank(c)]
+    # A/D/S/I 缺的是 PRD 口径、不是用例：每份交付文件都附上追问，评审时产品
+    # 直接看到「这些口径还没定」，而不是回头质问平台为什么没覆盖。放在这里
+    # 而不是各调用点，是为了让审核保存 / 导出 / 生成三条路径口径一致。
+    # meta["requirement"] 可选：有它才能判「PRD 提过没有」，措辞更指向具体缺口。
+    extra_items = list((meta or {}).get("pending_items") or [])
+    extra_items += _dim_pending(cases, str((meta or {}).get("requirement") or ""))
+    # 待澄清编号会回写用例的标题/备注，必须先算再写行，否则落盘的是旧编号。
+    # 且必须在 repair **之前**：collect_pending 是就地改传入的 dict，而 repair
+    # 返回新对象——顺序反了会让调用方手里的用例看不到编号回写（单测会当场发现）。
+    pending = sheets.collect_pending(cases, extra_items)
+    # 落盘前最后一次格式自愈（幂等，调用方修过也无副作用）：编号统一、空行剔除、
+    # 预期能按句对齐就对齐。门禁只能报 S3/E4 不能修，这里是唯一的修复点。
+    cases = repair.repair(cases)
+    # 碎片模块并回所属页面（E 维度，2026-11-04）：模型按变更点起模块名，会把同一
+    # 个页面切成三四个 sheet，每个三四条，正/异/边界永远凑不齐。
+    cases, _mm = repair.merge_modules(cases)
+    if _mm.get("merged"):
+        meta = dict(meta or {})
+        meta["module_merged"] = _mm["detail"]
+    # 同名用例治理（V8 重复覆盖，2026-11-04）：同模块同名只留一条、跨模块同名
+    # 补模块名区分——标题分不清测的是哪张表，执行人就判不了 PASS/FAIL。
+    cases, _vd = repair.dedup_titles(cases)
+    if _vd.get("dropped") or _vd.get("renamed"):
+        meta = dict(meta or {})
+        meta["title_dedup"] = {k: v for k, v in _vd.items() if k != "detail_rename"}
+    # 前置四要素（D 维度，2026-11-04）：模型层与补全层都过这里，缺项统一补齐。
+    # 放在落盘前而不是各生成器里，是为了让「审核保存 / 导出 / 生成」三条路径
+    # 口径一致——只在补全层改，模型写的那 40 条仍然是「已登录并进入 X 页」。
+    from core.generator import pre_cond
+
+    pre_cond.set_project(str((meta or {}).get("project") or ""))
+    pre_cond.enrich(cases)
+    # 待澄清条目不是用例（F 维度）：从用例 sheet 剔出，只留在「待澄清清单」页。
+    # 留着会白占一个用例编号、标题又没有【正向/异常/边界】前缀——评审按
+    # 「45 条通过 44 条」统计时，那几条其实是问题不是用例（2026-11-04 实测 4 条）。
+    keep = {id(c) for c in cases
+            if str(c.get("用例标题") or "").strip().startswith("T-")}
+    if keep:
+        cases = [c for c in cases if id(c) not in keep]
+    groups = group_by_module(cases)
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    # 编号跨 sheet 全局连编（2026-11-03）：原先按 sheet 内行序编号，两个 sheet
+    # 都从 UI-001 起，于是 UI-001~UI-013 各出现两次——评审时说「UI-003 失败」
+    # 根本指不出是哪一条。全局连编后全表唯一，引用无歧义。
+    # sheet 内仍然连续（规范要求），只是起点由全局游标决定。
+    seq = 0
+    for name, group in groups.items():
+        ws = wb.create_sheet(name)
+        for r, case in enumerate(group, 2):
+            seq += 1
+            no = f"{prefix}-{seq:03d}"
+            for i, col in enumerate(cols, 1):
+                val = no if col == ID_COL else (case.get(col, "") or None)
+                ws.cell(r, i, val)
+        style_sheet(ws, cols)
+    sheets.write_extra_sheets(wb, groups, cases, meta, pending)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    wb.save(path)
+    return {name: len(group) for name, group in groups.items()}
+
+
+def read_workbook(path: str) -> list[dict]:
+    """把标准用例工作簿读回 list[dict]（含「模块」），供「并入主文件」使用。
+
+    与 write_workbook 互为逆操作：sheet 名回填到「模块」，用例编号丢弃
+    （它是系统列，重新写出时会按模块重编号）。
+    """
+    wb = openpyxl.load_workbook(path, data_only=True)
+    cases: list[dict] = []
+    for ws in wb.worksheets:
+        if ws.title in sheets.EXTRA_SHEETS:
+            continue                       # 待澄清清单/说明与覆盖自检不是用例表
+        head = [str(c.value).strip() if c.value is not None else ""
+                for c in ws[1]]
+        if "用例标题" not in head:
+            continue                       # 封面/说明页跳过
+        idx = {h: i for i, h in enumerate(head) if h}
+        for r in range(2, ws.max_row + 1):
+            row: dict = {}
+            for col in STANDARD_COLS:
+                j = idx.get(col)
+                v = ws.cell(r, j + 1).value if j is not None else ""
+                row[col] = "" if v is None else str(v)
+            if not row.get("用例标题"):
+                continue
+            if "req_id" in idx:
+                v = ws.cell(r, idx["req_id"] + 1).value
+                row["req_id"] = "" if v is None else str(v)
+            row[MODULE_KEY] = ws.title
+            cases.append(row)
+    return cases
+
+
+def to_docx(cases: list[dict], project: str, path: str,
+            kind: str = "ui") -> None:
+    """用例集 → Word 表格。
+
+    走 python-docx 自建表格，不复用 core/reporter/report_exporter.to_docx：
+    那个函数收的是测试报告的 ReportData（概述/场景/缺陷/结论），装不下用例集。
+    """
+    from docx import Document
+    from docx.enum.table import WD_TABLE_ALIGNMENT
+    from docx.shared import Pt
+
+    cases = assign_ids(cases, kind)
+    doc = Document()
+    doc.add_heading(f"{project} 测试用例", level=1)
+    table = doc.add_table(rows=1, cols=len(STANDARD_COLS))
+    table.style = "Table Grid"
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    for i, col in enumerate(STANDARD_COLS):
+        cell = table.rows[0].cells[i]
+        cell.text = col
+        for run in cell.paragraphs[0].runs:
+            run.font.bold = True
+            run.font.size = Pt(9)
+    for case in cases:
+        row = table.add_row()
+        for i, col in enumerate(STANDARD_COLS):
+            row.cells[i].text = str(case.get(col, "") or "")
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    doc.save(path)
+
+
+def to_markdown(cases: list[dict], kind: str = "ui") -> str:
+    """用例集 → Markdown 表格（交付用，不改动现有报告导出逻辑）。"""
+    cases = assign_ids(cases, kind)
+    lines = ["| " + " | ".join(STANDARD_COLS) + " |",
+             "|" + "|".join("---" for _ in STANDARD_COLS) + "|"]
+    for case in cases:
+        cells = [re.sub(r"\s+", " ", str(case.get(col, ""))).replace("|", "\\|")
+                for col in STANDARD_COLS]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)

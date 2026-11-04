@@ -1,0 +1,10 @@
+{
+ "_comment": "全局意图路由配置（core/intent_router.py）。只放「多个项目都适用」的补充词；项目专属说法放 data/projects/<项目>/data/intent_routes.json。合并语义：按 intent 追加 keywords + 覆盖 label/path/agent/priority，不是整表替换。内置 DEFAULT_ROUTES 已覆盖主干说法，这里留空也能正常判定。",
+ "min_confidence": 0.5,
+ "routes": [
+  {
+   "intent": "ui_automation",
+   "keywords": ["跑全量", "子集验证", "复跑这批"]
+  }
+ ]
+}

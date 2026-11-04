@@ -1,0 +1,156 @@
+"""预期结果守卫：拦住「写了但翻不成断言」的句子，在生成期就要求改。
+
+为什么需要（2026-11-03 真机 run 20261103-140559 全量盘点）：369 句预期里 132 句
+落 TODO，最大一类是「预期无可确定性抽取的字面量」60 句。逐句看下来，其中**27%
+不是缺证据、也不是技术做不到，而是预期写错了对象**：
+
+    模板填写完成，共10行数据            ×11   这是测试数据准备，不是页面结果
+    提交导出任务                        ×5    这是动作复述，页面没有可断点
+
+这两类断言层救不了（任何翻译策略都变不出一个页面观察点），只能在**写作时**纠正。
+把结论丢给断言层，结果就是 TODO 数量虚高、可判定率被拉低，评审看到的是「没做完」
+而不是「这句本就不该这么写」。
+
+判据只有一条红线：**句式**。不认业务词、不认模块名，换项目照样成立。
+宁少报不误报——只收「整句就是数据准备 / 整句就是动作复述」两种高置信形态；
+句子里但凡带了页面观察点（显示/提示/出现…），一律放行交给断言层处理。
+
+本模块只出**提示**，不阻断交付：预期表述有误是要人改的，卡住生成等于零产出
+（与八维缺维、G10 设计方法同一分级口径）。
+"""
+
+from __future__ import annotations
+
+import re
+
+# 页面观察点：句子里出现这些词，说明作者确实在描述「页面变成什么样」，
+# 哪怕同时混了数据准备的话，也交给断言层去抽，不进本守卫。
+_OBSERVE = re.compile(
+    r"显示|展示|呈现|提示|报错|出现|可见|变为|变灰|置灰|禁用|不可点|可点击|高亮"
+    r"|跳转|进入|打开|关闭|弹出|刷新|消失|选中|勾选|排序|为空|无数据|暂无|已生成文件")
+
+# 页面构件词：主语是页面的句子，不是「数据准备好了」。
+_PAGE_NOUN = re.compile(
+    r"页面|界面|列表|表格|弹窗|浮窗|对话框|控件|按钮|输入框|下拉框|页签|面板|区域|详情")
+
+# ① 数据准备：整句就是「某物准备好/填写完/构造完成」的陈述。
+# 动词收通用的准备动作，宾语不限——把「模板/文件/数据/脚本」写进正则就等于
+# 把业务词焊进代码（通用性红线），这里只靠「完成/完毕/就绪」这个完结态判定。
+_PREP_DONE = re.compile(
+    r"(?:填写|填好|准备|构造|生成|制作|整理|录入|创建|搭建)\s*(?:完成|完毕|就绪|好)")
+# 数字陈述：「共10行数据」「共 3 条」——数据侧的量化，不是页面观察。
+_COUNT = re.compile(r"共\s*\d+\s*[行条个辆台份]|\d+\s*[行条个辆台份]\s*(?:数据|记录|文件)?")
+
+# ② 动作复述：整句只有一个「做了什么」，没有任何结果描述。
+# 「提交」要单独列为谓语：真机实测 5 句「提交导出任务」全落在无字面量兜底——
+# 断言层旧表里「提交」只当过宾语（执行提交），没当过谓语。
+_REPLAY_VERB = re.compile(r"^(?:执行|完成|进行|点击|触发|提交|保存|发起|开启)")
+
+# 动作复述的宾语限定：剩下的部分必须是「动作/流程」类词，否则
+# 「提交成功」这种是状态陈述（该走状态文案断言），不能当复述。
+_PROCESS_TAIL = re.compile(
+    r"^(?:导入|导出|删除|保存|提交|查询|搜索|新增|编辑|修改|上传|下载|校验|任务|操作|请求)")
+
+# ③ 双分支条件句：一句预期里出现**两个以上**条件标记（若/如果/一旦…），
+#    说明作者把「条件成立时 A、不成立时 B」写进了同一条预期。断言层只能断一边，
+#    另一边必然落空——这类句子的正确处置是**拆成两条用例**（条件两态各一条），
+#    而不是让它带着两个互斥真值进脚本。单个「若…则…」是正常写法，不拦。
+_COND = re.compile(r"若|如果|假如|倘若|一旦")
+
+CODES = {
+    "E4": "预期写的是测试数据准备（不是页面可观察结果）",
+    "E5": "预期是动作复述（只描述做了什么，页面无可断点）",
+    "E6": "一句预期里写了两个互斥条件分支（无法单条断言）",
+    "E7": "预期整句没有可观测落点（「正常展示」这类，改坏了也判不出来）",
+}
+
+# 改写建议：只给方向，不给具体业务话术——具体文案要回需求/页面取。
+HINTS = {
+    "E4": "把数据准备移到「前置条件」；预期改写为页面上的观察点，"
+          "如「结果列表显示 N 行」并给出可断的具体值",
+    "E5": "补上该动作的页面反馈，如「提交后任务列表新增一条状态为处理中的记录」"
+          "（写明具体状态文案或数值）",
+    "E6": "拆成两条用例：条件成立一条、条件不成立一条，每条只写一个分支的预期",
+    "E7": "指出看哪个区域、什么值或什么状态，如「结果区显示 N 行、"
+          "首行为所查 <对象>，无错误提示」；写不出具体值就写明「以实测为准」",
+}
+
+
+def judge(text: str) -> tuple[str, str]:
+    """一条预期句 → (缺陷码, 说明)。空串表示「没意见，交给断言层」。
+
+    返回两个空串是常态：本模块是守卫不是分类器，绝大多数预期不该被它拦。
+    """
+    src = str(text or "").strip()
+    if not src:
+        return "", ""
+    # 双分支条件句先判：它同时含页面观察词，会被下面的放行规则漏掉。
+    if len(_COND.findall(src)) >= 2:
+        return "E6", src
+    # 整句没有可观测落点（「页面正常展示，可进行查询操作」）：必须放在**放行
+    # 规则之前**——这类句子恰好含「展示/显示」，会被当成页面观察点放过去，
+    # 而它其实是全批最坏的一类：读起来像断言，开发把功能改坏也照样"通过"。
+    from core.generator.audit8_judge import degenerate
+
+    if degenerate(src):
+        return "E7", src
+    # 观察到页面变化的句子一律放行——哪怕混了「模板填写完成」，断言层能抽到后半句。
+    if _OBSERVE.search(src):
+        return "", ""
+    if _PAGE_NOUN.search(src[:12]):
+        return "", ""
+    # ① 数据准备：完结态 + 量化陈述，且整句不长（长句多半还夹带了别的意思）。
+    if _PREP_DONE.search(src) and _COUNT.search(src) and len(src) <= 24:
+        return "E4", src
+    # ② 动作复述：整句动词开头、宾语是流程词、无任何结果描述。
+    verb = _REPLAY_VERB.match(src)
+    if verb and len(src) <= 16:
+        rest = src[verb.end():].strip()
+        if rest and _PROCESS_TAIL.match(rest):
+            return "E5", src
+    return "", ""
+
+
+def scan(cases: list[dict]) -> dict:
+    """整批扫一遍。返回 {ok, total, hit, by_code, items, hints}。
+
+    items 只留前 10 条给页面/工具输出——守卫的价值是「让作者知道往哪改」，
+    列全量反而看不清模式。
+    """
+    from core.ui.assertion_tokens import split_expect
+
+    items: list[dict] = []
+    by_code: dict[str, int] = {}
+    hit = 0
+    for case in cases or []:
+        if not isinstance(case, dict):
+            continue
+        title = str(case.get("用例标题", "") or "")
+        if re.match(r"^T-\d+", title):
+            continue                       # 待澄清占位行：预期本就不是终稿
+        for i, line in enumerate(split_expect(case.get("预期结果", "")), start=1):
+            code, src = judge(line)
+            if not code:
+                continue
+            hit += 1
+            by_code[code] = by_code.get(code, 0) + 1
+            if len(items) < 10:
+                items.append({"code": code, "title": title[:30],
+                              "line": i, "text": src[:48],
+                              "hint": HINTS[code]})
+    return {"ok": not hit, "total": len(cases or []), "hit": hit,
+            "by_code": by_code, "items": items,
+            "lines": summary_lines(by_code, items)}
+
+
+def summary_lines(by_code: dict[str, int], items: list[dict]) -> list[str]:
+    """压成几行可读文本（门禁提醒、工具返回、页面提示三处共用一份）。"""
+    if not by_code:
+        return []
+    parts = [f"{CODES[c].split('（')[0]} {n} 句" for c, n in sorted(by_code.items())
+             if c in CODES]
+    lines = ["预期表述待改（" + "、".join(parts) + "）：断言层翻不出可判定的点"]
+    for it in items[:5]:
+        lines.append(f"  · {it['title']} 第{it['line']}句「{it['text']}」"
+                     f"→ {HINTS[it['code']]}")
+    return lines

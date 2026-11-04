@@ -1,0 +1,147 @@
+"""生成完毕后的确定性收尾层（补字段矩阵、专项测试、维度追问、设计方法核对）。
+
+从 `web/case_jobs.py` 拆出来（那个文件顶到 316 行）。这里不含任何模型调用，
+只有「按需求正文抽规则 → 补用例 → 重写归档文件」这一串纯计算，与任务调度
+无关；`case_jobs` 按老名字 `_supplement_matrix` 转出，调用方不用改。
+"""
+
+from __future__ import annotations
+
+import os
+
+from web.job_store import _append_steps
+
+__all__ = ["supplement_matrix"]
+
+
+def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
+                      meta: dict | None = None) -> dict:
+    """两个确定性收尾：按 PRD 字段规格补「逐字段校验矩阵」+ 生成维度缺口追问，
+    然后重写归档文件把「待澄清清单」「说明与覆盖自检」写进同一份。
+
+    模型自报覆盖不可靠（同一批次里它可能只挑一两个字段举例），所以这层不
+    经过模型：field_matrix 从需求正文抽规格再展开。维度缺口追问（A/D/S/I）
+    与字段规格无关——PRD 没写权限/依赖口径时命中不到 spec，同样要问。
+
+    meta 里的 source_doc/version 原样写进「依据文档」列（不传就是未记录）。
+    """
+    cases = out.get("cases") or []
+    if not cases:
+        return out
+    from core.agents.case_agent import spec
+    from core.generator import (dim_questions, field_matrix, pending_confirm,
+                                sections, special_matrix)
+    # 补全层的作用域 = **本次变更段**（与模型层同口径）。
+    # 双文档输入里基线只是背景：此前补全器吃全文，等于把基线又全量补了一遍
+    # （2026-11-04：基线 8 个章节也产出了用法例，覆盖虚高且评审噪音）。
+    gen_text = sections.change_scope(requirement)
+    # 字段/阈值补全吃**全文**（内部按 impact_sections 收作用域）：改动段常只写
+    # 「改了什么」，约束仍写在基线章节的表格里，只吃变更段会一条都补不出来。
+    extra, stat = field_matrix.supplement(requirement, cases)
+    # 专项测试（安全/幂等/空态/性能）：与字段矩阵同层，但补的是「功能正确之外」
+    # 的通用手法。传 cases+extra 是为了让字段名回收能用上刚补的用例，标题也一并去重。
+    sp_extra, sp_stat = special_matrix.supplement(gen_text, cases + extra)
+    if sp_extra:
+        _append_steps(jid, [f"[专项测试] 命中 {sp_stat['sections']} 段信号，"
+                            f"补充 {len(sp_extra)} 条（安全/幂等/空态/性能）"])
+    extra = extra + sp_extra
+    # 事实落地闸（2026-11-03）：补充层产出的动作控件必须在需求原文或侦察快照里
+    # 真实存在，查不到就改写成「待澄清」而不是留一条点不动按钮的假用例。
+    # 模型层的用例读的是需求原文，天然有据，不重复过闸。
+    if extra:
+        from core.generator import fact_guard
+        from core.generator.action_plan import action_plan
+        from core.generator.field_matrix import _scope_sections
+        project = str((meta or {}).get("project") or "")
+        # 豁免集合：本层按原文推导出来的动作名（各章节 action_plan 的产物）。
+        # 这些动作有原文依据（或原文压根没写操作方式时的通用兜底），
+        # 不该被当成凭空造的幽灵控件。
+        allowed = [action_plan(body)["action"]
+                   for _t, body in _scope_sections(requirement)]
+        extra, fg_stat = fact_guard.apply(extra, requirement, project,
+                                           allowed=allowed)
+        if fg_stat["rewritten"]:
+            _append_steps(jid, [f"[事实落地闸] {fg_stat['rewritten']} 条补充用例的"
+                                f"动作控件在需求/快照里查无实据，已改写为待澄清："
+                                + "、".join(f"{k}×{v}"
+                                           for k, v in fg_stat["ghosts"].items())])
+    merged = cases + extra
+    # 「页面实测文案」收口（2026-11-03）：确定性层按 PRD 规格产出的空值/非法/越界用例，
+    # PRD 不写提示语，预期一律带【待确认】——真机 37 条里 20 条如此。探针早把这些话
+    # 采到了，这里按「场景 ↔ 触发条件」对齐填回去，填不上的才留给产品。
+    from core.generator import fact_fill
+    merged, ff_stat = fact_fill.apply(merged, str((meta or {}).get("project") or ""))
+    # 补不上的文案占位不能留在**预期**里：那句就变成「执行人不知道看什么」。
+    # 降级成「以实测为准」，句子仍要求「出现提示/发生跳转」，可判定性反而成立。
+    merged, dm_stat = fact_fill.demote(merged)
+    if dm_stat["demoted"]:
+        _append_steps(jid, [f"[文案占位降级] {dm_stat['demoted']} 条预期的"
+                            "【待确认】文案改为「以实测为准」，文案进备注："
+                            + "、".join(dm_stat["details"][:5])])
+    # 查无出处的提示文案（模型写得很像真的，需求与实测库里都没有）：这类比
+    # 【待确认】更危险——长得像断言，评审不怀疑，真机跑起来才发现页面没这句。
+    merged, ug_stat = fact_fill.drop_ungrounded(
+        merged, requirement, str((meta or {}).get("project") or ""))
+    if ug_stat["dropped"]:
+        _append_steps(jid, [f"[可溯源] {ug_stat['dropped']} 条预期里的提示文案在需求原文"
+                            "与实测文案里都查不到，已改为「文案以实测为准」："
+                            + "、".join(ug_stat["details"][:5])])
+    if ff_stat["filled"]:
+        out["cases"] = merged
+        _append_steps(jid, [f"[实测文案] {ff_stat['filled']} 条预期由【待确认】改为"
+                            f"页面实测原文：" + "；".join(ff_stat["details"][:5])])
+    if extra:
+        out["cases"], out["count"] = merged, len(merged)
+        # 三类补充分开报数：字段规格 / 专项手法 / 功能点呈现。混成一个数字后
+        # 覆盖涨了也说不出是哪一层涨的，调参就只能靠猜。
+        n_scene = int(stat.get("scene_added") or 0)
+        n_field = len(extra) - len(sp_extra) - n_scene
+        _append_steps(jid, [f"[确定性补全] 作用域 {stat.get('scope', 0)} 段，"
+                            f"命中 {stat['specs']} 条字段规格 → "
+                            f"补 {n_field} 条；专项测试补 {len(sp_extra)} 条；"
+                            f"功能点呈现补 {n_scene} 条"])
+        for _line in stat.get("trio_notes") or []:
+            _append_steps(jid, [f"[{_line}]"])
+        for _line in stat.get("scene_notes") or []:
+            _append_steps(jid, [f"[{_line}]"])
+    # A/D/S/I 缺的是 PRD 口径不是用例：转成「已向产品提出的问题」进待澄清清单。
+    # 真正的追加在 write_workbook 里统一做（审核保存/导出也要有）；这里只打日志，
+    # 不为它单独触发一次重写——首次落盘时已经写进去了，再写一遍是纯冗余 IO。
+    asks = dim_questions.collect(spec.group_by_module(merged), requirement)
+    if asks:
+        _append_steps(jid, [f"[维度缺口] {dim_questions.summary(asks)}"])
+    # 设计方法核对（决策表/状态转换）：只提示不阻断——自然语言判「某条件测到没有」有误报空间。
+    try:
+        from core.generator import method_check as _mc
+        _m = _mc.analyze(requirement, merged)
+        _append_steps(jid, [f"[设计方法] {_m['summary']}"] + _mc.gate_lines(_m, 5))
+    except Exception as e:  # noqa: BLE001  核对失败不影响已生成结果
+        _append_steps(jid, [f"[设计方法] 核对失败：{type(e).__name__}: {e}"])
+    if not extra and not ff_stat["filled"]:
+        return out
+    path = out.get("file") or ""
+    if not path or not os.path.exists(path):
+        return out
+    try:
+        # 缺文案/缺边界/缺类型检测项并进「待澄清清单」（annotate=False：只出清单，
+        # 不改预期，免得把已有的硬断言成批降级成 TODO）。
+        # known：探针实测过的文案。引号里的话只要在库里就不是「缺文案」——
+        # 真机 2026-11-04：UI-008 的「请输入5-10000内的正整数」本就是实测原文，
+        # 却因 PRD 没写被报成缺口，清单里多出一条产品无法回答的「问题」。
+        from core.generator import page_texts as _pt
+        found = pending_confirm.scan(
+            merged, requirement, annotate=False,
+            known=_pt.known_texts(str((meta or {}).get("project") or "")))
+        # question 必须是**一句能直接问产品的话**：`expect` 现在存的是真正缺的那
+        # 段（引号原文 / 按类型生成的缺口句），不再是整段预期结果——后者会把用例
+        # 正文抄进提问栏（2026-11-03 实测 T-11~T-15 五条全是这个毛病）。
+        items = [{"question": f"{it['kind']}：{it['expect']}",
+                  "ref": it["title"]} for it in found.get("items") or []]
+        merged_meta = dict(meta or {})
+        merged_meta["pending_items"] = items
+        merged_meta["requirement"] = requirement   # 让追问措辞能点到具体缺口
+        merged_meta["chapters"] = "、".join(stat.get("chapters") or [])
+        spec.write_workbook(merged, path, kind, meta=merged_meta)
+    except Exception as e:  # noqa: BLE001  落盘失败不影响已生成结果
+        _append_steps(jid, [f"[字段校验矩阵] 重写归档文件失败：{e}（原文件保留）"])
+    return out

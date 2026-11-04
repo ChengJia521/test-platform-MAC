@@ -1,0 +1,273 @@
+# 项目总 Prompt · 测试可视化平台
+
+> 用途：新会话或换人时，把这份完整贴过去作为上下文底座。
+> 内容以**最终确认的需求**为准（中途改过方向的，以这里为准）。
+
+---
+
+## 一、项目是什么
+
+**测试可视化平台**（Python，单人本地使用）。核心链路：
+
+```
+上传 PRD → AI 生成用例（按用户模板）→ 人工审核（P0/P1 必审）
+  → 生成 Playwright/requests 脚本 → 执行 → Allure 报告
+  → 按用户模板导出 Word/Markdown
+```
+
+被测项目：中数联多式联运可视化平台（当前主用）；历史项目：物流车船轨迹可视化查询（冷链平台）。
+
+## 二、不可推翻的关键决策
+
+| 决策 | 结论 |
+|---|---|
+| 语言/形态 | Python + 原生 `http.server`，**无前端框架** |
+| 模型链 | `ygxnhzy:deepseek-chat`（主）→ `deepseek:deepseek-flash`（降级）→ `glm:glm-4.5-air`（兜底）自动降级 |
+| **模型配置位置** | 全部收敛到 `config/models.json`（`core/model_config.py` 是唯一读取入口）：**换模型只改 url / key_env / model / thinking 四项**，保存即生效，不用重启、不用改代码 |
+| 关思考 | 各家参数名不同（DeepSeek/Claude=`thinking`、OpenAI o 系=`reasoning_effort`、Gemini=`thinkingConfig`），所以配置里填的是模板 `{"param": …, "disabled": …}`，`chat()` 只做 `{param: disabled}` 组装，不认厂商名。DeepSeek 系不关思考会吃满 max_tokens、正文为空且 parse-fail |
+| 评审模型 | `glm:glm-4.5-air`（换型号，避免同源自验；配置键 `review_model`） |
+| 覆盖驱动 | 触发器矩阵 A~I（非扁平清单），命中必测点或标 T-xx 待澄清 |
+| 性能测试 / 禅道 Jira | 占位，不做 |
+| 编码规范 | ponytail（`AGENTS.md`）；测试**内容**生成按 `skills/*/SKILL.md` |
+| **页面形态** | 多步骤业务流程必须**一步一页**（`?step=N` + 顶部步骤条 + 门禁），不做单页平铺 |
+
+## 三、怎么跑
+
+```bat
+rem Windows：平台根目录 D:\WrokBuddy\搭建全自动化测试平台\Test-Agent\test-platform
+start.bat
+rem 或手动指定端口
+.venv\Scripts\python.exe start.py 8932
+```
+
+访问 http://127.0.0.1:8932/
+
+`start.py` 做三件事：优先用项目自带 `.venv` → 把 `.env` 里的 KEY 读进环境变量 →
+固定 `PYTEST_PY` 指向同一个解释器（页面「执行」按钮靠它）。
+
+**单测（改代码后必跑，前台串行；在 Git Bash 里跑，`env -u` 是 bash 语法）**：
+
+```bash
+env -u PYTHONPATH .venv/Scripts/python.exe -m pytest tests -q -p no:randomly
+```
+
+`PYTHONPATH` 里的 WorkBuddy CLI shim 会让 `test_ui_exec_stop` / `test_ui_locators`
+假失败（`SHFileOperationW 0x2`），先清掉再跑。基线 **736 passed**（2026-10-31，
+含 `tests/test_kb_per_project.py` 的 18 条知识库分项目回归）。
+
+## 四、架构要点
+
+**三层 prompt**（`case_generator.py` 的 `build_prompt()` 返回 `(system, user)`）：
+- system 恒定 → 可吃 GLM 缓存。⚠️ 任何随请求变化的内容放进去会毁掉缓存命中。
+- user 动态：主章节 / 关联章节 / 盘问结论 / few-shot / 字段契约。
+
+**模型配置**（`config/models.json` + `core/model_config.py`）：主模型/降级/兜底/Agent 模型/
+评审模型/温度/超时/URL/KEY 变量名/思考开关全在这一个 JSON 里，按 mtime 热加载，
+改完保存即生效。三个消费方全部读同一份配置：`case_generator.chat()/generate()`、
+`case_agent.llm.get_llm()`（`web_agent` 复用）、`generator/health.py` 的健康检查链。
+配置写坏时保留上一份可用配置，错误见 `model_config.status()["error"]`。
+
+**字段校验矩阵**（`core/generator/field_spec.py` → `field_matrix.py` →
+`web/case_jobs._supplement_matrix`）：用例落库后**不经过模型**再补一轮逐字段校验用例。
+长度三种写法口径不同，改之前先看这几条：
+- 只有上限（不超过/最多 N）→ 恰好 N 可保存 + N+1 被拦截，**不造下限**；
+- 只有下限（至少/不少于 N）→ 只出 N-1 被拦截，上限进「待澄清」，**不造上限**；
+- 区间（`5~20 个字符` / `5-20 位数字` / `长度 5 至 20`）→ 上下限都拿到，
+  出恰好 hi / 超过上限 hi+1 / 恰好 lo / 低于下限 lo-1 四条；
+- **区间三道守卫，缺一不解析**：数字区间 + 明确长度单位（个字符/字符/个字/位数字/
+  个数字/位数/位）+ 长度语义词（长度/字符数/位数/字数，字符计量后缀可自证）。
+  `5-10 分钟`、`2026-10-01`、`取第 5-20 位字符`、裸写 `5-20位` 都必须不命中
+  （时间/日期/位置不是长度）；语义区间（「几千」「十几」）不处理。
+  识别不出的（纯截图、只写「下拉」没给取值）一律走「待澄清清单」，不编造。
+- 单侧写法（`不超过 20` / `至少 5`）只出该侧一条，另一侧不造。
+
+**产物落到哪个项目目录**：`write_cases` / `export_cases` 的 `project` 优先取模型
+传的，没传用 `graph.run(project=…)` 注入的工具上下文（页面提交的项目名），
+再没有才落 `未命名项目` 并打 warn 日志 —— 模型不传 project 是常态，别让它
+静默把产物写进「未命名项目」。
+
+**附加 sheet 的「依据文档」**：`case_jobs.create(doc=, ver=)` →
+`graph.run(doc=, ver=)` → 工具上下文 → `spec.write_workbook(meta=…)` →
+`sheets.selfcheck_rows`。文档名取上传记录，版本只认用户显式填的
+（`data/kb/prd_docs/<项目>.json` 的 `version`），**不从文件名猜**，没有就写「未记录」。
+
+**耗时留痕**：Agent 逐轮记 `[耗时] 第N轮 主模型 x 12.3s`、收尾记
+`[耗时] 模型调用合计 …` 与 `[generate] elapsed=45.6s model=… count=…`
+（`graph.run()` 另返回 `timings` / `llm_elapsed`，job 本体带 `elapsed`）。
+排查网关 504 时先用它对单请求超时窗口，再决定分批还是调超时。
+`/cases/progress` 的字段集合是前端契约，**不要往里加键**（有单测卡死），
+要结构化数据读 `case_jobs.get(jid)`。
+
+**实测（2026-10-31，单章 5.1.5 生成）**：`ygxnhzy` 那条链在**第 4 轮 181.8s**
+被网关（alb）掐成 504；换 `deepseek:deepseek-flash` 直连后 8 轮跑完
+（单轮最长 115.0s，合计 212.7s，82 条 + 矩阵补 23 条 = 105 条）。
+结论：单请求别超过 ~3 分钟。真撞窗口时两条路——**按章节分批生成**，
+或把网关读超时调到 300s 以上；换主模型只改 `config/models.json`，不动代码。
+
+**待澄清清单判定**：「待产品确认 / 需产品确认 / 【待确认】」出现在备注或预期任一即入清单
+（`sheets._is_pending`）。模型最常用「预期里就地标【待确认】」，只认另两种会让清单假性干净。
+
+**三级反馈库**（`feedback_store.py`）：打回 → 蒸馏（同类≥3 合并，**封顶 400 字符**）→ 注入。
+
+**数据隔离**：
+```
+data/projects/<项目>/cases/{ui,api}/  scripts/{ui,api}/  {ui,api}/<run_id>.json
+data/reports/<项目>-<日期>/{allure-results/, report.html}
+```
+
+**术语表**：`GLOSSARY.md` → `glossary.py` → 注入 system 层，改完立即生效。
+
+## 五、铁律（务必遵守）
+
+### 代码层
+1. 改 `chat`/`build_prompt` 后 `grep -oE "^def <name>" | sort | uniq -d` 确认只有一份定义（第二份会静默覆盖）。
+2. 按行区间替换文本后必须 `py_compile` + 核对模块顶层名字齐全。
+3. 模型返回非 dict 时，渲染前必须 `isinstance(c, dict)` 过滤。
+4. `parse_qs` 中文参数必须 `encoding='utf-8'`（默认 latin-1）。
+5. openpyxl 合并单元格只读，清行前先 `unmerge_cells`。
+
+### 平台层
+6. **system 层必须恒定**，注入文本要封顶，否则破坏缓存。
+7. 探测插件必须在**子进程解释器**里做（`subprocess`），不能在平台进程 `find_spec`。
+8. `/download` 与 `/ui/exec` 有目录白名单——**新加的文件入口必须同样限制**（否则可读 `.env` 或执行任意文件）。
+9. pytest 加 `--noconftest`（归档目录出现 `conftest.py` 就等于被执行）。
+10. 多线程未加写锁（`save_run`/`add_feedback` 是读-改-覆写）。单人安全，**多人共用前必须加锁**。
+
+### 数据真实性
+11. **无数据源的字段绝不编造**。版本/人员平台里没有就留空显示「待补充」，
+    编 `V1.0`/`成家` 会被当成真数据。
+12. **门禁判据必须是流程真正产出的文件**，不是「用户来没来过」；
+    一旦用文件当判据，**删除操作必须同步删除该文件**，否则它是幽灵状态。
+
+### 页面层
+13. 多步骤流程**一步一页**：未完成前置，后续步不渲染可达链接（`.step.dis`）。
+14. **两步渲染同一张卡 = 该合成一步**。
+15. 验表单回填读 `input.value`，**别看 placeholder**。
+16. 表格不能撑破页面（检查 `scrollWidth > clientWidth`）。
+
+### 模型层
+17. 推理模型别直接上：DeepSeek 系必须靠配置关思考（思考占 65%~79%，开着就会 parse-fail）。
+    关思考的写法按厂商不同，全部收敛在 `config/models.json` 的 `thinking` 模板里
+    （`{"param": 参数名, "disabled": 关掉时发的值}`；普通模型填 `false`），
+    `chat()` 只做 `{param: disabled}` 组装，**不认识厂商名**。换模型 = 改
+    `config/models.json` 的 `url / key_env / model / thinking` 四项，代码零改动。
+18. JSON 解析容错三步：去围栏 → 取 `[`~`]` → 正则抢救完整 `{...}`（救回过 35 条）。
+19. 单次生成 15~30 条为宜，一次 50 条失败重试代价高。
+    用量记账在 `core/usage_log.py`（`data/kb/platform_usage.jsonl`）：除 token 数外还记
+    `prompt_cache_hit_tokens`（命中官方 prompt 缓存多少）与 `cache_hit_source`（这个数取自
+    哪个字段）——用来判断端点吃不吃官方缓存，别靠抓包猜。
+
+### 文档与配置
+20. **模型相关改配置不改代码**：URL / KEY 变量名 / 模型名 / 温度 / 思考开关一律改
+    `config/models.json`；代码里再出现硬编码模型名算缺陷。
+21. **文档同步**：改动涉及「怎么用、怎么配、路径、数字口径」时，同一轮必须更新
+    `README.md` 与本文件，用通俗中文写清「在哪改 → 改成什么 → 怎么验证」。
+    本文件里出现 Mac 路径、旧模型链这类过时内容，视为未完成。
+
+### 单文件规模
+22. **单文件 ≤300 行**，超了按职责拆，不靠删注释/合并行糊过去（工具 docstring 就是
+    模型看到的工具说明，删字等于改行为）。拆法：新模块承接整块 + 原模块
+    `from .新模块 import ...` 再暴露，`graph.TOOLS` 等引用路径一个不动。
+    拆之前必查三样：① 模块级可变状态被谁 `monkeypatch`（`tools._KB_DIR` 被
+    `test_read_chapter_tool` / `test_search_prd` 打补丁，跟着搬走补丁就失效；
+    `graph._LLM` / `graph._call_model` / `graph._model_name` 同理，**所以图的节点必须
+    留在 `graph.py`，只搬旁路函数**）；② logger 名被谁按名取（`case_agent_tools`
+    被 caplog 断言，改名 warn 静默丢）；③ 私有名有无跨模块 import。
+    行数由 `tests/test_case_tools_split.py` 与 `tests/test_module_split_case_agent.py`
+    机械锁（后者扫整个 `case_agent` 包，任何文件超 300 行直接红）。
+    已拆：`graph.py` 408→271（`graph_util` 旁路工具 / `graph_run` 编排）、
+    `spec.py` 403→46 门面（`spec_def`→`spec_normalize`→`spec_io` 单向依赖）、
+    `prompt.py` 338→102（`prompt_sections` 正文）。
+23. **系统提示词分层**：常驻层只放「所有任务都适用」的红线；只对特定输入成立的规则
+    放按需节（`prompt_sections._ORDER` 的 `dual` / `single` 标记，由
+    `build_system_prompt(project, requirement)` 按触发词注入）。理由是注意力：
+    把「双文档模式」「单条补生成」这种另一类任务的规则常驻，会让常规生成在两套
+    无关规则间分神，还白占 500 多字符。体积由 `tests/test_prompt_ondemand.py`
+    的 `MAX_CHARS_CORE` / `MAX_CHARS_FULL` 卡住，涨过线就必须改为按需。
+
+### 数据目录
+24. **`data/projects/` 只放用户真实项目**：只有 `platform_cli init <项目名>` 建的算真实。
+    演示/评估/验收/验证这类命令自动建的项目必须走 `core/eval_area.py::temp_projects()`
+    落 `data/eval/_tmp_projects/<用途>/`，退出即删（要保留现场用 `--keep`）。
+    清理只认 `_tmp_projects` 前缀 + 跳过本进程活跃根，**绝不通配删 `data/projects/`**。
+    残留由 `platform_cli eval-clean`（或每条命令启动时）清掉。
+    单测由 `tests/conftest.py` 会话级隔离；要读真实素材的用例显式要 `real_projects` 夹具。
+
+### 通用性
+25. **平台代码里不许出现具体项目名/业务词**：`core/`、`web/` 的源码/docstring/占位符里
+    出现某项目的招牌词（项目名、字段名、菜单名），换个项目就串味。项目专属信息只能来自
+    `data/`（项目目录 / KB / `GLOSSARY.md`）或 `config/`，代码里硬编码字面量算缺陷。
+    示例与占位符一律用中性写法（`××可视化平台`、`示例菜单`、`名称`），
+    兜底术语表只放通用测试术语（输入框/下拉框/必填/格式/长度/边界值）。
+    机械拦截见 `tests/test_generic_thinking.py`；带业务词的翻译词典（`field_patterns` 等）
+    属于必要映射，不在此列。
+
+## 六、目录结构
+
+```
+test-platform/
+├── config/       models.json（模型链/KEY/温度，热加载）+ ci_gate.json + trace_boundary.json
+├── web/          server2.py(路由) + app2.py(所有页面)
+├── core/
+│   ├── model_config.py  ← 模型配置唯一读取入口（PROVIDERS/CHAIN 活视图 + thinking 模板组装）
+│   ├── usage_log.py     ← 平台自身 LLM 用量日志（data/kb/platform_usage.jsonl，含缓存两列）
+│   ├── kb_store.py      ← 知识库唯一入口（6 类学习线资产按项目分文件 + _shared 兜底）
+│   ├── generator/  case_generator / feedback_store / quality_check / health
+│   ├── api/        script_generator（接口脚本生成）
+│   ├── ui/         script_generator（UI 脚本生成）
+│   ├── agents/     case_agent（用例生成 Agent：tools 读工具 / tools_io 写盘+上下文 /
+│   │               tools_gate 质量门，后两者经 tools 转出）+ web_agent（UI 修复 Agent），llm.py 读 model_config
+│   ├── reporter/   result_stats / report_renderer / report_exporter / allure_lite / report_autofill
+│   ├── eval_area.py ← 评估区（临时项目隔离 + 自动清理）
+│   └── store.py    目录、命名、run 记录
+├── data/
+│   ├── projects/   **只放用户的真实项目**（init 建的）
+│   ├── eval/       评估区：_tmp_projects/（临时项目，跑完即删）+ 报告/用例快照
+│   ├── kb/         见下「知识库按项目分文件」
+│   └── uploads/ reports/ …
+├── skills/       */SKILL.md（内容规范，不受 ponytail 约束）
+├── tests/
+├── docs/         HANDOFF_20261018.md（交接说明）、PROJECT_PROMPT.md（本文件）
+└── SESSION_STATE.md  ← 权威状态
+```
+
+### 知识库按项目分文件（`data/kb/`）
+
+6 类「学习线」资产一律按项目分文件，通用内容单独一份：
+
+```
+data/kb/<kind>/<项目名>.json     项目专属
+data/kb/<kind>/_shared.json      项目无关的通用内容（评审维度、格式规范…）
+kind = golden_cases / review_feedback / review_rules / review_edits /
+       prd_baseline_chapters / prd_docs
+```
+
+- 入口只有 `core/kb_store.py`：业务代码**不许再自己拼** `data/kb/xxx.json`。
+- 两种读法别混：`load_kb()` 兜底（有本项目用本项目，没有才读 `_shared`；金样例、
+  PRD 章节这类整体替换的）；`load_merged()` 叠加（`_shared` 打底 + 本项目追加；
+  规则、反馈这类约束越攒越多的）。写一律 `save_kb()`，项目名为空写 `_shared`。
+- 写回用 `load_own()` 读：拿 `load_merged` 的结果去写，会把通用条目抄进项目文件。
+- 迁移是一次性的 `scripts/migrate_kb_per_project.py`（可 `--dry-run`）；报告在
+  `docs/archive/kb_migration_report.md`，原文件留在 `data/eval/_retired_kb/<时间戳>/`。
+
+## 七、用户偏好（重要）
+
+- 回复**先结论后依据**，砍客套话
+- **讨厌无来源生成**（用例必须来自 PRD；数据必须来自真实记录）
+- 讨厌重复手工操作（要批量、要一键）
+- 要求页面适配（表格不能撑破页面）
+- 关键节点人工审核（P0/P1 必审）
+- 不需要每次提醒会话删除的事
+- **多步骤流程要一步一页**，不要全堆一页
+
+## 八、Skills（内容生成走 skill，代码走 ponytail）
+
+| Skill | 管什么 |
+|---|---|
+| `testcase-quality-gate` | 从 PRD/API 文档生成用例 |
+| `playwright-script-from-cases` | 生成 Playwright/pytest 脚本 |
+| `mattpocock-essentials` | 脚本质量、生成前盘问、术语表 |
+| `api-test-E10` | 接口 pytest 脚本、API 资产索引 |
+| `report-archive-spec` | 报告目录、命名、导出格式 |
+| `stepwise-ui-flow` | **多步骤流程改分步向导**（本轮新增） |
+| `ponytail`（`AGENTS.md`） | 平台自身代码：小改动、拒绝多余抽象 |

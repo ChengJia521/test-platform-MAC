@@ -1,0 +1,1434 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>测试报告生成平台</title>
+<style>
+/* ============ 应用外壳（强赛博 Cyber-Max） ============ */
+/* 注意：只改操作界面的配色；.rp 开头的是报告纸（白底正式排版），严禁改动 */
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;height:100%}
+body{font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;background:#03050a;color:#e6f6ff;font-size:14px;overflow:hidden}
+#toolbar{height:58px;display:flex;align-items:center;gap:12px;padding:0 18px;background:rgba(6,10,20,.8);border-bottom:1px solid rgba(0,240,255,.3);flex-shrink:0;backdrop-filter:blur(12px)}
+#toolbar .logo{width:34px;height:34px;border-radius:8px;background:linear-gradient(135deg,#00f0ff,#ff2d95);display:flex;align-items:center;justify-content:center;font-size:18px;box-shadow:0 0 14px rgba(0,240,255,.6)}
+#toolbar .tname{font-size:16px;font-weight:600;color:#eaffff;letter-spacing:1px;text-shadow:0 0 10px rgba(0,240,255,.5)}
+#toolbar .tsub{font-size:12px;color:#8fb6cc;margin-top:2px}
+#toolbar .spacer{flex:1}
+.btn{border:1px solid rgba(0,240,255,.3);background:rgba(6,12,22,.6);color:#8fb6cc;border-radius:7px;padding:7px 14px;font-size:13px;cursor:pointer;font-family:inherit;transition:all .15s;white-space:nowrap}
+.btn:hover{background:rgba(0,240,255,.12);border-color:#00f0ff;color:#eaffff}
+.btn-primary{background:linear-gradient(135deg,#00f0ff,#ff2d95);border-color:transparent;color:#03050a;font-weight:700;box-shadow:0 0 18px rgba(0,240,255,.5)}
+.btn-primary:hover{background:linear-gradient(135deg,#33f4ff,#ff5cae);border-color:transparent;color:#03050a;transform:translateY(-1px);box-shadow:0 0 26px rgba(255,45,149,.6)}
+.btn-danger{color:#ff5c7a;border-color:rgba(255,92,122,.45)}
+.btn-danger:hover{background:rgba(255,92,122,.14);border-color:#ff5c7a}
+.btn-sm{padding:3px 9px;font-size:12px;border-radius:5px}
+.btn-xs{padding:2px 8px;font-size:12px;border-radius:5px}
+#layout{display:flex;height:calc(100vh - 58px)}
+/* ---- 左侧表单 ---- */
+#formPanel{width:600px;min-width:520px;overflow-y:auto;padding:16px 16px 60px;border-right:1px solid rgba(0,240,255,.25);background:rgba(8,13,24,.6)}
+#formPanel::-webkit-scrollbar,.paperWrap::-webkit-scrollbar{width:8px}
+#formPanel::-webkit-scrollbar-track,.paperWrap::-webkit-scrollbar-track{background:rgba(6,12,22,.5)}
+#formPanel::-webkit-scrollbar-thumb,.paperWrap::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#00f0ff,#ff2d95);border-radius:4px}
+.sec{background:rgba(10,16,28,.62);border:1px solid rgba(0,240,255,.3);border-radius:8px;margin-bottom:14px;overflow:hidden}
+.sec>.sechead{display:flex;align-items:center;gap:10px;padding:11px 14px;cursor:pointer;user-select:none}
+.sec>.sechead:hover{background:rgba(0,240,255,.08)}
+.sec .num{width:22px;height:22px;border-radius:50%;background:linear-gradient(135deg,#00f0ff,#ff2d95);color:#03050a;font-size:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-weight:700}
+.sec .secname{font-weight:600;font-size:14px;color:#eaffff}
+.sec .arrow{margin-left:auto;color:#5d7a90;font-size:12px;transition:transform .2s}
+.sec.closed .arrow{transform:rotate(-90deg)}
+.sec .secbody{padding:4px 14px 16px;border-top:1px solid rgba(0,240,255,.2)}
+.sec.closed .secbody{display:none}
+.fgroup{margin-top:12px}
+.fgroup>label{display:block;font-size:12px;color:#8ff3ff;margin-bottom:5px;font-weight:600}
+.fgroup input[type=text],.fgroup input[type=url],.fgroup input[type=date],.fgroup input[type=number],.fgroup select,.fgroup textarea{width:100%;background:rgba(6,12,22,.7);border:1px solid rgba(0,240,255,.3);color:#e6f6ff;border-radius:6px;padding:7px 10px;font-size:13px;font-family:inherit;outline:none;transition:border .15s}
+.fgroup input:focus,.fgroup select:focus,.fgroup textarea:focus{border-color:#00f0ff;box-shadow:0 0 10px rgba(0,240,255,.35)}
+.fgroup textarea{resize:vertical;min-height:56px;line-height:1.6}
+.fgroup .hint{font-size:11px;color:#5d7a90;margin-top:4px;line-height:1.5}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+.row4{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:10px}
+.rowhalf{display:grid;grid-template-columns:2fr 1fr;gap:10px}
+/* 动态行 */
+.dyn{margin-top:6px}
+.dynrow{display:flex;gap:6px;margin-bottom:6px;align-items:flex-start}
+.dynrow input,.dynrow select{background:rgba(6,12,22,.7);border:1px solid rgba(0,240,255,.3);color:#e6f6ff;border-radius:6px;padding:6px 8px;font-size:12px;font-family:inherit;outline:none;min-width:0}
+.dynrow input:focus,.dynrow select:focus{border-color:#00f0ff}
+.dynrow .del{flex-shrink:0;width:28px;height:30px;border-radius:6px;border:1px solid rgba(255,92,122,.4);background:transparent;color:#ff5c7a;cursor:pointer;font-size:13px}
+.dynrow .del:hover{background:rgba(255,92,122,.14)}
+.dynhead{display:flex;gap:6px;margin-bottom:6px;font-size:11px;color:#5d7a90;padding:0 34px 0 2px}
+/* 遗留问题 / 主要问题：每条上下堆叠（头部行 + 描述全宽 + 风险/影响全宽），
+   长文本不再被挤在一行里。样式沿用 .riskrow 的堆叠模式 */
+.blkrow{border:1px solid rgba(0,240,255,.25);border-radius:8px;padding:9px 10px;margin-bottom:7px;background:rgba(10,16,28,.6)}
+.blkrow-top{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+.blkrow-top select{width:auto;flex:0 0 auto;min-width:88px;background:rgba(6,12,22,.7);border:1px solid rgba(0,240,255,.3);color:#e6f6ff;border-radius:6px;padding:6px 8px;font-size:12px;font-family:inherit;outline:none}
+.blkrow-top input[type=text]{width:120px;flex:0 0 120px;background:rgba(6,12,22,.7);border:1px solid rgba(0,240,255,.3);color:#e6f6ff;border-radius:6px;padding:6px 8px;font-size:12px;font-family:inherit;outline:none}
+.blkrow-top select:focus,.blkrow-top input[type=text]:focus{border-color:#00f0ff}
+.blkrow-top .del{margin-left:auto;flex-shrink:0;width:28px;height:30px;border-radius:6px;border:1px solid rgba(255,92,122,.4);background:transparent;color:#ff5c7a;cursor:pointer;font-size:13px}
+.blkrow-top .del:hover{background:rgba(255,92,122,.14)}
+.blkrow-body input[type=text],.blkrow-body textarea{display:block;width:100%;margin-bottom:6px}
+.blkrow-body textarea{margin-bottom:0}
+.scen{border:1px solid rgba(0,240,255,.25);border-radius:8px;padding:10px;margin-top:10px;background:rgba(10,16,28,.6)}
+.scen .shead{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.scen .stag{background:rgba(0,240,255,.14);border:1px solid rgba(0,240,255,.3);color:#8ff3ff;font-size:11px;padding:2px 8px;border-radius:4px;font-weight:600}
+.subrow{display:grid;grid-template-columns:150px 1fr 84px 28px;gap:6px;margin-bottom:5px}
+.subhead{display:grid;grid-template-columns:150px 1fr 84px 28px;gap:6px;font-size:11px;color:#5d7a90;margin-top:6px;padding:0 2px}
+.modrow{display:grid;grid-template-columns:1.6fr 70px 70px 70px 64px 28px;gap:6px;margin-bottom:5px;align-items:center}
+.modhead{display:grid;grid-template-columns:1.6fr 70px 70px 70px 64px 28px;gap:6px;font-size:11px;color:#5d7a90;padding:0 2px}
+.prirow{display:grid;grid-template-columns:1.4fr 56px 56px 56px 56px 66px 28px;gap:6px;margin-bottom:5px;align-items:center}
+.prihead{display:grid;grid-template-columns:1.4fr 56px 56px 56px 56px 66px 28px;gap:6px;font-size:11px;color:#5d7a90;padding:0 2px}
+/* 风险说明卡片 */
+.riskrow{border:1px solid rgba(0,240,255,.25);border-radius:8px;padding:9px 10px;margin-bottom:7px;background:rgba(10,16,28,.6)}
+.riskrow-top{display:grid;grid-template-columns:1fr 96px 28px;gap:6px;align-items:end}
+.riskrow-top .flab,.riskrow .flab{display:block;font-size:11px;color:#8fb6cc;margin-bottom:4px}
+.riskrow-top select{width:100%;background:rgba(6,12,22,.7);border:1px solid rgba(0,240,255,.3);color:#e6f6ff;border-radius:6px;padding:6px 8px;font-size:12px;font-family:inherit;outline:none}
+.riskrow-top .del{width:28px;height:30px;border-radius:6px;border:1px solid rgba(255,92,122,.4);background:transparent;color:#ff5c7a;cursor:pointer;font-size:13px;align-self:end}
+.riskrow-bottom{margin-top:8px}
+.riskrow-bottom input{width:100%;background:rgba(6,12,22,.7);border:1px solid rgba(0,240,255,.3);color:#e6f6ff;border-radius:6px;padding:6px 8px;font-size:12px;font-family:inherit;outline:none}
+.riskrow-top input{width:100%;background:rgba(6,12,22,.7);border:1px solid rgba(0,240,255,.3);color:#e6f6ff;border-radius:6px;padding:6px 8px;font-size:12px;font-family:inherit;outline:none}
+.modrow .rate,.prirow .rate{font-size:12px;color:#34d399;text-align:center}
+/* 附件区 */
+.attachBox{border:1px dashed rgba(0,240,255,.35);border-radius:8px;padding:10px 12px;margin-top:6px;background:rgba(6,12,22,.6)}
+.attachBox .fname{color:#8ff3ff;font-size:12px;word-break:break-all}
+.statbar{margin-top:8px;font-size:12px;color:#34d399;background:rgba(52,211,153,.1);border:1px solid rgba(52,211,153,.35);border-radius:6px;padding:7px 10px;line-height:1.7;display:none}
+.autoBadge{font-size:11px;color:#8fb6cc;background:rgba(0,240,255,.1);border:1px solid rgba(0,240,255,.25);border-radius:4px;padding:2px 7px;margin-left:6px}
+/* toast */
+#toast{position:fixed;right:20px;bottom:20px;background:rgba(10,16,28,.95);border:1px solid #00f0ff;color:#e6f6ff;padding:10px 16px;border-radius:8px;font-size:13px;box-shadow:0 0 24px rgba(0,240,255,.35);opacity:0;transform:translateY(8px);transition:all .25s;pointer-events:none;z-index:99;max-width:360px;line-height:1.6}
+#toast.show{opacity:1;transform:translateY(0)}
+/* ---- 右侧预览（白底报告纸由 .rp 自己提供，外壳只负责深色底） ---- */
+#previewPanel{flex:1;display:flex;flex-direction:column;background:#070b13}
+#previewBar{height:40px;display:flex;align-items:center;padding:0 18px;gap:10px;border-bottom:1px solid rgba(0,240,255,.2);font-size:12px;color:#8fb6cc;flex-shrink:0}
+.paperWrap{flex:1;overflow:auto;padding:26px 30px 80px}
+</style>
+<style id="reportCssSlot"></style>
+</head>
+<body>
+<div id="toolbar">
+  <div class="logo">🧪</div>
+  <div>
+    <div class="tname">测试报告生成平台</div>
+    <div class="tsub">输入测试信息 → 实时生成标准测试报告（HTML / Word）</div>
+  </div>
+  <div class="spacer"></div>
+  <button class="btn" data-act="loadSample">载入示例数据</button>
+  <button class="btn btn-danger" data-act="resetAll">清空</button>
+  <button class="btn" data-act="printReport">🖨 打印 / PDF</button>
+  <button class="btn" data-act="exportHTML">导出 HTML</button>
+  <button class="btn btn-primary" data-act="exportWord">📄 导出为 Word</button>
+</div>
+<div id="layout">
+  <div id="formPanel"><div id="formRoot"></div></div>
+  <div id="previewPanel">
+    <div id="previewBar">📄 实时预览 —— 左侧编辑，右侧即时生成 <span id="saveState" style="margin-left:auto"></span></div>
+    <div class="paperWrap"><div id="reportView" class="paper"></div></div>
+  </div>
+</div>
+<div id="toast"></div>
+<input type="file" id="fileInput" accept=".xlsx,.xls" style="display:none">
+
+<script>
+(function(){
+'use strict';
+/* ================= 工具 ================= */
+var $ = function(s){ return document.querySelector(s); };
+function esc(v){ return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+function pct(a,b){ if(!b) return 0; return Math.round(a/b*1000)/10; }
+function pctStr(a,b){ return pct(a,b)+'%'; }
+var CN=['一','二','三','四','五','六','七','八','九','十'];
+function cnIdx(i){ return i<CN.length ? CN[i] : String(i+1); }
+function uid(){ return 'r'+(seq++); }
+var seq=1;
+function toast(msg,ok){
+  var t=$('#toast'); t.innerHTML=msg; t.style.borderColor=ok===false?'#ff7b7b':'#4f8cff';
+  t.classList.add('show'); clearTimeout(toast._t);
+  toast._t=setTimeout(function(){ t.classList.remove('show'); },3200);
+}
+function getPath(o,path){
+  var ks=path.split('.'); var cur=o;
+  for(var i=0;i<ks.length;i++){ if(cur==null) return undefined; cur=cur[/^\d+$/.test(ks[i])?Number(ks[i]):ks[i]]; }
+  return cur;
+}
+function setPath(o,path,val){
+  var ks=path.split('.'); var cur=o;
+  for(var i=0;i<ks.length-1;i++){ cur=cur[/^\d+$/.test(ks[i])?Number(ks[i]):ks[i]]; }
+  var last=ks[ks.length-1]; cur[/^\d+$/.test(last)?Number(last):last]=val;
+}
+function safeName(s){ return String(s||'').replace(/[\\\/:*?"<>|]/g,'_'); }
+
+/* ================= 状态 ================= */
+function defaultState(){
+  return {
+    meta:{project:'',reportVersion:'V1.0',reporter:'',date:''},
+    overview:{testVersion:'',periodStart:'',periodEnd:'',tester:'',members:'',scope:'',docs:'',
+      env:[{name:'',url:''}]},
+    scenarios:[{id:uid(),name:'',caseCount:'',passCount:'',desc:'',rows:[{sub:'',verify:'',result:'通过'}]}],
+    summary:{total:'',pass:'',fail:'',block:'',caseLink:'',attachment:{name:'',dataUrl:''}},
+    modules:[{name:'',total:'',pass:'',fail:''}],
+    defects:{link:'',total:'',closed:'',toReq:'',hold:'',bugList:[],
+      bugFile:{name:'',dataUrl:''},
+      priority:[{level:'P0 - 严重',count:'',closed:'',toReq:'',hold:''},{level:'P1 - 一般',count:'',closed:'',toReq:'',hold:''},{level:'P2 - 轻微',count:'',closed:'',toReq:'',hold:''}],
+      remainings:[{priority:'P1',status:'处理中',desc:'',risk:''}],
+      majors:[{priority:'P0',issue:'',impact:'',status:'已关闭'}]},
+    conclusion:{result:'通过',notes:'',risks:[{item:'',level:'低',desc:''}],suggestions:''}
+  };
+}
+var LS_KEY='test-report-generator-v1';
+var state=defaultState();
+function save(){
+  try{
+    var snapshot=JSON.parse(JSON.stringify(state));
+    if(snapshot.summary.attachment && snapshot.summary.attachment.dataUrl && snapshot.summary.attachment.dataUrl.length>3000000){
+      snapshot.summary.attachment={name:snapshot.summary.attachment.name,dataUrl:''};
+    }
+    localStorage.setItem(LS_KEY,JSON.stringify(snapshot));
+    $('#saveState').textContent='✓ 已自动保存 '+new Date().toLocaleTimeString('zh-CN',{hour12:false});
+  }catch(e){ $('#saveState').textContent='⚠ 自动保存失败（内容过大）'; }
+}
+function load(){
+  try{
+    var raw=localStorage.getItem(LS_KEY);
+    if(raw){ var s=JSON.parse(raw); if(s&&s.meta) state=Object.assign(defaultState(),s); }
+  }catch(e){}
+}
+function workDays(a,b){
+  if(!a||!b) return null;
+  var d1=new Date(a+'T00:00:00'),d2=new Date(b+'T00:00:00');
+  if(isNaN(d1)||isNaN(d2)||d2<d1) return null;
+  var c=0;
+  for(var d=new Date(d1);d<=d2;d.setDate(d.getDate()+1)){ var w=d.getDay(); if(w!==0&&w!==6)c++; }
+  return c;
+}
+
+/* ================= 报告 CSS（现代 Web 风格，对齐参考样张视觉规范） ================= */
+/* 参考样张规范：主色 #1a365d / #2b6cb0 / #4299e1 · 页面底 #f7fafc · 卡片 #fff · 分割线 #e2e8f0
+   正文 #2d3748 · 辅助 #718096 · 状态色：通过 #38a169(底#c6f6d5) / 失败 #e53e3e(底#fed7d7) / 待处理 #dd6b20(底#feebc8) / 提示蓝 #3182ce(底#bee3f8) */
+var REPORT_CSS = [
+'.rp{background:#f7fafc;color:#2d3748;font-family:"Microsoft YaHei","PingFang SC",-apple-system,"Segoe UI",sans-serif;line-height:1.7;font-size:15px;padding:26px;border-radius:12px;}',
+/* ---- 封面 ---- */
+'.rp .rp-cover{background:linear-gradient(135deg,#1a365d 0%,#2b6cb0 100%);color:#ffffff;padding:46px 40px;border-radius:12px;margin-bottom:26px;box-shadow:0 4px 20px rgba(26,54,93,.2);}',
+'.rp .rp-cover .rp-label{font-size:12px;letter-spacing:3px;opacity:.75;margin-bottom:12px;}',
+'.rp .rp-cover h1{font-size:28px;font-weight:700;margin:0 0 8px;line-height:1.35;color:#ffffff;}',
+'.rp .rp-cover .rp-sub{font-size:15px;opacity:.85;margin-bottom:24px;}',
+'.rp .rp-cover .rp-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;}',
+'.rp .rp-cover .rp-meta .mi{background:rgba(255,255,255,.12);border-radius:8px;padding:9px 14px;}',
+'.rp .rp-cover .rp-meta .mk{font-size:12px;opacity:.7;margin-bottom:2px;}',
+'.rp .rp-cover .rp-meta .mv{font-size:14px;font-weight:600;}',
+/* ---- 锚点导航 ---- */
+'.rp .rp-nav{background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:9px 16px;margin-bottom:22px;display:flex;flex-wrap:wrap;gap:4px;position:sticky;top:0;z-index:50;box-shadow:0 2px 8px rgba(0,0,0,.05);}',
+'.rp .rp-nav a{text-decoration:none;color:#2b6cb0;font-size:13px;padding:4px 10px;border-radius:4px;white-space:nowrap;}',
+'.rp .rp-nav a:hover{background:#bee3f8;}',
+/* ---- 章节卡片 ---- */
+'.rp .rp-sec{background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:24px 26px;margin-bottom:20px;box-shadow:0 1px 4px rgba(0,0,0,.04);}',
+'.rp .rp-sec>h2{font-size:20px;color:#1a365d;margin:0 0 14px;padding-bottom:10px;border-bottom:3px solid #2b6cb0;display:inline-block;font-weight:700;page-break-after:avoid;}',
+'.rp .rp-sec>h2 .n{display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;background:#2b6cb0;color:#ffffff;border-radius:50%;font-size:14px;margin-right:8px;vertical-align:middle;font-weight:600;}',
+'.rp h3{font-size:16px;color:#2b6cb0;margin:20px 0 10px;font-weight:700;page-break-after:avoid;}',
+'.rp h3:first-of-type{margin-top:4px;}',
+'.rp p{margin:0 0 10px;text-align:justify;}',
+/* ---- 表格 ---- */
+'.rp table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14px;}',
+'.rp table th{background:#1a365d;color:#ffffff;padding:9px 12px;text-align:left;font-weight:600;white-space:nowrap;}',
+'.rp table td{padding:9px 12px;border-bottom:1px solid #e2e8f0;vertical-align:top;}',
+'.rp table tbody tr:nth-child(even) td{background:#f7fafc;}',
+'.rp table tbody tr:nth-child(even) td.k{background:#edf2f7;}',
+'.rp table td.k{background:#edf2f7;color:#2d3748;font-weight:600;white-space:nowrap;width:120px;}',
+'.rp table tr.total-row td{background:#edf2f7;font-weight:700;}',
+'.rp table tr{page-break-inside:avoid;}',
+/* ---- 统计卡片 ---- */
+'.rp .rp-dash{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:12px;margin:14px 0;}',
+'.rp .rp-dash .sc{background:#f7fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 10px;text-align:center;}',
+'.rp .rp-dash .nb{font-size:30px;font-weight:700;line-height:1.2;}',
+'.rp .rp-dash .lb{font-size:13px;color:#718096;margin-top:2px;}',
+'.rp .rp-dash .sc.total .nb{color:#2b6cb0;}',
+'.rp .rp-dash .sc.pass .nb{color:#38a169;}',
+'.rp .rp-dash .sc.fail .nb{color:#e53e3e;}',
+'.rp .rp-dash .sc.pending .nb{color:#dd6b20;}',
+'.rp .rp-dash .sc.hold .nb{color:#805ad5;}',
+/* ---- 进度条 ---- */
+'.rp .barwrap{display:inline-block;width:96px;height:11px;border-radius:6px;background:#e2e8f0;vertical-align:middle;margin-right:8px;overflow:hidden;}',
+'.rp .barfill{display:block;height:100%;background:#2b6cb0;border-radius:6px;}',
+'.rp .rtext{font-size:13px;color:#2d3748;vertical-align:middle;white-space:nowrap;}',
+/* ---- 状态标签 ---- */
+'.rp .tag{display:inline-block;padding:1px 10px;border-radius:11px;font-size:12px;font-weight:600;white-space:nowrap;}',
+'.rp .tag-pass{background:#c6f6d5;color:#22543d;}',
+'.rp .tag-fail{background:#fed7d7;color:#742a2a;}',
+'.rp .tag-pending{background:#feebc8;color:#7c2d12;}',
+'.rp .tag-na{background:#e2e8f0;color:#4a5568;}',
+'.rp .tag-p0{background:#9b2c2c;color:#ffffff;}',
+'.rp .tag-p1{background:#e53e3e;color:#ffffff;}',
+'.rp .tag-p2{background:#dd6b20;color:#ffffff;}',
+'.rp .tag-p3{background:#d69e2e;color:#ffffff;}',
+'.rp .tag-low{background:#c6f6d5;color:#22543d;}',
+'.rp .tag-mid{background:#feebc8;color:#7c2d12;}',
+'.rp .tag-high{background:#fed7d7;color:#742a2a;}',
+/* ---- 覆盖项卡片 ---- */
+'.rp .cov{background:#f7fafc;border:1px solid #e2e8f0;border-left:4px solid #2b6cb0;border-radius:6px;padding:14px 18px;margin-bottom:12px;}',
+'.rp .cov.has-bug{border-left-color:#dd6b20;}',
+'.rp .cov .cov-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:4px;}',
+'.rp .cov .cov-title{font-weight:600;font-size:15px;color:#1a365d;}',
+'.rp .cov .cov-ref{font-size:13px;color:#718096;margin-bottom:4px;}',
+'.rp .cov .cov-bug{font-size:13px;color:#dd6b20;margin-top:4px;}',
+'.rp .cov .cov-body{margin-top:6px;}',
+'.rp .cov table{margin:8px 0 0;}',
+'.rp .cov table th{background:#2b6cb0;padding:6px 10px;font-size:13px;}',
+'.rp .cov table td{padding:6px 10px;font-size:13px;}',
+/* ---- 结论框 ---- */
+'.rp .concl{background:linear-gradient(135deg,#f0fff4 0%,#e6fffa 100%);border:2px solid #38a169;border-radius:10px;padding:22px 24px;margin:14px 0;}',
+'.rp .concl .verdict{font-size:21px;font-weight:700;margin-bottom:8px;color:#276749;}',
+'.rp .concl.cond{background:linear-gradient(135deg,#fffaf0 0%,#fefcbf 100%);border-color:#dd6b20;}',
+'.rp .concl.cond .verdict{color:#c05621;}',
+'.rp .concl.fail{background:linear-gradient(135deg,#fff5f5 0%,#fed7d7 100%);border-color:#e53e3e;}',
+'.rp .concl.fail .verdict{color:#c53030;}',
+'.rp .concl p:last-child{margin-bottom:0;}',
+/* ---- 风险卡片 ---- */
+'.rp .risk{background:#fffaf0;border:1px solid #fbd38d;border-radius:6px;padding:13px 18px;margin-bottom:10px;}',
+'.rp .risk .risk-head{font-weight:600;color:#c05621;margin-bottom:4px;}',
+'.rp .risk p:last-child{margin-bottom:0;}',
+/* ---- 提示条 ---- */
+'.rp .callout{background:#bee3f8;border-left:4px solid #2b6cb0;padding:11px 16px;border-radius:4px;margin:12px 0;font-size:14px;}',
+'.rp .callout p{margin:0;text-align:left;}',
+/* ---- 列表 ---- */
+'.rp ul.info{list-style:none;padding:0;margin:8px 0;}',
+'.rp ul.info li{padding:5px 0 5px 18px;position:relative;}',
+'.rp ul.info li::before{content:"";position:absolute;left:0;top:14px;width:6px;height:6px;background:#2b6cb0;border-radius:50%;}',
+'.rp ul,.rp ol{margin:8px 0;padding-left:22px;}',
+'.rp li{margin:4px 0;}',
+/* ---- 其他 ---- */
+'.rp .empty{color:#a0aec0;font-style:italic;}',
+'.rp a{color:#2b6cb0;text-decoration:none;}',
+'.rp .rp-footer{margin-top:24px;border-top:1px solid #e2e8f0;padding-top:14px;font-size:13px;color:#718096;text-align:center;}',
+'.rp .rp-pagebreak{page-break-before:always;}',
+/* ---- 打印 ---- */
+'@media print{.rp{padding:0;background:#ffffff;border-radius:0;}.rp .rp-nav{display:none;}.rp .rp-sec,.rp .rp-cover{box-shadow:none;}.rp .rp-cover{border-radius:0;}}'
+].join('\n');
+
+/* ================= 表单渲染 ================= */
+var RESULT_OPTS=['通过','失败','阻塞','未执行'];
+var RISK_OPTS=['低','中','高'];
+
+function input(path,val,ph,type){
+  return '<input type="'+(type||'text')+'" data-path="'+path+'" value="'+esc(val||'')+'" placeholder="'+esc(ph||'')+'">';
+}
+function numInput(path,val,ph){
+  return '<input type="number" min="0" data-path="'+path+'" data-num="1" value="'+esc(val===''||val==null?'':val)+'" placeholder="'+esc(ph||'0')+'">';
+}
+function select(path,val,opts){
+  var h='<select data-path="'+path+'">';
+  opts.forEach(function(o){ h+='<option value="'+esc(o)+'"'+(o===val?' selected':'')+'>'+esc(o)+'</option>'; });
+  return h+'</select>';
+}
+function textarea(path,val,ph){
+  return '<textarea data-path="'+path+'" rows="'+(String(val||'').length>90?4:2)+'" placeholder="'+esc(ph||'')+'">'+esc(val||'')+'</textarea>';
+}
+
+function renderForm(){
+  var panel=$('#formPanel');
+  var keepScroll=panel.scrollTop;   /* 重建 DOM 后恢复滚动位置，避免跳顶 */
+  var h='';
+  /* ---- 0 报告信息 ---- */
+  h+='<div class="sec"><div class="sechead" data-toggle="1"><span class="num">0</span><span class="secname">报告信息</span><span class="arrow">▼</span></div><div class="secbody">'
+   +'<div class="row2"><div class="fgroup"><label>项目名称（报告标题【XXX项目】）</label>'+input('meta.project',state.meta.project,'如：××可视化平台 — 车辆侧')+'</div>'
+   +'<div class="fgroup"><label>报告版本</label>'+input('meta.reportVersion',state.meta.reportVersion,'V1.0')+'</div></div>'
+   +'<div class="row2"><div class="fgroup"><label>编制人</label>'+input('meta.reporter',state.meta.reporter,'如：xinglulu')+'</div>'
+   +'<div class="fgroup"><label>报告生成日期</label>'+input('meta.date',state.meta.date,'2026-07-17')+'</div></div>'
+   +'</div></div>';
+
+  /* ---- 1 测试概述 ---- */
+  var o=state.overview;
+  h+='<div class="sec"><div class="sechead" data-toggle="1"><span class="num">1</span><span class="secname">测试概述</span><span class="arrow">▼</span></div><div class="secbody">'
+   +'<div class="row2"><div class="fgroup"><label>测试版本</label>'+input('overview.testVersion',o.testVersion,'V1.0')+'</div>'
+   +'<div class="fgroup"><label>测试人员</label>'+input('overview.tester',o.tester,'如：xinglulu（测试负责人）')+'</div></div>'
+   +'<div class="fgroup"><label>测试周期</label><div class="row2">'
+   +'<div>'+input('overview.periodStart',o.periodStart,'开始日期（2026-07-09）')+'</div>'
+   +'<div>'+input('overview.periodEnd',o.periodEnd,'结束日期（2026-07-17）')+'</div></div>'
+   +'<div class="hint" data-calc="workdays">'+(workDays(o.periodStart,o.periodEnd)!=null?'自动计算：共 '+workDays(o.periodStart,o.periodEnd)+' 个工作日（不含周末）':'填写开始与结束日期后自动计算工作日（不含周末）')+'</div>'
+   +'</div>'
+   +'<div class="fgroup"><label>项目人员</label>'+input('overview.members',o.members,'如：yulinxu（产品），lixia（前端）')+'</div>'
+   +'<div class="fgroup"><label>测试范围</label>'+textarea('overview.scope',o.scope,'如：车辆实时位置查询、历史轨迹查询、批量查询、地图可视化、数据导出')+'</div>'
+   +'<div class="fgroup"><label>参考文档</label>'+textarea('overview.docs',o.docs,'如：需求规格说明书、UI 设计稿、接口文档')+'</div>'
+   +'<div class="fgroup"><label>测试环境<span class="autoBadge">服务 / 地址，可增删</span></label>'
+   +'<div class="dyn">'+state.overview.env.map(function(r,i){
+       return '<div class="dynrow"><input style="flex:1" data-path="overview.env.'+i+'.name" value="'+esc(r.name)+'" placeholder="服务名称（如：可视化前端）"><input style="flex:1.4" data-path="overview.env.'+i+'.url" value="'+esc(r.url)+'" placeholder="http://..."><button class="del" data-act="delEnv" data-i="'+i+'">✕</button></div>';
+     }).join('')
+   +'<button class="btn btn-sm" data-act="addEnv">＋ 添加环境</button></div></div>'
+   +'</div></div>';
+
+  /* ---- 2 测试场景 ---- */
+  h+='<div class="sec"><div class="sechead" data-toggle="1"><span class="num">2</span><span class="secname">测试场景</span><span class="arrow">▼</span></div><div class="secbody">'
+   +'<div style="display:flex;gap:8px;margin:8px 0 2px;flex-wrap:wrap"><button class="btn btn-sm" data-act="genScenarios">🪄 按上传用例生成场景（sheet→场景，标签→子场景）</button></div>'
+   +'<div class="hint" style="margin:4px 0 8px">每个场景包含：名称、用例数、通过数、场景描述、子场景明细（子场景 / 验证内容 / 结果）。需先在「测试结果摘要」上传用例 Excel。</div>';
+  state.scenarios.forEach(function(s,si){
+    h+='<div class="scen"><div class="shead"><span class="stag">场景'+cnIdx(si)+'</span>'
+     +'<div style="flex:1">'+input('scenarios.'+si+'.name',s.name,'场景名称（如：车辆实时位置查询）')+'</div>'
+     +'<button class="del" style="width:auto;padding:3px 10px" data-act="delScenario" data-i="'+si+'">删除场景</button></div>'
+     +'<div class="row3">'
+     +'<div class="fgroup" style="margin-top:0"><label>用例数</label>'+numInput('scenarios.'+si+'.caseCount',s.caseCount,'48')+'</div>'
+     +'<div class="fgroup" style="margin-top:0"><label>通过数</label>'+numInput('scenarios.'+si+'.passCount',s.passCount,'48')+'</div>'
+     +'<div class="fgroup" style="margin-top:0"><label>通过率（自动）</label><div class="hint" style="font-size:14px;color:#8fd3a8;margin:8px 0 0" data-calc="scenrate-'+si+'">'+(s.caseCount?pctStr(s.passCount||0,s.caseCount):'—')+'</div></div>'
+     +'</div>'
+     +'<div class="fgroup"><label>场景描述</label>'+textarea('scenarios.'+si+'.desc',s.desc,'用户在【XX】页面...，完成...，并验证...')+'</div>'
+     +'<div class="fgroup"><label>子场景明细</label>'
+     +'<div class="subhead"><span>子场景</span><span>验证内容</span><span>结果</span><span></span></div>'
+     +s.rows.map(function(r,ri){
+        return '<div class="subrow">'+input('scenarios.'+si+'.rows.'+ri+'.sub',r.sub,'子场景')
+          +input('scenarios.'+si+'.rows.'+ri+'.verify',r.verify,'验证内容')
+          +select('scenarios.'+si+'.rows.'+ri+'.result',r.result,RESULT_OPTS)
+          +'<button class="del" data-act="delSubRow" data-i="'+si+'" data-j="'+ri+'">✕</button></div>';
+      }).join('')
+     +'<button class="btn btn-sm" data-act="addSubRow" data-i="'+si+'">＋ 添加子场景</button>'
+     +'</div></div>';
+  });
+  h+='<button class="btn" data-act="addScenario" style="margin-top:4px">＋ 添加场景</button></div></div>';
+
+  /* ---- 3 测试结果摘要 ---- */
+  var sm=state.summary;
+  var rate=sm.total?pctStr(sm.pass||0,sm.total):'—';
+  h+='<div class="sec"><div class="sechead" data-toggle="1"><span class="num">3</span><span class="secname">测试结果摘要</span><span class="arrow">▼</span></div><div class="secbody">'
+   +'<div class="row4">'
+   +'<div class="fgroup"><label>总用例数</label>'+numInput('summary.total',sm.total,'169')+'</div>'
+   +'<div class="fgroup"><label>通过数</label>'+numInput('summary.pass',sm.pass,'169')+'</div>'
+   +'<div class="fgroup"><label>失败数</label>'+numInput('summary.fail',sm.fail,'0')+'</div>'
+   +'<div class="fgroup"><label>阻塞数</label>'+numInput('summary.block',sm.block,'0')+'</div>'
+   +'</div>'
+   +'<div class="fgroup"><label>通过率（自动）</label><div class="hint" style="font-size:16px;color:#8fd3a8;margin:4px 0 0" data-calc="summaryrate">'+rate+'</div></div>'
+   +'<div class="fgroup"><label>测试用例链接</label>'+input('summary.caseLink',sm.caseLink,'https://... （TAPD / 语雀 / 资料库等用例地址）')+'</div>'
+   +'<div class="fgroup"><label>测试用例附件（Excel）</label>'
+   +'<div class="attachBox">'
+   +(sm.attachment.name
+     ?'<div class="fname">📎 '+esc(sm.attachment.name)+(sm.attachment.dataUrl?'（已嵌入报告，可下载）':'（仅文件名，内容过大未嵌入）')+'</div><div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm btn-primary" data-act="fillAll">🪄 按用例一键填充报告</button><button class="btn btn-sm" data-act="statExcel">📊 重新统计</button><button class="btn btn-sm btn-danger" data-act="clearAttach">移除</button></div><div class="hint" style="margin-top:6px">一键填充 = 按 sheet 名生成「测试场景 / 模块明细」+ 摘要数据 + 失败用例生成「缺陷分析」</div>'
+     :'<div style="display:flex;gap:8px;align-items:center"><button class="btn btn-sm" data-act="pickExcel">⬆ 上传 Excel 用例文件</button><span class="hint" style="margin:0">支持 .xlsx / .xls，上传后可一键统计用例执行情况与模块明细</span></div>')
+   +'</div>'
+   +'<div class="statbar" id="statBar"></div>'
+   +'</div>'
+   +'<div class="fgroup"><label>各模块通过率明细<span class="autoBadge">通过率自动计算，合计自动汇总</span></label>'
+   +'<div class="modhead"><span>模块</span><span>用例数</span><span>通过</span><span>失败</span><span>通过率</span><span></span></div>'
+   +state.modules.map(function(m,i){
+      return '<div class="modrow">'+input('modules.'+i+'.name',m.name,'模块名称')
+        +numInput('modules.'+i+'.total',m.total,'48')+numInput('modules.'+i+'.pass',m.pass,'48')+numInput('modules.'+i+'.fail',m.fail,'0')
+        +'<div class="rate" data-calc="modrate-'+i+'">'+(m.total?pctStr(m.pass||0,m.total):'—')+'</div>'
+        +'<button class="del" data-act="delModule" data-i="'+i+'">✕</button></div>';
+    }).join('')
+   +'<button class="btn btn-sm" data-act="addModule">＋ 添加模块</button></div>'
+   +'</div></div>';
+
+  /* ---- 4 缺陷分析 ---- */
+  var d=state.defects;
+  h+='<div class="sec"><div class="sechead" data-toggle="1"><span class="num">4</span><span class="secname">缺陷分析</span><span class="arrow">▼</span></div><div class="secbody">'
+   +'<div style="display:flex;gap:8px;margin:8px 0 2px;flex-wrap:wrap"><button class="btn btn-sm btn-primary" data-act="applyBugs">🪄 按缺陷列表重新统计</button><button class="btn btn-sm" data-act="genDefects">🪄 按上传用例生成（fail→问题/遗留）</button></div>'
+   +'<div class="hint" style="margin:2px 0 6px">上传缺陷 Excel 后会自动按列表统计下列数据：总数 / 已关闭 / 转需求 / 挂起 / 待解决、4.1 优先级分布（按严重程度映射 P0-P2）、4.2 主要问题（P0 级）、4.3 遗留问题。统计后可手动微调。</div>'
+   +'<div class="row4"><div class="fgroup"><label>缺陷总数</label>'+numInput('defects.total',d.total,'48')+'</div>'
+   +'<div class="fgroup"><label>已关闭</label>'+numInput('defects.closed',d.closed,'47')+'</div>'
+   +'<div class="fgroup"><label>转需求</label>'+numInput('defects.toReq',d.toReq,'1')+'</div>'
+   +'<div class="fgroup"><label>挂起</label>'+numInput('defects.hold',d.hold,'1')+'</div></div>'
+   +'<div class="hint" data-calc="defectstat">处理中/待解决 = 总数 − 已关闭 − 转需求 − 挂起 = <b style="color:#ffc97a">'+Math.max(0,(d.total||0)-(d.closed||0)-(d.toReq||0)-(d.hold||0))+'</b>　关闭率 = <b style="color:#8fd3a8">'+(d.total?pctStr(d.closed||0,d.total):'—')+'</b></div>'
+   +'<div class="fgroup"><label>缺陷按优先级分布</label>'
+   +'<div class="prihead"><span>优先级</span><span>数量</span><span>已关闭</span><span>转需求</span><span>挂起</span><span>占比</span><span></span></div>'
+   +d.priority.map(function(p,i){
+      return '<div class="prirow">'+input('defects.priority.'+i+'.level',p.level,'P0 - 致命')
+        +numInput('defects.priority.'+i+'.count',p.count,'9')+numInput('defects.priority.'+i+'.closed',p.closed,'8')+numInput('defects.priority.'+i+'.toReq',p.toReq,'1')+numInput('defects.priority.'+i+'.hold',p.hold,'1')
+        +'<div class="rate" data-calc="prirate-'+i+'">'+(p.count&&d.priority.reduce(function(a,x){return a+(Number(x.count)||0);},0)?pctStr(p.count,d.priority.reduce(function(a,x){return a+(Number(x.count)||0);},0)):'—')+'</div>'
+        +'<button class="del" data-act="delPriority" data-i="'+i+'">✕</button></div>';
+    }).join('')
+   +'<button class="btn btn-sm" data-act="addPriority">＋ 添加优先级</button></div>'
+   +'<div class="fgroup"><label>遗留问题（未解决及风险评估）</label>'
+   +d.remainings.map(function(r,i){
+      return '<div class="blkrow"><div class="blkrow-top">'
+        +select('defects.remainings.'+i+'.priority',r.priority,['P0','P1','P2'])
+        +select('defects.remainings.'+i+'.status',r.status,['处理中','待解决','转需求','挂起','延期修复'])
+        +'<button class="del" data-act="delRemaining" data-i="'+i+'">✕</button></div>'
+        +'<div class="blkrow-body">'
+        +input('defects.remainings.'+i+'.desc',r.desc,'问题描述')
+        +textarea('defects.remainings.'+i+'.risk',r.risk,'风险评估（如：低 — 不阻塞发布）')
+        +'</div></div>';
+    }).join('')
+   +'<button class="btn btn-sm" data-act="addRemaining">＋ 添加遗留问题</button></div>'
+   +'<div class="fgroup"><label>主要问题（最严重的 Bug 及影响）</label>'
+   +d.majors.map(function(m,i){
+      return '<div class="blkrow"><div class="blkrow-top">'
+        +select('defects.majors.'+i+'.priority',m.priority,['P0','P1','P2'])
+        +input('defects.majors.'+i+'.status',m.status,'状态')
+        +'<button class="del" data-act="delMajor" data-i="'+i+'">✕</button></div>'
+        +'<div class="blkrow-body">'
+        +input('defects.majors.'+i+'.issue',m.issue,'问题描述')
+        +textarea('defects.majors.'+i+'.impact',m.impact,'影响')
+        +'</div></div>';
+    }).join('')
+   +'<button class="btn btn-sm" data-act="addMajor">＋ 添加主要问题</button></div>'
+   +'<div class="fgroup"><label>缺陷列表<span class="autoBadge">标题 / 严重程度 / 状态</span></label>'
+   +'<div class="attachBox" style="margin-bottom:8px">'
+   +(d.bugFile.name
+     ?'<div class="fname">📎 '+esc(d.bugFile.name)+'</div><div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-sm" data-act="reparseBugs">🔄 重新解析</button><button class="btn btn-sm" data-act="applyBugs">🪄 按缺陷表填充统计与问题</button><button class="btn btn-sm btn-danger" data-act="clearBugs">移除</button></div>'
+     :'<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn btn-sm" data-act="pickBugExcel">⬆ 上传缺陷 Excel（标题/严重程度/状态）</button><span class="hint" style="margin:0">支持 .xls / .xlsx，如「产品应用中心-缺陷」导出表</span></div>')
+   +'</div></div>'
+   +'<div class="fgroup"><label>缺陷明细<span class="autoBadge">可手动增删，上传后自动填充</span></label>'
+   +'<div class="dynhead" style="padding-right:34px"><span style="flex:3">标题</span><span style="flex:1">严重程度</span><span style="flex:1">状态</span></div>'
+   +d.bugList.map(function(b,i){
+      return '<div class="dynrow">'
+        +'<input style="flex:3" data-path="defects.bugList.'+i+'.title" value="'+esc(b.title)+'" placeholder="缺陷标题">'
+        +'<input style="flex:1" data-path="defects.bugList.'+i+'.severity" value="'+esc(b.severity)+'" placeholder="严重程度">'
+        +'<input style="flex:1" data-path="defects.bugList.'+i+'.status" value="'+esc(b.status)+'" placeholder="状态">'
+        +'<button class="del" data-act="delBug" data-i="'+i+'">✕</button></div>';
+    }).join('')
+   +'<button class="btn btn-sm" data-act="addBug">＋ 添加缺陷</button></div>'
+   +'</div></div>';
+
+  /* ---- 5 测试结论 ---- */
+  var c=state.conclusion;
+  h+='<div class="sec"><div class="sechead" data-toggle="1"><span class="num">5</span><span class="secname">测试结论</span><span class="arrow">▼</span></div><div class="secbody">'
+   +'<div class="fgroup"><label>结论</label>'+select('conclusion.result',c.result,['通过','有条件通过','不通过'])+'</div>'
+   +'<div class="fgroup"><label>结论说明<span class="autoBadge">每行一条，报告中逐条列出</span></label>'+textarea('conclusion.notes',c.notes,'全部 169 条用例通过，通过率 100%\nP0 缺陷 8/9 已关闭，剩余 1 个转二期需求\n核心业务流程均达到发布标准')+'</div>'
+   +'<div class="fgroup"><label>风险说明</label>'
+   +c.risks.map(function(r,i){
+      return '<div class="riskrow">'
+        +'<div class="riskrow-top">'
+        +'<div><span class="flab">风险项</span>'+input('conclusion.risks.'+i+'.item',r.item,'如：大批量并发场景')+'</div>'
+        +'<div><span class="flab">风险等级</span>'+select('conclusion.risks.'+i+'.level',r.level,RISK_OPTS)+'</div>'
+        +'<button class="del" data-act="delRisk" data-i="'+i+'" title="删除该风险">✕</button>'
+        +'</div>'
+        +'<div class="riskrow-bottom"><span class="flab">说明</span>'+input('conclusion.risks.'+i+'.desc',r.desc,'风险的具体说明与建议')+'</div>'
+        +'</div>';
+    }).join('')
+   +'<button class="btn btn-sm" data-act="addRisk">＋ 添加风险</button></div>'
+   +'<div class="fgroup"><label>上线建议<span class="autoBadge">每行一条</span></label>'+textarea('conclusion.suggestions',c.suggestions,'建议发布，缺陷修复率 98.4%\nP0 转需求项纳入二期迭代\n灰度阶段关注批量查询性能')+'</div>'
+   +'</div></div>';
+
+  $('#formRoot').innerHTML=h;
+  panel.scrollTop=keepScroll;
+}
+
+/* ================= 报告生成（现代 Web 风格，参考样张重构） ================= */
+var RESULT_TAG={'通过':'tag-pass','失败':'tag-fail','阻塞':'tag-pending','未执行':'tag-na'};
+var TAG_COLOR={'tag-pass':'#276749','tag-fail':'#c53030','tag-pending':'#c05621','tag-na':'#4a5568','tag-p0':'#9b2c2c','tag-p1':'#c53030','tag-p2':'#c05621','tag-p3':'#b7791f','tag-low':'#276749','tag-mid':'#c05621','tag-high':'#c53030'};
+function valOr(v,ph){ return (v===''||v==null)?'<span class="empty">'+(ph||'待补充')+'</span>':esc(v); }
+/* 标签：Web 用 pill 样式；Word 用彩色加粗文本（Word 不支持背景胶囊） */
+function tagHtml(cls,text,fe){ return fe?'<span style="color:'+(TAG_COLOR[cls]||'#2d3748')+';font-weight:bold;">'+esc(text)+'</span>':'<span class="tag '+cls+'">'+esc(text)+'</span>'; }
+function resultTag(r,fe){ return tagHtml(RESULT_TAG[r]||'tag-na',r||'—',fe); }
+function priTag(level,fe){ var mm=String(level||'').match(/P([0-3])/); return tagHtml(mm?'tag-p'+mm[1]:'tag-na',level||'—',fe); }
+function sevTag(sev,fe){ var s=String(sev||''); var cls=/致命|严重/.test(s)?'tag-p0':(/一般/.test(s)?'tag-p2':(/轻微|提示|建议/.test(s)?'tag-p3':'tag-na')); return tagHtml(cls,s||'—',fe); }
+function bugStatusTag(st,fe){ var s=String(st||''); var cls=/已关闭|已解决|关闭/.test(s)?'tag-pass':(/挂起/.test(s)?'tag-pending':(/重新打开/.test(s)?'tag-fail':(/新|待|处理中|延期/.test(s)?'tag-pending':'tag-na'))); return tagHtml(cls,s||'—',fe); }
+function riskTag(level,fe){ return tagHtml({'低':'tag-low','中':'tag-mid','高':'tag-high'}[level]||'tag-na',level||'—',fe); }
+/* 通过率：Web 进度条；Word 纯文本 */
+function barCell(p,fe){ if(fe) return '<span style="font-weight:bold;color:#2b6cb0;">'+p+'%</span>'; return '<span class="barwrap"><span class="barfill" style="width:'+Math.max(0,Math.min(100,p))+'%"></span></span><span class="rtext">'+p+'%</span>'; }
+function linkOr(url,ph){ if(!url) return '<span class="empty">'+(ph||'待补充')+'</span>'; return '<a href="'+esc(url)+'" target="_blank">'+esc(url)+'</a>'; }
+function h3Html(t,fe){ return fe?'<h3 style="font-size:12pt;color:#2b6cb0;font-weight:bold;margin:12pt 0 6pt;">'+esc(t)+'</h3>':'<h3>'+esc(t)+'</h3>'; }
+/* 章节：Web 白底圆角卡片（带序号圆圈）；Word 简洁标题分隔 */
+function secHtml(num,title,id,fe,pb){
+  if(fe) return '<div style="margin-bottom:10pt;"><h2 style="font-size:14pt;color:#1a365d;font-weight:bold;margin:14pt 0 8pt;padding-bottom:5pt;border-bottom:1.5pt solid #2b6cb0;">'+num+'. '+esc(title)+'</h2>';
+  return '<div class="rp-sec'+(pb?' '+pb:'')+'" id="'+id+'"><h2><span class="n">'+num+'</span>'+esc(title)+'</h2>';
+}
+/* 统计卡片行：Web 网格；Word 表格 */
+function dashRow(cards,fe){
+  if(!fe) return '<div class="rp-dash">'+cards.map(function(c){ return '<div class="sc '+c.cls+'"><div class="nb">'+c.num+'</div><div class="lb">'+esc(c.label)+'</div></div>'; }).join('')+'</div>';
+  var colors={total:'#2b6cb0',pass:'#38a169',fail:'#e53e3e',pending:'#dd6b20',hold:'#805ad5'};
+  var t='<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;margin:6pt 0 8pt;"><tr>';
+  cards.forEach(function(c){
+    t+='<td align="center" style="border:0.75pt solid #cbd5e0;background:#f7fafc;padding:9pt 4pt;"><div style="font-size:18pt;font-weight:bold;color:'+(colors[c.cls]||'#2d3748')+';">'+c.num+'</div><div style="font-size:9pt;color:#718096;">'+esc(c.label)+'</div></td>';
+  });
+  return t+'</tr></table>';
+}
+/* 提示条 */
+function calloutBox(inner,fe){
+  if(!fe) return '<div class="callout">'+inner+'</div>';
+  return '<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;margin:6pt 0;"><tr><td style="border:0.75pt solid #bee3f8;border-left:3pt solid #2b6cb0;background:#ebf8ff;padding:8pt 10pt;font-size:10.5pt;">'+inner+'</td></tr></table>';
+}
+/* 覆盖项卡片（标题+状态标签+参考说明+正文），参考样张 cov-item */
+function covBox(o,fe){
+  if(!fe){
+    return '<div class="cov'+(o.hasBug?' has-bug':'')+'"><div class="cov-head"><span class="cov-title">'+esc(o.title)+'</span>'+(o.tag||'')+'</div>'
+      +(o.ref?'<div class="cov-ref">'+esc(o.ref)+'</div>':'')
+      +(o.bug?'<div class="cov-bug">'+o.bug+'</div>':'')
+      +(o.body?'<div class="cov-body">'+o.body+'</div>':'')+'</div>';
+  }
+  return '<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;margin:0 0 6pt;"><tr><td style="border:0.75pt solid #e2e8f0;border-left:3pt solid '+(o.hasBug?'#dd6b20':'#2b6cb0')+';background:#f7fafc;padding:8pt 10pt;">'
+    +'<div style="margin-bottom:2pt;"><span style="font-weight:bold;color:#1a365d;">'+esc(o.title)+'</span>　'+(o.tag||'')+'</div>'
+    +(o.ref?'<div style="font-size:9pt;color:#718096;">'+esc(o.ref)+'</div>':'')
+    +(o.bug?'<div style="font-size:9pt;color:#c05621;">'+o.bug+'</div>':'')
+    +(o.body||'')+'</td></tr></table>';
+}
+/* 结论框：通过=绿 / 有条件通过=橙 / 不通过=红 */
+function conclBox(cls,verdict,paras,fe){
+  var vc={pass:'#276749',cond:'#c05621',fail:'#c53030'}[cls]||'#276749';
+  var vicon={pass:'✓ ',cond:'◐ ',fail:'✗ '}[cls]||'';
+  var vtxt=vicon+esc(verdict);
+  if(!fe) return '<div class="concl '+cls+'"><div class="verdict">'+vtxt+'</div>'+paras.map(function(p){return '<p>'+p+'</p>';}).join('')+'</div>';
+  return '<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;margin:6pt 0;"><tr><td style="border:1.5pt solid '+vc+';background:'+(cls==='pass'?'#f0fff4':(cls==='cond'?'#fffaf0':'#fff5f5'))+';padding:11pt 13pt;"><div style="font-size:14pt;font-weight:bold;color:'+vc+';margin-bottom:5pt;">'+vtxt+'</div>'+paras.map(function(p){return '<p style="margin:0 0 4pt;">'+p+'</p>';}).join('')+'</td></tr></table>';
+}
+/* 风险/遗留问题卡片：head 由调用方预组合（已转义或含标签 HTML），此处不再转义 */
+function riskBox(head,paras,fe){
+  if(!fe) return '<div class="risk"><div class="risk-head">'+head+'</div>'+paras.map(function(p){return '<p>'+p+'</p>';}).join('')+'</div>';
+  return '<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;margin:0 0 6pt;"><tr><td style="border:0.75pt solid #fbd38d;background:#fffaf0;padding:8pt 10pt;"><div style="font-weight:bold;color:#c05621;margin-bottom:3pt;">'+head+'</div>'+paras.map(function(p){return '<p style="margin:0 0 4pt;">'+p+'</p>';}).join('')+'</td></tr></table>';
+}
+function periodText(o){
+  if(!o.periodStart&&!o.periodEnd) return '';
+  var wd=workDays(o.periodStart,o.periodEnd);
+  return esc(o.periodStart||'……')+' 至 '+esc(o.periodEnd||'……')+(wd!=null?'（共 '+wd+' 个工作日，不含周末）':'');
+}
+/* 封面：Web 渐变卡片；Word 深蓝底表格单元格 */
+function coverHtml(m,o,fe){
+  var title='【'+(m.project||'XXX 项目')+'】测试报告';
+  var sub=[m.reportVersion?'版本 '+esc(m.reportVersion):'',m.reporter?'编制：'+esc(m.reporter):'',m.date?'报告日期：'+esc(m.date):''].filter(Boolean).join('　｜　');
+  var metas=[];
+  if(o.testVersion) metas.push(['测试版本',o.testVersion]);
+  if(o.periodStart||o.periodEnd) metas.push(['测试周期',(o.periodStart||'……')+' 至 '+(o.periodEnd||'……')]);
+  if(o.tester) metas.push(['测试人员',o.tester]);
+  if(m.date) metas.push(['报告日期',m.date]);
+  if(!fe){
+    return '<div class="rp-cover"><div class="rp-label">SOFTWARE TEST REPORT</div><h1>'+esc(title)+'</h1>'
+      +(sub?'<div class="rp-sub">'+sub+'</div>':'')
+      +(metas.length?'<div class="rp-meta">'+metas.map(function(x){return '<div class="mi"><div class="mk">'+esc(x[0])+'</div><div class="mv">'+esc(x[1])+'</div></div>';}).join('')+'</div>':'')
+      +'</div>';
+  }
+  var metaLine=metas.map(function(x){return esc(x[0])+'：'+esc(x[1]);}).join('　｜　');
+  return '<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%;margin:0 0 10pt;"><tr><td bgcolor="#1a365d" style="padding:22pt 18pt;color:#ffffff;">'
+    +'<div style="font-size:9pt;color:#90cdf4;letter-spacing:2pt;margin-bottom:6pt;">SOFTWARE TEST REPORT</div>'
+    +'<div style="font-size:19pt;font-weight:bold;margin-bottom:5pt;">'+esc(title)+'</div>'
+    +(sub?'<div style="font-size:10.5pt;color:#bee3f8;margin-bottom:5pt;">'+sub+'</div>':'')
+    +(metaLine?'<div style="font-size:9.5pt;color:#bee3f8;line-height:1.7;">'+metaLine+'</div>':'')
+    +'</td></tr></table>';
+}
+
+/* P0 占比体检：超 20% 时在报告里警示并列出 P0 清单（与「说明与覆盖自检」sheet 同口径）。
+   只提示不阻断——有的批次全是关键写路径，硬拦会逼人乱降档。 */
+function p0Info(){
+  if(!excelStats||!excelStats.sheets) return null;
+  var all=[];
+  excelStats.sheets.forEach(function(s){ (s.cases||[]).forEach(function(c){ all.push(c); }); });
+  if(!all.length) return null;
+  /* 阈值与后端 core/generator/priority_ratio 默认一致（30%）。20% 会让几乎每批
+     都报警示——人工金标准样本自身 P0 就占 37.5%，警示一多就没人看了。 */
+  var lim=(state.meta&&state.meta.p0Limit)||0.3;
+  var p0=all.filter(function(c){ return /P0|高/.test(String(c.priority||'')); });
+  var ratio=p0.length/all.length;
+  return {total:all.length,p0:p0.length,ratio:ratio,limit:lim,over:ratio>lim,
+          titles:p0.slice(0,30).map(function(c){ return c.title||''; })};
+}
+
+function buildReport(forExport){
+  var m=state.meta,o=state.overview,sm=state.summary,d=state.defects,c=state.conclusion;
+  var fe=!!forExport;
+  var pb=fe?'':'rp-pagebreak';   /* Word 导出不加强制分页，避免大片空白 */
+  var h='<div class="rp">';
+  /* ---- 封面 ---- */
+  h+=coverHtml(m,o,fe);
+  /* ---- 锚点导航（仅 Web 预览/导出） ---- */
+  if(!fe){
+    h+='<div class="rp-nav">'
+      +'<a href="#rp-sec1">1. 测试概述</a><a href="#rp-sec2">2. 测试场景</a><a href="#rp-sec3">3. 测试结果摘要</a>'
+      +'<a href="#rp-sec4">4. 缺陷分析</a><a href="#rp-sec5">5. 测试结论</a></div>';
+  }
+  /* ============ 1 测试概述 ============ */
+  h+=secHtml(1,'测试概述','rp-sec1',fe,'');
+  var p0c=p0Info();
+  if(p0c&&p0c.over){
+    h+=calloutBox('⚠️ <b>P0 用例占比 '+pctStr(p0c.p0,p0c.total)+'</b>，超过 '+Math.round(p0c.limit*100)
+      +'% 阈值。P0 是核心主流程/阻塞级用例，占比过高等于没有优先级，请复核是否该降为 P1。<br>'
+      +'<b>P0 清单（'+p0c.p0+' 条，最多列 30 条）</b>：'+p0c.titles.map(function(t){return esc(t);}).join('；'),fe);
+  }
+  h+=h3Html('1.1 项目基本信息',fe)+'<table>';
+  h+='<tr><td class="k">项目名称</td><td>'+valOr(m.project)+'</td></tr>';
+  h+='<tr><td class="k">测试版本</td><td>'+valOr(o.testVersion)+'</td></tr>';
+  h+='<tr><td class="k">测试周期</td><td>'+(periodText(o)||'<span class="empty">待补充</span>')+'</td></tr>';
+  h+='<tr><td class="k">测试人员</td><td>'+valOr(o.tester)+'</td></tr>';
+  if(o.members) h+='<tr><td class="k">项目人员</td><td>'+esc(o.members)+'</td></tr>';
+  var envs=o.env.filter(function(e){return e.name||e.url;});
+  if(envs.length){
+    h+='<tr><td class="k">测试环境</td><td>'+envs.map(function(e){ return esc(e.name||'')+(e.url?'：'+linkOr(e.url):''); }).join('<br>')+'</td></tr>';
+  }
+  if(o.docs) h+='<tr><td class="k">参考文档</td><td>'+esc(o.docs)+'</td></tr>';
+  h+='</table>';
+  h+=h3Html('1.2 测试范围',fe);
+  var scopeLines=String(o.scope||'').split('\n').map(function(s){return s.trim();}).filter(Boolean);
+  if(scopeLines.length){
+    scopeLines.forEach(function(ln){
+      var bold=/^[一二三四五六七八九十]+、/.test(ln);
+      h+=fe?('<p style="margin:0 0 6pt;'+(bold?'font-weight:bold;color:#1a365d;':'')+'">'+esc(ln)+'</p>')
+          :('<p'+(bold?' style="font-weight:600;color:#1a365d"':'')+'>'+esc(ln)+'</p>');
+    });
+  } else h+='<p class="empty">待补充</p>';
+  h+='</div>';
+
+  /* ============ 2 测试场景 ============ */
+  var scs=state.scenarios.filter(function(s){return s.name||s.desc||s.rows.some(function(r){return r.sub||r.verify;});});
+  var sumCases=scs.reduce(function(a,s){return a+(Number(s.caseCount)||0);},0);
+  var sumPass=scs.reduce(function(a,s){return a+(Number(s.passCount)||0);},0);
+  h+=secHtml(2,'测试场景','rp-sec2',fe,pb);
+  if(scs.length){
+    h+=calloutBox('共覆盖 <b>'+scs.length+'</b> 个测试模块、<b>'+sumCases+'</b> 条测试用例'+(sumCases?'，通过 <b>'+sumPass+'</b> 条，通过率 <b>'+pctStr(sumPass,sumCases)+'</b>':'')+'。',fe);
+    scs.forEach(function(s){
+      var idx=state.scenarios.indexOf(s);
+      var cc=Number(s.caseCount)||0,pc=Number(s.passCount)||0;
+      var hasFail=cc>0&&pc<cc;
+      var rows=s.rows.filter(function(r){return r.sub||r.verify;});
+      var body;
+      if(rows.length){
+        body='<table><tr><th style="width:150px">子场景</th><th>验证内容</th><th style="width:80px">结果</th></tr>';
+        rows.forEach(function(r){ body+='<tr><td>'+esc(r.sub)+'</td><td>'+esc(r.verify)+'</td><td>'+resultTag(r.result,fe)+'</td></tr>'; });
+        body+='</table>';
+      } else body='<p class="empty">（子场景明细待补充）</p>';
+      h+=covBox({title:'场景'+cnIdx(idx)+'：'+(s.name||'未命名场景'),
+        tag:cc?tagHtml(hasFail?'tag-fail':'tag-pass','通过率 '+pctStr(pc,cc),fe):'',
+        ref:s.desc||'',body:body},fe);
+    });
+  } else h+='<p class="empty">待补充</p>';
+  h+='</div>';
+
+  /* ============ 3 测试结果摘要 ============ */
+  var T=Number(sm.total)||0,P=Number(sm.pass)||0,F=Number(sm.fail)||0,B=Number(sm.block)||0;
+  h+=secHtml(3,'测试结果摘要','rp-sec3',fe,pb);
+  h+=dashRow([
+    {cls:'total',num:T||'—',label:'总用例数'},
+    {cls:'pass',num:P||'—',label:'通过数'},
+    {cls:'fail',num:F||'—',label:'失败数'},
+    {cls:'pending',num:B||'—',label:'阻塞数'},
+    {cls:'total',num:T?pctStr(P,T):'—',label:'通过率'}
+  ],fe);
+  var caseParts=[];
+  if(sm.caseLink) caseParts.push(linkOr(sm.caseLink));
+  if(sm.attachment.name) caseParts.push('用例附件：'+(sm.attachment.dataUrl&&!fe?'<a href="'+sm.attachment.dataUrl+'" download="'+esc(sm.attachment.name)+'">📎 '+esc(sm.attachment.name)+'</a>':'📎 '+esc(sm.attachment.name)));
+  if(caseParts.length) h+='<p>'+caseParts.join('<br>')+'</p>';
+  var mods=state.modules.filter(function(x){return x.name;});
+  if(mods.length){
+    var mt=mods.reduce(function(a,x){return a+(Number(x.total)||0);},0);
+    var mp=mods.reduce(function(a,x){return a+(Number(x.pass)||0);},0);
+    var mf=mods.reduce(function(a,x){return a+(Number(x.fail)||0);},0);
+    h+=h3Html('各模块通过率明细',fe)+'<table><tr><th>模块</th><th style="width:76px">用例数</th><th style="width:66px">通过</th><th style="width:66px">失败</th><th style="width:170px">通过率</th></tr>';
+    mods.forEach(function(x){
+      var tt=Number(x.total)||0;
+      h+='<tr><td>'+esc(x.name)+'</td><td>'+(x.total===''||x.total==null?'—':esc(x.total))+'</td><td>'+(x.pass===''||x.pass==null?'—':esc(x.pass))+'</td><td>'+(x.fail===''||x.fail==null?'—':esc(x.fail))+'</td><td>'+(tt?barCell(pct(Number(x.pass)||0,tt),fe):'—')+'</td></tr>';
+    });
+    h+='<tr class="total-row"><td>合计</td><td>'+mt+'</td><td>'+mp+'</td><td>'+mf+'</td><td>'+(mt?barCell(pct(mp,mt),fe):'—')+'</td></tr></table>';
+  }
+  h+='</div>';
+
+  /* ============ 4 缺陷分析 ============ */
+  var DT=Number(d.total)||0,DC=Number(d.closed)||0,DR=Number(d.toReq)||0,DH=Number(d.hold)||0;
+  var DP=Math.max(0,DT-DC-DR-DH);
+  h+=secHtml(4,'缺陷分析','rp-sec4',fe,pb);
+  h+=dashRow([
+    {cls:'total',num:DT||'—',label:'缺陷总数'},
+    {cls:'pass',num:DT?DC:'—',label:'已关闭'},
+    {cls:'pending',num:DR||0,label:'转需求'},
+    {cls:'hold',num:DH||0,label:'挂起'},
+    {cls:'fail',num:DT?DP:'—',label:'待解决'}
+  ],fe);
+  if(DT) h+=calloutBox('缺陷关闭率 <b>'+pctStr(DC,DT)+'</b>，处理中 / 待解决 <b>'+DP+'</b> 个'+(DH?'，挂起 <b>'+DH+'</b> 个':'')+(d.bugFile.name?'，缺陷明细见 4.4 缺陷列表':'')+'。',fe);
+  /* 4.1 优先级分布（数据来自缺陷列表时自动汇总） */
+  var pris=d.priority.filter(function(p){return p.count!==''&&p.count!=null;});
+  if(pris.length){
+    var psum=pris.reduce(function(a,p){return a+(Number(p.count)||0);},0);
+    var pcnt=0,pr=0,ph=0,pp=0;
+    pris.forEach(function(p){var n=Number(p.count)||0;pcnt+=Number(p.closed)||0;pr+=Number(p.toReq)||0;ph+=Number(p.hold)||0;pp+=Math.max(0,n-(Number(p.closed)||0)-(Number(p.toReq)||0)-(Number(p.hold)||0));});
+    h+=h3Html('4.1 缺陷按优先级分布',fe)+'<table><tr><th>优先级</th><th style="width:58px">数量</th><th style="width:58px">占比</th><th style="width:62px">已关闭</th><th style="width:62px">转需求</th><th style="width:62px">挂起</th><th style="width:62px">待解决</th></tr>';
+    pris.forEach(function(p){
+      var n=Number(p.count)||0,c=Number(p.closed)||0,t=Number(p.toReq)||0,hd=Number(p.hold)||0;
+      h+='<tr><td>'+priTag(p.level,fe)+'</td><td>'+n+'</td><td>'+pctStr(n,psum)+'</td><td>'+c+'</td><td>'+t+'</td><td>'+hd+'</td><td>'+Math.max(0,n-c-t-hd)+'</td></tr>';
+    });
+    h+='<tr class="total-row"><td>合计</td><td>'+psum+'</td><td>100%</td><td>'+pcnt+'</td><td>'+pr+'</td><td>'+ph+'</td><td>'+Math.max(0,psum-pcnt-pr-ph)+'</td></tr></table>';
+    if(d.bugList.filter(function(b){return b.title;}).length) h+='<p style="font-size:13px;color:#718096;margin-top:-4px">数据来源：缺陷列表（共 '+d.bugList.filter(function(b){return b.title;}).length+' 条，按严重程度映射到优先级后汇总）</p>';
+  }
+  /* 4.2 主要问题（仅 P0） */
+  var majs=d.majors.filter(function(x){return x.issue;});
+  h+=h3Html('4.2 主要问题（P0 级）',fe);
+  if(majs.length){
+    h+='<table><tr><th style="width:38px">#</th><th style="width:64px">优先级</th><th>问题描述</th><th style="width:190px">影响</th><th style="width:86px">状态</th></tr>';
+    majs.forEach(function(x,i){ h+='<tr><td>'+(i+1)+'</td><td>'+priTag(x.priority,fe)+'</td><td>'+esc(x.issue)+'</td><td>'+esc(x.impact)+'</td><td>'+esc(x.status)+'</td></tr>'; });
+    h+='</table>';
+  } else h+='<p class="empty">无 P0 级主要问题</p>';
+  /* 4.3 遗留问题（风险卡片式，参考样张未解决缺陷说明） */
+  var rems=d.remainings.filter(function(r){return r.desc;});
+  h+=h3Html('4.3 遗留问题',fe);
+  if(rems.length){
+    rems.forEach(function(r){ h+=riskBox('['+esc(r.priority)+'] ['+esc(r.status)+'] '+esc(r.desc),['<b>风险评估：</b>'+esc(r.risk||'待评估')],fe); });
+  } else h+='<p class="empty">无遗留问题</p>';
+  /* 4.4 缺陷列表（参考样张缺陷明细表：编号/标题/严重程度/状态） */
+  var bugList=d.bugList.filter(function(b){return b.title;});
+  h+=h3Html('4.4 缺陷列表',fe);
+  if(bugList.length){
+    h+='<table><tr><th style="width:36px">#</th><th>缺陷标题</th><th style="width:84px">严重程度</th><th style="width:84px">状态</th></tr>';
+    bugList.forEach(function(b,i){ h+='<tr><td>'+(i+1)+'</td><td>'+esc(b.title)+'</td><td>'+sevTag(b.severity,fe)+'</td><td>'+bugStatusTag(b.status,fe)+'</td></tr>'; });
+    h+='</table>';
+    if(d.bugFile.name) h+='<p style="font-size:13px;color:#718096;margin-top:-4px">缺陷来源：📎 '+esc(d.bugFile.name)+'</p>';
+  } else h+='<p class="empty">待补充（可在左侧「缺陷列表」上传缺陷 Excel 自动填充）</p>';
+  h+='</div>';
+
+  /* ============ 5 测试结论 ============ */
+  var badgeCls={'通过':'pass','有条件通过':'cond','不通过':'fail'}[c.result]||'pass';
+  h+=secHtml(5,'测试结论','rp-sec5',fe,pb);
+  var verdictTxt={'通过':'通过 — 需求验证全部通过，达到上线标准','有条件通过':'有条件通过 — 遗留问题修复后建议上线','不通过':'不通过 — 存在阻塞性问题，不建议上线'}[c.result]||(c.result||'待补充');
+  var notes=String(c.notes||'').split('\n').map(function(s){return s.trim();}).filter(Boolean);
+  h+=conclBox(badgeCls,verdictTxt,notes.length?notes.map(function(n){return esc(n);}):['<span class="empty">待补充</span>'],fe);
+  /* 5.1 风险说明 */
+  var risks=c.risks.filter(function(r){return r.item||r.desc;});
+  h+=h3Html('5.1 风险说明',fe);
+  if(risks.length){
+    risks.forEach(function(r){ h+=riskBox(esc(r.item||'风险项')+'　'+riskTag(r.level,fe),[esc(r.desc||'待补充')],fe); });
+  } else h+='<p class="empty">无</p>';
+  /* 5.2 上线建议 */
+  var sugg=String(c.suggestions||'').split('\n').map(function(s){return s.trim();}).filter(Boolean);
+  if(sugg.length){ h+=h3Html('5.2 上线建议',fe)+(fe?'<ul>':'<ul class="info">')+sugg.map(function(s){return '<li>'+esc(s)+'</li>';}).join('')+'</ul>'; }
+  h+='</div>';
+
+  /* ---- 页脚 ---- */
+  var footTxt='报告生成日期：'+(m.date?esc(m.date):'____-__-__')+'　｜　版本：'+(m.reportVersion?esc(m.reportVersion):'V1.0')+'　｜　编制：'+(m.reporter?esc(m.reporter):'______');
+  h+=fe?('<div style="margin-top:14pt;border-top:0.75pt solid #e2e8f0;padding-top:8pt;font-size:9pt;color:#718096;text-align:center;">'+footTxt+'<br>本报告由测试报告生成平台生成 · 仅供项目内部使用，请勿外传</div>')
+      :('<div class="rp-footer">'+footTxt+'<br><span style="opacity:.85">本报告由测试报告生成平台生成 · 仅供项目内部使用，请勿外传</span></div>');
+  h+='</div>';
+  return h;
+}
+
+function refreshPreview(){
+  $('#reportView').innerHTML=buildReport(false);
+}
+
+/* ================= 导出 ================= */
+function docShell(body,extraCss){
+  return '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n<meta charset="UTF-8">\n'
+   +'<meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+   +'<title>'+esc(state.meta.project||'测试报告')+' - 测试报告</title>\n'
+   +'<style>\nbody{margin:0;background:#e2e8f0;}\n.paper{max-width:1020px;margin:0 auto;padding:22px 14px;}\n@media print{body{background:#fff}.paper{max-width:none;padding:0}}\n'
+   +REPORT_CSS+'\n'+(extraCss||'')+'\n</style>\n</head>\n<body>\n<div class="paper">'+body+'</div>\n</body>\n</html>';
+}
+
+function downloadFile(content,filename,mime){
+  var blob=new Blob(['\ufeff'+content],{type:mime+';charset=utf-8'});
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(blob); a.download=filename;
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); },800);
+}
+function exportHTML(){
+  downloadFile(docShell(buildReport(false)),'【'+safeName(state.meta.project||'测试报告')+'】测试报告.html','text/html');
+  toast('✅ HTML 报告已导出');
+}
+function exportWord(){
+  var body=buildReport(true);   /* Word 专用渲染：表格+内联样式，无渐变/flex/grid */
+  var wordCss=[
+    '@page{size:21cm 29.7cm;margin:2cm 1.8cm;}',
+    'body{font-family:"微软雅黑";font-size:10.5pt;color:#2d3748;line-height:1.6;margin:0;background:#ffffff;}',
+    '.rp{background:#ffffff;padding:0;font-size:10.5pt;border-radius:0;}',
+    '.rp h3{font-size:12pt;color:#2b6cb0;margin:12pt 0 6pt;}',
+    '.rp p{margin:0 0 6pt;text-align:left;}',
+    '.rp table{margin:6pt 0 8pt;}',
+    '.rp table td,.rp table th{border:0.5pt solid #cbd5e0;padding:5pt 8pt;font-size:10pt;}',
+    '.rp table th{background:#1a365d;color:#ffffff;font-weight:bold;}',
+    '.rp table td.k{background:#edf2f7;font-weight:bold;white-space:nowrap;}',
+    '.rp table tr.total-row td{background:#edf2f7;font-weight:bold;}',
+    '.rp .empty{color:#a0aec0;}',
+    '.rp a{color:#2b6cb0;}',
+    '.rp .rp-footer{margin-top:12pt;padding-top:8pt;font-size:9pt;color:#718096;}',
+    '.rp ul,.rp ol{margin:5pt 0;padding-left:20pt;}',
+    '.rp li{margin:3pt 0;}'
+  ].join('\n');
+  var html='<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:word" xmlns="http://www.w3.org/TR/REC-html40">\n'
+   +'<head>\n<meta http-equiv="Content-Type" content="text/html; charset=utf-8">\n'
+   +'<title>'+esc(state.meta.project||'测试报告')+' - 测试报告</title>\n'
+   +'<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom><w:DoNotOptimizeForBrowser/></w:WordDocument></xml><![endif]-->\n'
+   +'<style>\n'+REPORT_CSS+'\n'+wordCss+'\n</style>\n</head>\n<body>\n'
+   +body+'\n</body>\n</html>';
+  downloadFile(html,'【'+safeName(state.meta.project||'测试报告')+'】测试报告.doc','application/msword');
+  toast('✅ Word 报告已导出（.doc，可用 Word / WPS 打开编辑）');
+}
+
+function printReport(){
+  var f=document.createElement('iframe');
+  f.style.cssText='position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+  document.body.appendChild(f);
+  f.contentDocument.write(docShell(buildReport(false)));
+  f.contentDocument.close();
+  setTimeout(function(){
+    try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ toast('打印失败，请使用「导出 HTML」后手动打印',false); }
+    setTimeout(function(){ f.remove(); },4000);
+  },350);
+}
+
+/* ================= Excel 解析 ================= */
+var XLSX_CDN=[
+  '/static/xlsx.full.min.js',
+  'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js',
+  'https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js'
+];
+function ensureXLSX(){
+  if(window.XLSX) return Promise.resolve();
+  var i=0;
+  function tryNext(){
+    if(i>=XLSX_CDN.length) return Promise.reject(new Error('XLSX 库加载失败（当前离线？），统计功能不可用，可手动填写数值'));
+    var url=XLSX_CDN[i++];
+    return new Promise(function(res,rej){
+      var s=document.createElement('script'); s.src=url;
+      s.onload=function(){res();}; s.onerror=function(){tryNext().then(res,rej);};
+      document.head.appendChild(s);
+    });
+  }
+  return tryNext();
+}
+var excelStats=null;
+function parseExcel(){
+  return ensureXLSX().then(function(){
+    var dataUrl=state.summary.attachment.dataUrl;
+    if(!dataUrl) throw new Error('附件内容为空，请重新上传');
+    var b64=dataUrl.split(',')[1];
+    var bin=atob(b64), len=bin.length, buf=new Uint8Array(len);
+    for(var i=0;i<len;i++) buf[i]=bin.charCodeAt(i);
+    var wb=XLSX.read(buf,{type:'array'});
+    var total=0,pass=0,fail=0,block=0,other=0;
+    var sheets=[]; /* [{name, cases:[{title,result,priority,note,pre,steps,expect}]}] */
+    wb.SheetNames.forEach(function(sn){
+      if(/^(需求背景|填写说明|模板|说明)/.test(sn)) return; /* 跳过非用例 sheet */
+      var rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:'',raw:false});
+      var hi=-1,cols={};
+      for(var r=0;r<Math.min(rows.length,15);r++){
+        var arr=(rows[r]||[]).map(function(c){return String(c==null?'':c).trim();});
+        if(arr.indexOf('用例标题')>=0){ hi=r;
+          ['用例标题','测试结果','优先级','备注','前置条件','测试步骤','预期结果','模块','页面菜单'].forEach(function(c){
+            var j=arr.indexOf(c); if(j>=0) cols[c]=j;
+          });
+          break;
+        }
+      }
+      if(hi<0) return;
+      var cases=[];
+      for(var k=hi+1;k<rows.length;k++){
+        var row=rows[k]||[];
+        function g(c){ return cols[c]!=null?String(row[cols[c]]==null?'':row[cols[c]]).trim():''; }
+        var title=g('用例标题');
+        if(!title) continue;
+        var res=g('测试结果').toLowerCase();
+        var st='other';
+        if(res==='pass'||res==='通过') st='pass';
+        else if(res==='fail'||res==='失败') st='fail';
+        else if(res.indexOf('block')>=0||res==='阻塞') st='block';
+        total++;
+        if(st==='pass')pass++; else if(st==='fail')fail++; else if(st==='block')block++; else other++;
+        cases.push({title:title,result:st,rawResult:g('测试结果'),priority:g('优先级'),note:g('备注'),pre:g('前置条件'),steps:g('测试步骤'),expect:g('预期结果'),module:g('模块')||g('页面菜单')});
+      }
+      if(cases.length) sheets.push({name:sn,cases:cases});
+    });
+    if(total===0) throw new Error('未在 Excel 中识别到「用例标题 / 测试结果」列，请确认模板格式');
+    excelStats={total:total,pass:pass,fail:fail,block:block,other:other,sheets:sheets};
+    var p0=p0Info();
+    var p0line=(p0&&p0.over)
+      ? '<br><span style="color:#ff5c7a">⚠️ P0 用例占比 '+pctStr(p0.p0,p0.total)+'，超过 '+Math.round(p0.limit*100)+'% 阈值：请复核是否把常规功能也标成了 P0（清单见报告 1.1 之后）</span>'
+      : (p0?'<br><span class="hint">P0 用例占比 '+pctStr(p0.p0,p0.total)+'（正常）</span>':'');
+    var bar=$('#statBar');
+    bar.style.display='block';
+    bar.innerHTML='📊 统计完成：共 <b>'+sheets.length+'</b> 个模块 sheet，总 <b>'+total+'</b> 条　✅ 通过 <b>'+pass+'</b>　❌ 失败 <b>'+fail+'</b>　⛔ 阻塞 <b>'+block+'</b>　➖ 其他 <b>'+other+'</b>'+p0line+'<br><span style="color:#8fb6cc">自动填充选项：</span> <button class="btn btn-sm btn-primary" data-act="fillAll" style="margin:4px 6px 0 0">🪄 按用例一键填充报告</button><button class="btn btn-sm" data-act="fillCounts" style="margin:4px 6px 0 0">仅摘要数据</button><button class="btn btn-sm" data-act="genModules" style="margin:4px 6px 0 0">仅模块明细</button><button class="btn btn-sm" data-act="genScenarios" style="margin:4px 6px 0 0">仅测试场景</button>';
+    toast('📊 统计完成：'+sheets.length+' 个模块，共 '+total+' 条用例，失败 '+fail+' 条');
+  }).catch(function(e){ toast('⚠ '+e.message,false); });
+}
+function fillCounts(){
+  if(!excelStats) return;
+  state.summary.total=excelStats.total;
+  state.summary.pass=excelStats.pass;
+  state.summary.fail=excelStats.fail;
+  state.summary.block=excelStats.block;
+  renderForm(); refreshPreview(); save();
+  toast('✅ 已将统计结果填入测试结果摘要');
+}
+function genModules(){
+  if(!excelStats) return;
+  var mods=excelStats.sheets.map(function(sh){
+    var p=0,f=0;
+    sh.cases.forEach(function(c){ if(c.result==='pass')p++; else if(c.result==='fail')f++; });
+    return {name:sheetDisplayName(sh.name),total:sh.cases.length,pass:p,fail:f};
+  });
+  if(mods.length){ state.modules=mods; renderForm(); refreshPreview(); save(); toast('✅ 已按 sheet 名生成 '+mods.length+' 个模块明细'); }
+}
+
+/* ---- 子场景归纳：按【标签】分组，提炼验证内容 ---- */
+var TAG_ORDER=['正向','异常','边界','逆向','回归'];
+var TAG_DESC={
+  '正向':'主流程功能验证',
+  '异常':'异常输入 / 非法场景拦截',
+  '边界':'边界值与临界场景验证',
+  '逆向':'逆向操作 / 防御性场景验证',
+  '回归':'回归验证'
+};
+function tagOf(title){
+  var m=String(title).match(/【([^】]+)】/);
+  return m?m[1]:'其他';
+}
+function cleanTitle(title){
+  return String(title).replace(/^【[^】]+】/,'').trim();
+}
+/* sheet 名 → 主题词：去掉序号前缀与括号注释，多段时取末段主题 */
+function sheetTopic(name){
+  var s=String(name).replace(/^[一二三四五六七八九十\d]+\s*[-—、.]\s*/,'');
+  s=s.replace(/（[^）]*）/g,'').trim();
+  var segs=s.split(/[-—]/).map(function(x){return x.trim();}).filter(Boolean);
+  return segs.length?segs[segs.length-1]:s;
+}
+/* sheet 名 → 展示名：仅去掉序号前缀（如「一-入口与Tab框架」→「入口与Tab框架」） */
+function sheetDisplayName(name){
+  return String(name).replace(/^[一二三四五六七八九十\d]+\s*[-—、.]\s*/,'').trim()||String(name);
+}
+/* 标签组 → 语义概括验证内容（一行，无具体数值/省略号；主题词末尾的"边界"类词与标签语义去重） */
+var TAG_SUMMARY={
+  '正向':function(t){return t+'主流程功能验证';},
+  '异常':function(t){return t+'异常与非法输入拦截';},
+  '边界':function(t){return t.replace(/[—-]?编辑与边界$/,'').replace(/边界$/,'')+'边界值校验（上下限/临界/越界）';},
+  '逆向':function(t){return t.replace(/防御性与兼容性$/,'')+'逆向操作与防御性验证';},
+  '回归':function(t){return t+'回归验证';}
+};
+function summarizeGroup(tg,topic){
+  var f=TAG_SUMMARY[tg]||function(t){return t+'功能验证';};
+  var out=f(topic);
+  return out||'功能验证';
+}
+function genScenarios(){
+  if(!excelStats) return;
+  var scens=excelStats.sheets.map(function(sh){
+    /* 按标签分组 */
+    var groups={};
+    sh.cases.forEach(function(c){
+      var tg=tagOf(c.title);
+      if(!groups[tg]) groups[tg]=[];
+      groups[tg].push(c);
+    });
+    var order=TAG_ORDER.filter(function(t){return groups[t];});
+    Object.keys(groups).forEach(function(t){ if(order.indexOf(t)<0) order.push(t); });
+    var topic=sheetTopic(sh.name);
+    var rows=order.map(function(tg){
+      var cs=groups[tg];
+      var hasFail=cs.some(function(c){return c.result==='fail';});
+      return {sub:tg+'场景（'+cs.length+' 条）',verify:summarizeGroup(tg,topic),result:hasFail?'失败':'通过'};
+    });
+    var passN=0;
+    sh.cases.forEach(function(c){ if(c.result==='pass')passN++; });
+    return {id:uid(),name:sheetDisplayName(sh.name),caseCount:sh.cases.length,passCount:passN,desc:'',rows:rows};
+  });
+  /* 场景描述：基于 sheet 内标签分布生成一句概述 */
+  scens.forEach(function(s,si){
+    var sh=excelStats.sheets[si];
+    var tagCnt={};
+    sh.cases.forEach(function(c){ var t=tagOf(c.title); tagCnt[t]=(tagCnt[t]||0)+1; });
+    var parts=TAG_ORDER.filter(function(t){return tagCnt[t];}).map(function(t){ return '【'+t+'】'+tagCnt[t]+' 条'; });
+    var fails=sh.cases.filter(function(c){return c.result==='fail';}).length;
+    var pn=passOf(sh);
+    s.desc='共 '+sh.cases.length+' 条用例（'+(parts.join('、')||'常规')+'），'+(fails?('其中 '+fails+' 条失败，需关注'):('全部通过，通过率 '+pctStr(pn,sh.cases.length)));
+  });
+  state.scenarios=scens;
+  renderForm(); refreshPreview(); save();
+  toast('✅ 已按 sheet 名生成 '+scens.length+' 个测试场景（子场景按用例标签归纳）');
+}
+function passOf(sh){ var p=0; sh.cases.forEach(function(c){ if(c.result==='pass')p++; }); return p; }
+
+/* ---- 缺陷分析：fail 用例 → 主要问题 + 遗留问题 ---- */
+function genDefects(){
+  if(!excelStats) return;
+  var fails=[];
+  excelStats.sheets.forEach(function(sh){
+    sh.cases.forEach(function(c){
+      if(c.result==='fail') fails.push({sheet:sh.name,c:c});
+    });
+  });
+  if(!fails.length){
+    /* 无失败用例：清零缺陷统计 */
+    state.defects.total=0; state.defects.closed=0; state.defects.toReq=0;
+    state.defects.priority.forEach(function(p){ p.count=''; p.closed=''; p.toReq=''; p.hold=''; });
+    state.defects.remainings=[{priority:'P1',status:'处理中',desc:'',risk:''}];
+    state.defects.majors=[{priority:'P0',issue:'',impact:'',status:'已关闭'}];
+    renderForm(); refreshPreview(); save();
+    toast('ℹ 用例中无失败(fail)记录，缺陷统计已清零');
+    return;
+  }
+  /* 优先级分布 */
+  var priMap={};
+  fails.forEach(function(x){
+    var p=x.c.priority||'未设置';
+    priMap[p]=(priMap[p]||0)+1;
+  });
+  var pris=[];
+  ['P0','P1','P2','未设置'].forEach(function(p){
+    if(priMap[p]) pris.push({level:(p==='未设置'?'未设置':p+' - '+(p==='P0'?'严重':(p==='P1'?'一般':'轻微'))),count:priMap[p],closed:'',toReq:'',hold:''});
+  });
+  Object.keys(priMap).forEach(function(p){
+    if(['P0','P1','P2','未设置'].indexOf(p)<0) pris.push({level:p,count:priMap[p],closed:'',toReq:'',hold:''});
+  });
+  state.defects.total=fails.length;
+  state.defects.closed=''; state.defects.toReq=''; state.defects.hold='';
+  state.defects.priority=pris.length?pris:[{level:'P1 - 一般',count:fails.length,closed:'',toReq:'',hold:''}];
+  /* 主要问题：仅统计 P0 级 fail 用例 → 问题描述 + 影响（预期结果）；无 P0 则留空 */
+  var p0Fails=fails.filter(function(x){ return (x.c.priority||'')==='P0'; });
+  state.defects.majors=p0Fails.map(function(x){
+    var impact=x.c.expect||'';
+    if(x.c.note) impact=(impact?impact+'；':'')+'备注：'+x.c.note;
+    if(!impact) impact='待补充（与需求预期不符）';
+    return {priority:'P0',issue:'['+sheetDisplayName(x.sheet)+'] '+cleanTitle(x.c.title),impact:impact,status:'待修复'};
+  });
+  if(!p0Fails.length) state.defects.majors=[{priority:'P0',issue:'',impact:'',status:''}];
+  /* 遗留问题：全部 fail 用例，状态待解决 */
+  state.defects.remainings=fails.map(function(x){
+    var risk='待评估（'+(x.c.priority||'P1')+' 级，建议发布前确认修复方案）';
+    return {priority:x.c.priority||'P1',status:'待解决',desc:'['+sheetDisplayName(x.sheet)+'] '+cleanTitle(x.c.title),risk:risk};
+  });
+  renderForm(); refreshPreview(); save();
+  toast('✅ 已按失败用例生成缺陷分析：'+fails.length+' 个问题');
+}
+
+/* ---- 一键填充：摘要 + 模块明细 + 测试场景 + 缺陷分析 ---- */
+function fillAll(){
+  if(!excelStats) return;
+  fillCounts();          /* 摘要数据 */
+  genModules();          /* 模块明细 */
+  genScenarios();        /* 测试场景 */
+  genDefects();          /* 缺陷分析 */
+  /* 结论辅助：自动生成结论说明 */
+  var T=excelStats.total,P=excelStats.pass,F=excelStats.fail;
+  var notes='共 '+T+' 条用例已执行，通过 '+P+' 条，失败 '+F+' 条，通过率 '+pctStr(P,T);
+  if(F>0) notes+='\n'+F+' 条失败用例对应缺陷待修复/待评估，建议修复后回归验证';
+  notes+='\n详细执行情况见测试用例附件';
+  state.conclusion.notes=notes;
+  state.conclusion.result=(F===0)?'通过':'有条件通过';
+  renderForm(); refreshPreview(); save();
+  toast('🪄 已按上传用例一键填充：摘要 + 模块明细 + 测试场景 + 缺陷分析 + 结论');
+}
+
+/* ================= 缺陷列表 Excel 解析 ================= */
+var bugStats=null;
+/* 严重程度归一到 P0/P1/P2 */
+function sevToPri(s){
+  s=String(s||'').trim();
+  if(/致命|严重|P0|blocker|critical/i.test(s)) return 'P0';
+  if(/一般|主要|P1|major/i.test(s)) return 'P1';
+  if(/轻微|次要|P2|minor|trivial/i.test(s)) return 'P2';
+  return '';
+}
+function parseBugExcel(){
+  return ensureXLSX().then(function(){
+    var dataUrl=state.defects.bugFile.dataUrl;
+    if(!dataUrl) throw new Error('缺陷附件内容为空，请重新上传');
+    var b64=dataUrl.split(',')[1];
+    var bin=atob(b64), len=bin.length, buf=new Uint8Array(len);
+    for(var i=0;i<len;i++) buf[i]=bin.charCodeAt(i);
+    var wb=XLSX.read(buf,{type:'array'});
+    var bugs=[];
+    wb.SheetNames.forEach(function(sn){
+      var rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:'',raw:false});
+      var hi=-1,ct=-1,cs=-1,cst=-1;
+      for(var r=0;r<Math.min(rows.length,10);r++){
+        var arr=(rows[r]||[]).map(function(c){return String(c==null?'':c).trim();});
+        for(var j=0;j<arr.length;j++){
+          if(arr[j]==='标题'||/缺陷标题|bug标题|问题标题/i.test(arr[j])){ hi=r;ct=j; }
+          if(arr[j]==='严重程度'||/严重度|优先级/i.test(arr[j])){ hi=r;cs=j; }
+          if(arr[j]==='状态'||/缺陷状态/i.test(arr[j])){ hi=r;cst=j; }
+        }
+        if(hi>=0&&ct>=0) break;
+      }
+      if(ct<0) return;
+      for(var k=hi+1;k<rows.length;k++){
+        var row=rows[k]||[];
+        var title=ct<row.length?String(row[ct]||'').trim():'';
+        if(!title) continue;
+        bugs.push({
+          title:title,
+          severity:(cs>=0&&cs<row.length)?String(row[cs]||'').trim():'',
+          status:(cst>=0&&cst<row.length)?String(row[cst]||'').trim():''
+        });
+      }
+    });
+    if(!bugs.length) throw new Error('未识别到缺陷标题列（需含「标题/缺陷标题」列）');
+    bugStats=bugs;
+    state.defects.bugList=bugs;
+    applyBugs();   /* 解析后自动按缺陷表统计「缺陷分析」全部数据 */
+    toast('✅ 解析到 '+bugs.length+' 条缺陷，已自动统计缺陷分析数据');
+  }).catch(function(e){ toast('⚠ '+e.message,false); });
+}
+/* 按缺陷表统计并填充整个「缺陷分析」区块：统计卡片 / 优先级分布 / 主要问题 / 遗留问题 */
+function applyBugs(){
+  var bugs=state.defects.bugList.filter(function(b){return String(b.title||'').trim();});
+  if(!bugs.length){ toast('⚠ 缺陷列表为空',false); return; }
+  var PRI_LAB={P0:'严重',P1:'一般',P2:'轻微'};
+  var closed=0,toReq=0,hold=0,unclosed=[],p0bugs=[],priStat={};
+  bugs.forEach(function(b){
+    var st=String(b.status||'');
+    var isClosed=/已关闭|已解决|关闭|done|resolved/i.test(st);
+    var isToReq=/转需求|需求/i.test(st);
+    var isHold=/挂起|暂缓|hold|suspend|deferred/i.test(st);
+    var pri=sevToPri(b.severity)||'P1';
+    var key=pri+' - '+(PRI_LAB[pri]||'一般');
+    if(!priStat[key]) priStat[key]={level:key,count:0,closed:0,toReq:0,hold:0};
+    priStat[key].count++;
+    if(isClosed){ closed++; priStat[key].closed++; }
+    else if(isToReq){ toReq++; priStat[key].toReq++; }
+    else if(isHold){ hold++; priStat[key].hold++; }
+    if(!isClosed&&!isToReq){
+      unclosed.push(b);
+      if(pri==='P0') p0bugs.push(b);
+    }
+  });
+  /* 统计卡片 */
+  state.defects.total=bugs.length;
+  state.defects.closed=closed;
+  state.defects.toReq=toReq;
+  state.defects.hold=hold;
+  /* 4.1 优先级分布：由缺陷严重程度映射到 P0/P1/P2 后汇总 */
+  var pris=[];
+  ['P0','P1','P2'].forEach(function(p){
+    var k=p+' - '+PRI_LAB[p];
+    if(priStat[k]) pris.push({level:k,count:priStat[k].count,closed:priStat[k].closed,toReq:priStat[k].toReq,hold:priStat[k].hold});
+  });
+  if(pris.length) state.defects.priority=pris;
+  /* 4.2 主要问题：仅 P0（严重/致命）未关闭缺陷 */
+  if(p0bugs.length){
+    state.defects.majors=p0bugs.map(function(b){
+      return {priority:'P0',issue:b.title,
+        impact:'严重程度：'+(b.severity||'未标注')+'（P0 级），当前状态：'+(b.status||'未知')+'，建议发布前确认',
+        status:b.status||'待修复'};
+    });
+  }
+  /* 4.3 遗留问题：未关闭且未转需求的缺陷（含挂起） */
+  if(unclosed.length){
+    state.defects.remainings=unclosed.map(function(b){
+      var p=sevToPri(b.severity)||'P1';
+      var st=b.status||'待解决';
+      return {priority:p,status:st,desc:b.title,risk:'待评估（'+p+' 级，状态：'+st+'，建议发布前确认）'};
+    });
+  }
+  renderForm(); refreshPreview(); save();
+  toast('🪄 已按缺陷表统计：总数 '+bugs.length+'、已关闭 '+closed+'、转需求 '+toReq+'、挂起 '+hold+'、遗留 '+unclosed.length+' 条');
+}
+
+/* ================= 示例数据 ================= */
+/* ================= 示例数据 ================= */
+function loadSample(){
+  state=defaultState();
+  state.meta={project:'××演示项目',reportVersion:'V1.2',reporter:'张三',date:'2026-10-22'};
+  state.overview={
+    testVersion:'V1.2',periodStart:'2026-10-19',periodEnd:'2026-10-20',
+    tester:'张三',
+    members:'李四（产品），王五（前端），赵六（后端）',
+    scope:'核心功能查询、列表与详情展示、数据导出、权限控制',
+    docs:'《需求规格说明书》V1.2、《项目交付说明》',
+    env:[{name:'演示前端',url:'http://localhost:8080/'}]
+  };
+  state.scenarios=[
+    {id:uid(),name:'入口与导航',caseCount:6,passCount:6,
+     desc:'入口与导航主流程功能验证。',rows:[
+      {sub:'正向场景（6 条）',verify:'入口与导航主流程功能验证',result:'通过'}]},
+    {id:uid(),name:'查询功能',caseCount:9,passCount:9,
+     desc:'查询功能主流程、异常拦截与回归验证。',rows:[
+      {sub:'正向场景（4 条）',verify:'查询功能主流程功能验证',result:'通过'},
+      {sub:'异常场景（4 条）',verify:'查询功能异常与非法输入拦截',result:'通过'},
+      {sub:'回归场景（1 条）',verify:'查询功能回归验证',result:'通过'}]},
+    {id:uid(),name:'查询条件-默认值',caseCount:5,passCount:5,
+     desc:'查询条件默认值主流程功能验证。',rows:[
+      {sub:'正向场景（5 条）',verify:'查询条件默认值主流程功能验证',result:'通过'}]},
+    {id:uid(),name:'查询条件-编辑与边界',caseCount:10,passCount:10,
+     desc:'查询条件编辑、边界值校验与防御性验证。',rows:[
+      {sub:'正向场景（1 条）',verify:'查询条件编辑与边界主流程功能验证',result:'通过'},
+      {sub:'异常场景（2 条）',verify:'查询条件编辑与边界异常与非法输入拦截',result:'通过'},
+      {sub:'边界场景（6 条）',verify:'查询条件边界值校验（上下限/临界/越界）',result:'通过'},
+      {sub:'逆向场景（1 条）',verify:'查询条件编辑与边界逆向操作与防御性验证',result:'通过'}]},
+    {id:uid(),name:'列表分页与排序',caseCount:12,passCount:11,
+     desc:'列表分页与排序主流程、异常、边界与逆向验证，含 1 条失败需关注。',rows:[
+      {sub:'正向场景（5 条）',verify:'列表分页与排序主流程功能验证',result:'失败'},
+      {sub:'异常场景（2 条）',verify:'列表分页与排序异常与非法输入拦截',result:'通过'},
+      {sub:'边界场景（4 条）',verify:'列表分页与排序边界值校验（上下限/临界/越界）',result:'通过'},
+      {sub:'逆向场景（1 条）',verify:'列表分页与排序逆向操作与防御性验证',result:'通过'}]},
+    {id:uid(),name:'筛选条件',caseCount:4,passCount:4,
+     desc:'筛选条件主流程与异常拦截验证。',rows:[
+      {sub:'正向场景（1 条）',verify:'筛选条件主流程功能验证',result:'通过'},
+      {sub:'异常场景（3 条）',verify:'筛选条件异常与非法输入拦截',result:'通过'}]},
+    {id:uid(),name:'结果详情与可视化',caseCount:8,passCount:8,
+     desc:'结果详情展示与可视化主流程、异常拦截验证。',rows:[
+      {sub:'正向场景（6 条）',verify:'结果详情与可视化主流程功能验证',result:'通过'},
+      {sub:'异常场景（2 条）',verify:'结果详情与可视化异常与非法输入拦截',result:'通过'}]},
+    {id:uid(),name:'防御性与兼容性',caseCount:6,passCount:5,
+     desc:'防御性与兼容性主流程与逆向验证，含 1 条失败需关注。',rows:[
+      {sub:'正向场景（3 条）',verify:'防御性与兼容性主流程功能验证',result:'失败'},
+      {sub:'逆向场景（3 条）',verify:'逆向操作与防御性验证',result:'通过'}]},
+    {id:uid(),name:'批量查询-结果列表页',caseCount:17,passCount:17,
+     desc:'批量查询结果列表页主流程、异常与边界验证。',rows:[
+      {sub:'正向场景（11 条）',verify:'结果列表页主流程功能验证',result:'通过'},
+      {sub:'异常场景（4 条）',verify:'结果列表页异常与非法输入拦截',result:'通过'},
+      {sub:'边界场景（2 条）',verify:'结果列表页边界值校验（上下限/临界/越界）',result:'通过'}]}
+  ];
+  state.summary={total:77,pass:75,fail:2,block:0,
+    caseLink:'',
+    attachment:{name:'示例项目-功能测试用例-按模块整理.xlsx',dataUrl:''}};
+  state.modules=[
+    {name:'入口与导航',total:6,pass:6,fail:0},
+    {name:'查询功能',total:9,pass:9,fail:0},
+    {name:'查询条件-默认值',total:5,pass:5,fail:0},
+    {name:'查询条件-编辑与边界',total:10,pass:10,fail:0},
+    {name:'列表分页与排序',total:12,pass:11,fail:1},
+    {name:'筛选条件',total:4,pass:4,fail:0},
+    {name:'结果详情与可视化',total:8,pass:8,fail:0},
+    {name:'防御性与兼容性',total:6,pass:5,fail:1},
+    {name:'批量查询-结果列表页',total:17,pass:17,fail:0}
+  ];
+  state.defects={
+    link:'',
+    total:3,closed:2,toReq:1,hold:0,
+    priority:[{level:'P1 - 一般',count:3,closed:2,toReq:1,hold:0}],
+    remainings:[{priority:'P1',status:'挂起',
+      desc:'详情弹窗在窄屏下被遮挡，应自动调整展示位置',
+      risk:'大部分区域能展示出来即可，需考虑小屏等特殊情况'}],
+    majors:[],
+    bugList:[
+      {title:'【示例模块】查询条件“可查范围”规则需与后端保持一致，当前校验逻辑不一致',severity:'一般',status:'转需求'},
+      {title:'【示例模块】批量导入中输入非法编号，系统未识别拦截，预期提示非法编号',severity:'一般',status:'已关闭'},
+      {title:'【示例模块】筛选条件输入超长数据后规则失效仍可查询，预期应拦截',severity:'一般',status:'已关闭'}
+    ],
+    bugFile:{name:'产品应用中心_缺陷_示例.xls',dataUrl:''}
+  };
+  state.conclusion={
+    result:'通过',
+    notes:'共 77 条用例已执行，通过 75 条，失败 2 条，通过率 97.4%\n3 个缺陷挂起/转需求，可放行延期修复\n详细执行情况见测试用例附件',
+    risks:[],
+    suggestions:'建议上线，需求验证全部通过，无 P1 级别及以上未解决缺陷\n遗留的 BUG 纳入后续版本迭代评估'
+  };
+  renderForm(); refreshPreview(); save();
+  toast('✅ 已载入示例数据，可直接编辑替换');
+}
+
+
+/* ================= 事件 ================= */
+var refreshTimer=null;
+function scheduleRefresh(){
+  clearTimeout(refreshTimer);
+  refreshTimer=setTimeout(function(){ refreshPreview(); save(); },250);
+}
+/* 输入时仅局部刷新计算值，不重建表单 DOM（避免焦点丢失/滚动跳顶） */
+function updateCalcs(){
+  document.querySelectorAll('[data-calc]').forEach(function(el){
+    var k=el.getAttribute('data-calc');
+    if(k==='workdays'){
+      var wd=workDays(state.overview.periodStart,state.overview.periodEnd);
+      el.innerHTML=wd!=null?('自动计算：共 '+wd+' 个工作日（不含周末）'):'填写开始与结束日期后自动计算工作日（不含周末）';
+    }else if(k==='summaryrate'){
+      el.textContent=state.summary.total?pctStr(state.summary.pass||0,state.summary.total):'—';
+    }else if(k==='defectstat'){
+      var d=state.defects;
+      el.innerHTML='处理中/待解决 = 总数 − 已关闭 − 转需求 − 挂起 = <b style="color:#ffc97a">'+Math.max(0,(d.total||0)-(d.closed||0)-(d.toReq||0)-(d.hold||0))+'</b>　关闭率 = <b style="color:#8fd3a8">'+(d.total?pctStr(d.closed||0,d.total):'—')+'</b>';
+    }else if(k.indexOf('scenrate-')===0){
+      var s=state.scenarios[Number(k.slice(9))];
+      el.textContent=(s&&s.caseCount)?pctStr(s.passCount||0,s.caseCount):'—';
+    }else if(k.indexOf('modrate-')===0){
+      var m=state.modules[Number(k.slice(8))];
+      el.textContent=(m&&m.total)?pctStr(m.pass||0,m.total):'—';
+    }else if(k.indexOf('prirate-')===0){
+      var ps=state.defects.priority, p=ps[Number(k.slice(8))];
+      var tot=ps.reduce(function(a,x){return a+(Number(x.count)||0);},0);
+      el.textContent=(p&&p.count&&tot)?pctStr(p.count,tot):'—';
+    }
+  });
+}
+$('#formRoot').addEventListener('input',function(e){
+  var t=e.target;
+  if(t.dataset && t.dataset.path){
+    var v=t.value;
+    if(t.dataset.num) v=(v===''?'':Number(v));
+    setPath(state,t.dataset.path,v);
+    updateCalcs();   /* 局部刷新计算值，不重建表单 */
+    scheduleRefresh();
+  }
+});
+$('#formRoot').addEventListener('change',function(e){
+  var t=e.target;
+  if(t.tagName==='SELECT' && t.dataset.path){
+    setPath(state,t.dataset.path,t.value);
+    updateCalcs();
+    scheduleRefresh();
+  }
+});
+/* 统一按钮分发器：工具栏与表单内按钮共用 */
+function onAction(e){
+  var el=e.target.closest('[data-act]');
+  if(!el) return;
+  var act=el.dataset.act,i=Number(el.dataset.i),j=Number(el.dataset.j);
+  switch(act){
+    case 'addEnv': state.overview.env.push({name:'',url:''}); renderForm(); break;
+    case 'delEnv': state.overview.env.splice(i,1); if(!state.overview.env.length)state.overview.env.push({name:'',url:''}); renderForm(); break;
+    case 'addScenario': state.scenarios.push({id:uid(),name:'',caseCount:'',passCount:'',desc:'',rows:[{sub:'',verify:'',result:'通过'}]}); renderForm(); break;
+    case 'delScenario': if(state.scenarios.length>1){state.scenarios.splice(i,1);}else{toast('至少保留一个场景',false);return;} renderForm(); break;
+    case 'addSubRow': state.scenarios[i].rows.push({sub:'',verify:'',result:'通过'}); renderForm(); break;
+    case 'delSubRow': state.scenarios[i].rows.splice(j,1); if(!state.scenarios[i].rows.length)state.scenarios[i].rows.push({sub:'',verify:'',result:'通过'}); renderForm(); break;
+    case 'addModule': state.modules.push({name:'',total:'',pass:'',fail:''}); renderForm(); break;
+    case 'delModule': state.modules.splice(i,1); if(!state.modules.length)state.modules.push({name:'',total:'',pass:'',fail:''}); renderForm(); break;
+    case 'addPriority': state.defects.priority.push({level:'',count:'',closed:'',toReq:'',hold:''}); renderForm(); break;
+    case 'delPriority': state.defects.priority.splice(i,1); renderForm(); break;
+    case 'addRemaining': state.defects.remainings.push({priority:'P1',status:'处理中',desc:'',risk:''}); renderForm(); break;
+    case 'delRemaining': state.defects.remainings.splice(i,1); renderForm(); break;
+    case 'addMajor': state.defects.majors.push({priority:'P0',issue:'',impact:'',status:'已关闭'}); renderForm(); break;
+    case 'delMajor': state.defects.majors.splice(i,1); renderForm(); break;
+    case 'addRisk': state.conclusion.risks.push({item:'',level:'低',desc:''}); renderForm(); break;
+    case 'delRisk': state.conclusion.risks.splice(i,1); renderForm(); break;
+    case 'pickBugExcel': bugFileTarget='bugs'; $('#fileInput').click(); break;
+    case 'reparseBugs': parseBugExcel(); break;
+    case 'applyBugs': applyBugs(); break;
+    /* 移除缺陷附件＝回到空态：附件、明细、统计、优先级分布、遗留/主要问题一并清掉，
+       否则「总数/已关闭/转需求/挂起」会残留上一次统计的值。 */
+    case 'clearBugs': {
+      var _d=defaultState().defects;
+      state.defects.bugFile={name:'',dataUrl:''}; state.defects.bugList=[];
+      state.defects.total=''; state.defects.closed=''; state.defects.toReq=''; state.defects.hold='';
+      state.defects.priority=_d.priority; state.defects.remainings=_d.remainings;
+      state.defects.majors=_d.majors; bugStats=null;
+      renderForm(); refreshPreview(); save(); break;
+    }
+    case 'addBug': state.defects.bugList.push({title:'',severity:'',status:''}); renderForm(); break;
+    case 'delBug': state.defects.bugList.splice(i,1); if(state.defects.bugList.filter(function(b){return b.title;}).length) applyBugs(); else renderForm(); break;
+    case 'pickExcel': bugFileTarget='cases'; $('#fileInput').click(); break;
+    case 'statExcel': parseExcel(); break;
+    case 'fillCounts': fillCounts(); break;
+    case 'genModules': if(excelStats){genModules();}else{parseExcel();} break;
+    case 'genScenarios': if(excelStats){genScenarios();}else{parseExcel();} break;
+    case 'genDefects': if(excelStats){genDefects();}else{parseExcel();} break;
+    case 'fillAll': if(excelStats){fillAll();}else{parseExcel();} break;
+    case 'clearAttach': state.summary.attachment={name:'',dataUrl:''}; excelStats=null; renderForm(); refreshPreview(); save(); break;
+    case 'loadSample': loadSample(); break;
+    case 'resetAll':
+      if(confirm('确定清空全部已录入内容？（此操作不可恢复）')){
+        state=defaultState(); renderForm(); refreshPreview(); save(); toast('已清空');
+      }
+      break;
+    case 'printReport': printReport(); break;
+    case 'exportHTML': exportHTML(); break;
+    case 'exportWord': exportWord(); break;
+  }
+  if(['addEnv','delEnv','addScenario','delScenario','addSubRow','delSubRow','addModule','delModule','addPriority','delPriority','addRemaining','delRemaining','addMajor','delMajor','addRisk','delRisk','clearAttach','clearBugs','addBug','delBug'].indexOf(act)>=0){ refreshPreview(); save(); }
+}
+/* 工具栏与表单共用同一分发器 */
+$('#toolbar').addEventListener('click',onAction);
+$('#formRoot').addEventListener('click',onAction);
+/* 折叠面板 */
+$('#formRoot').addEventListener('click',function(e){
+  var head=e.target.closest('.sechead');
+  if(head&&head.dataset.toggle){ head.parentElement.classList.toggle('closed'); }
+});
+/* 文件选择（双目标：测试用例 / 缺陷列表） */
+var bugFileTarget='cases';
+$('#fileInput').addEventListener('change',function(){
+  var f=this.files&&this.files[0];
+  if(!f) return;
+  if(!/\.(xlsx|xls)$/i.test(f.name)){ toast('⚠ 仅支持 .xlsx / .xls 文件',false); this.value=''; return; }
+  if(f.size>8*1024*1024){ toast('⚠ 文件超过 8MB，过大无法嵌入报告（统计功能仍可尝试）',false); }
+  var isBug=(bugFileTarget==='bugs');
+  var reader=new FileReader();
+  reader.onload=function(){
+    if(isBug){
+      state.defects.bugFile={name:f.name,dataUrl:reader.result};
+      renderForm(); save();
+      parseBugExcel();
+    }else{
+      state.summary.attachment={name:f.name,dataUrl:reader.result};
+      renderForm(); save();
+      parseExcel();
+    }
+  };
+  reader.readAsDataURL(f);
+  this.value='';
+});
+
+/* ================= 初始化 ================= */
+function init(){
+  load();
+  $('#reportCssSlot').textContent=REPORT_CSS;
+  renderForm();
+  refreshPreview();
+}
+init();
+})();
+</script>
+</body>
+</html>

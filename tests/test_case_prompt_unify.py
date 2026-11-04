@@ -1,0 +1,74 @@
+"""B-1 口径统一：两条用例生成路径（case_agent LangGraph / case_generator 直连）
+必须携带同一份 8 维覆盖矩阵与优先级口径，否则换一条路径生成就绕过覆盖约束。
+
+- 路径① core/agents/case_agent/prompt.py（Agent 主链）
+- 路径② core/generator/case_generator.py（web/app2 主链 + Agent 兜底）
+
+2026-11-01 起路径①的正文拆到 prompt_sections.py，所以断言改为读渲染后的
+系统提示词——比读某个源文件更贴近「模型实际收到什么」，也不会因为再拆文件而误报。
+"""
+
+from core.generator.case_generator import build_prompt
+
+# 两条路径都必须出现的口径锚点（与 dimensions.REQUIRED_BY_PRIORITY 一致）。
+_ANCHORS = ("八维全覆盖", "N/B/E/A", "N/B/T/E/A/D/I/S", "写操作禁止标 P2", "幂等")
+
+
+def test_case_agent_prompt_carries_dim_policy():
+    """路径①：Agent 提示词带 8 维编码与优先级口径。"""
+    from core.agents.case_agent.prompt import SYSTEM_PROMPT
+    for a in _ANCHORS:
+        assert a in SYSTEM_PROMPT, f"case_agent 系统提示词缺口径「{a}」"
+
+
+def test_case_generator_prompt_carries_dim_policy():
+    """路径②：直连生成链的系统提示词同样带 8 维编码与优先级口径。"""
+    system, _ = build_prompt(
+        ".Options", "车辆查询支持按车牌查询实时位置。",
+        related=[], recalled=[], columns=["用例标题"], enum_constraints={})
+    for a in _ANCHORS:
+        assert a in system, f"case_generator 系统提示词缺口径「{a}」"
+
+
+# ---- 设计方法：两条链路同一份（内容真源在 core/generator/design_methods）
+# 紧凑行格式（`- 方法｜触发条件 → 产出`）：表格版光表头就多占 300 字符，而这段常驻。
+_METHOD_ANCHORS = ("- 等价类｜", "- 边界值｜", "- 决策表｜", "- 状态转换｜",
+                   "- 正交｜", "- 场景法｜", "- 错误推测｜",
+                   "必做边界值", "必做决策表", "必做状态转换")
+
+
+def test_case_agent_prompt_carries_design_methods():
+    """路径①：8 维矩阵之后紧跟「设计方法选择」，七种方法与三条硬纪律都在。"""
+    from core.agents.case_agent.prompt import SYSTEM_PROMPT
+    assert "3.2 设计方法" in SYSTEM_PROMPT
+    for a in _METHOD_ANCHORS:
+        assert a in SYSTEM_PROMPT, f"Agent 提示词缺方法锚点「{a}」"
+
+
+def test_case_generator_prompt_carries_design_methods():
+    """路径②：直连兜底也要带方法表，否则换入口生成就绕过方法约束。"""
+    system, _ = build_prompt(
+        ".Options", "车辆查询支持按车牌查询实时位置。",
+        related=[], recalled=[], columns=["用例标题"], enum_constraints={})
+    for a in _METHOD_ANCHORS:
+        assert a in system, f"直连提示词缺方法锚点「{a}」"
+
+
+def test_design_method_table_is_single_source():
+    """两条链路的方法表逐字相同：改一处必须改到真源，不是各写一份。"""
+    from core.agents.case_agent import prompt_methods
+    from core.generator import design_methods as dm
+    from core.generator.case_generator import build_prompt
+    assert prompt_methods.S3_DESIGN_METHODS == dm.section()
+    system, _ = build_prompt(".甲", "需求", related=[], recalled=[],
+                             columns=["用例标题"], enum_constraints={})
+    assert dm.checklist_block() in system
+
+
+def test_design_methods_are_domain_free():
+    """方法表只讲语言模式（上下限/多条件/状态流转），不得夹带任何业务名词。"""
+    from core.generator import design_methods as dm
+    text = dm.section() + dm.checklist_block()
+    for bad in ("车牌", "轨迹", "车辆", "订单", "支付", "货物"):
+        assert bad not in text, f"方法表混入业务词「{bad}」"
+    assert len(dm.TABLE) == 7 and all(len(row) == 4 for row in dm.TABLE)
