@@ -14,6 +14,20 @@
 
 总分 = 0.35*覆盖 + 0.35*可执行 + 0.20*(1-待确认) + 0.10*格式
 
+给了 `--requirement`（需求原文）时换一组口径，因为上面那套覆盖可以靠「自己
+声明要什么维度」刷满，和需求原文无关。此时：
+
+    覆盖    账本映射率：需求里的数据点/交互点有没有对应用例（scripts/bench_metrics.py）
+    事实性  1 - 串台率：用例里有没有需求原文没有的字段/按钮/口径
+    约束事实 需求里的口径句（大小写/归一化/重复/顺序/兼容…）有几条被用例覆盖
+    阈值trio 有明确数值的阈值，有没有「端点+越界」成对用例
+
+总分 = 0.35*覆盖 + 0.25*可执行 + 0.15*(1-待确认) + 0.05*格式
+     + 0.12*事实性 + 0.08*约束事实
+
+跑完会把这个项目的分数追加进 `data/kb/quality_ledger/<项目>.json`（留最近
+20 次），下次改完代码跑一遍就能看见进退。
+
 用法：
 
     python scripts/case_quality_bench.py                  # 金标准 vs 最新平台产物
@@ -38,6 +52,7 @@ import sys
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _ROOT)
 
+from core import kb_store                                # noqa: E402
 from core.agents.case_agent import repair, spec          # noqa: E402
 from core.generator import dimensions as dim             # noqa: E402
 
@@ -52,7 +67,7 @@ WEIGHTS = {"coverage": 0.35, "executable": 0.35, "pending": 0.20, "format": 0.10
 # 给了需求原文时换成这组：覆盖改「账本映射率」，并计入事实性（1 - 串台率）。
 # 原口径的覆盖可以靠「自己声明要什么维度」刷满，见 scripts/bench_metrics.py 说明。
 WEIGHTS_FACT = {"coverage": 0.35, "executable": 0.25, "pending": 0.15,
-                "format": 0.05, "fact": 0.20}
+                "format": 0.05, "fact": 0.12, "facts": 0.08}
 
 # 可执行只看这两条：步骤/预期能否一一对应地走完。格式问题（T3/T4/P3…）另算。
 _EXEC_RULES = {"S3", "E4"}
@@ -181,14 +196,16 @@ def score(cases: list[dict], tag: str, do_repair: bool = False,
         led = bm.ledger_coverage(valid, requirement, project)
         crs = bm.cross_rate(valid, requirement, project)
         trio = bm.trio_coverage(valid, requirement)
+        facts = bm.fact_coverage(valid, requirement)
         coverage = led["coverage"]
         fact = round(1 - crs["rate"], 4)
         extra = {"coverage_legacy": coverage_legacy, "ledger": led,
-                 "cross": crs, "trio": trio, "fact": fact}
+                 "cross": crs, "trio": trio, "fact": fact, "facts": facts}
         w = WEIGHTS_FACT
         total_score = round(w["coverage"] * coverage + w["executable"] * executable
                             + w["pending"] * (1 - pend_ratio)
-                            + w["format"] * fmt + w["fact"] * fact, 4)
+                            + w["format"] * fmt + w["fact"] * fact
+                            + w["facts"] * facts["rate"], 4)
     else:
         w = WEIGHTS
         total_score = round(
@@ -228,6 +245,11 @@ def print_score(r: dict) -> None:
         t = r["trio"]
         print(f"  阈值trio {_bar(t['rate'])} {t['rate'] * 100:5.1f}%  "
               f"（{t['covered']}/{t['total']} 个阈值有端点+越界用例）")
+        fs = r["facts"]
+        print(f"  约束事实 {_bar(fs['rate'])} {fs['rate'] * 100:5.1f}%  "
+              f"（{fs['covered']}/{fs['total']} 条口径句有用例）")
+        for why in fs["missing"][:3]:
+            print(f"           缺 {why}")
     print(f"  可执行  {_bar(r['executable'])} {r['executable'] * 100:5.1f}%")
     print(f"  待确认  {_bar(1 - r['pending'])} {r['pending'] * 100:5.1f}%  ← 越低越好")
     print(f"  格式    {_bar(r['format'])} {r['format'] * 100:5.1f}%")
@@ -311,7 +333,37 @@ def main(argv=None) -> int:
         with open(args.json, "w", encoding="utf-8") as fh:
             json.dump(out, fh, ensure_ascii=False, indent=1)
         print(f"\n结果已写入 {args.json}")
+    if _req and (gold or prod):
+        _save_ledger(args.project, out)
     return 0
+
+
+def _save_ledger(project: str, out: dict) -> None:
+    """把这次评估落进 `data/kb/quality_ledger/<项目>.json`，供复跑比对。
+
+    只留能横向比的关键量：各基项分数、requirement 模式的度量分项、产物路径。
+    同一项目多跑几次按时间追加，保留最近 20 次（更早的没人看，无限涨反而读不动）。
+    """
+    import datetime
+    led = kb_store.load_own("quality_ledger", project) or {}
+    runs = led.get("runs") or []
+    entry = {"at": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+    for key in ("product", "gold"):
+        r = out.get(key)
+        if not r:
+            continue
+        entry[key] = {k: r[k] for k in
+                      ("total", "coverage", "executable", "pending",
+                       "format", "score") if k in r}
+        for k in ("fact", "facts", "trio"):
+            if k in r:
+                entry[key][k] = r[k]["rate"] if isinstance(r[k], dict) else r[k]
+    if out.get("product_file"):
+        entry["product_file"] = out["product_file"]
+    runs.append(entry)
+    kb_store.save_kb("quality_ledger", project, {"runs": runs[-20:]})
+    print("账本已更新：%s（第 %d 次）"
+          % (kb_store.path_for("quality_ledger", project), len(runs)))
 
 
 if __name__ == "__main__":

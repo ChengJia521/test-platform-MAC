@@ -47,7 +47,7 @@ def _dump(rows):
 # ============================================================ d) 路径约定
 @pytest.mark.parametrize("kind", KINDS)
 def test_path_follows_project(kind):
-    """6 类资产一律 `data/kb/<kind>/<项目>.json`，空项目名 → `_shared.json`。"""
+    """各类资产一律 `data/kb/<kind>/<项目>.json`，空项目名 → `_shared.json`。"""
     got = kb_store.path_for(kind, "甲项目")
     assert got.endswith(os.path.join(kind, "甲项目.json")), got
     assert kb_store.path_for(kind, "").endswith(os.path.join(kind, "_shared.json"))

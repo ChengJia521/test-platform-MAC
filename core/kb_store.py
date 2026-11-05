@@ -31,9 +31,11 @@ import os
 
 from core import store
 
-# 6 类资产。新增一类只改这里 + 调用方，路径规则不用再写一遍。
+# 7 类资产。新增一类只改这里 + 调用方，路径规则不用再写一遍。
+# quality_ledger 是基准台每次跑完落的度量账本，不进 RAG 语料（见 core/rag.py）。
 KINDS = ("golden_cases", "review_feedback", "review_rules",
-         "review_edits", "prd_baseline_chapters", "prd_docs")
+         "review_edits", "prd_baseline_chapters", "prd_docs",
+         "quality_ledger")
 
 # 列表型（可叠加）；其余按 dict 处理（整体替换）。
 LIST_KINDS = ("review_feedback", "review_rules", "review_edits")

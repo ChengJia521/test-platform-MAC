@@ -21,7 +21,8 @@
 
 from __future__ import annotations
 
-__all__ = ["ledger_coverage", "cross_rate", "trio_coverage", "thresholds"]
+__all__ = ["ledger_coverage", "cross_rate", "trio_coverage", "thresholds",
+           "fact_coverage"]
 
 
 def thresholds(requirement: str) -> list[dict]:
@@ -102,3 +103,24 @@ def cross_rate(cases: list[dict], requirement: str, project: str = "") -> dict:
             "cross": len(rep.cross), "invented": len(rep.invented),
             "cases": sorted({i["case"] for i in rep.items})[:10],
             "summary": rep.summary()}
+
+
+def fact_coverage(cases: list[dict], requirement: str) -> dict:
+    """约束事实覆盖率：PRD 里写死的口径句，用例里有几条真提到了。
+
+    与生成层共用 `core.generator.fact_scan`（追问台账用的同一套抽取器）：
+    度量与生成认两套写法，「覆盖率涨了」就只是换了算法。
+
+    另一层意思——它测的是**漏测**，不是覆盖广度：账本覆盖率问「需求点碰没碰
+    到」，这里问「碰到了但把限定词丢了的那些」。事实条目通常只有几条，掉一条
+    就是 25%，所以别拿它跟别的百分比横着比。
+    """
+    from core.generator import fact_scan
+
+    facts = fact_scan.extract(requirement)
+    if not facts:
+        return {"rate": 1.0, "total": 0, "covered": 0, "missing": []}
+    cov = fact_scan.coverage(facts, cases)
+    return {"rate": round(cov["covered"] / cov["total"], 4),
+            "total": cov["total"], "covered": cov["covered"],
+            "missing": [m["why"] for m in cov["missing"]][:12]}
