@@ -33,6 +33,10 @@ _SECRET = re.compile(
     r"""(?i)(["']?\b(?:password|passwd|pwd|token|secret|api[_-]?key|ak|sk)\b"""
     r"""["']?\s*[:=]\s*)(["']?[^\s"',}]+["']?)""")
 _ACCOUNT = re.compile(r"(?i)((?:账号|账户|用户名|登录名|手机号)\s*[:：=]\s*)([^\s,，;；]{2,32})")
+# 家目录：仓库外的绝对路径（工具自己的临时文件）会带出机器用户名。
+# 只遮用户名那一层，后面的 Temp/xxx/json 保留——证据里要能看出是哪类文件。
+_HOME = re.compile(r"(?i)(?:\b[A-Za-z]:\\Users\\[^\\\s\"'<>|]+"
+                   r"|/Users/[^/\s\"'<>|]+|/home/[^/\s\"'<>|]+)")
 
 
 def scrub(text: str) -> str:
@@ -44,6 +48,7 @@ def scrub(text: str) -> str:
     text = _NET.sub("<host>", text)
     text = _SECRET.sub(r"\1<redacted>", text)
     text = _ACCOUNT.sub(r"\1<account>", text)
+    text = _HOME.sub("<home>", text)
     return text
 
 

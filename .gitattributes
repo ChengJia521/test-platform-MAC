@@ -1,0 +1,4 @@
+# 换行：Windows 侧 core.autocrlf=true 会把钩子写成 CRLF，Linux/macOS 拉到后
+# 报「#!/bin/sh\r: bad interpreter」，钩子静默不生效。脚本类固定 LF。
+.githooks/** text eol=lf
+*.sh text eol=lf

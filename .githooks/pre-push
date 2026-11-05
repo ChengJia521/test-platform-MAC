@@ -1,0 +1,22 @@
+#!/bin/sh
+# pre-push 钩子：禁止从本地直推 main（GitHub 侧保护没配成，本地立规矩）。
+# main 的变更只能由用户在网页走 PR 合并；dev 分支不受限。
+# 每台机器启用一次：git config core.hooksPath .githooks
+# 自检（不联网）：sh .githooks/pre-push --self-test
+if [ "$1" = "--self-test" ]; then
+    echo "refs/heads/main abc123 refs/heads/main def456" | sh "$0" origin
+    rc=$?
+    [ $rc -ne 0 ] || { echo "self-test FAIL: 直推 main 没被拦"; exit 1; }
+    echo "refs/heads/mac-dev abc123 refs/heads/mac-dev def456" | sh "$0" origin
+    [ $? -eq 0 ] || { echo "self-test FAIL: dev 分支被误拦"; exit 1; }
+    echo "self-test OK: main 拦截生效、dev 放行"
+    exit 0
+fi
+while read local_ref local_sha remote_ref remote_sha; do
+    [ "$remote_ref" = "refs/heads/main" ] || continue
+    echo "✗ 拒绝直推 main（分支保护约定）。" >&2
+    echo "  合并请推到自己的 dev 分支，由用户在 GitHub 网页开 PR 合入 main。" >&2
+    echo "  绕过本钩子需要 --no-verify，用了就是故意的，出问题自己负责。" >&2
+    exit 1
+done
+exit 0

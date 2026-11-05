@@ -90,6 +90,16 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         out["cases"] = merged
         _append_steps(jid, [f"[实测文案] {ff_stat['filled']} 条预期由【待确认】改为"
                             f"页面实测原文：" + "；".join(ff_stat["details"][:5])])
+    # 模块名出处核对（2026-11-05 真机 77 条）：sheet 名就是评审执行时的入口页面，
+    # 模型常把原文两个片段拼成一个**不存在**的页面名（实测 77/77 落在一个 PRD 里
+    # 0 次出现的串上），而同一批用例的「页面菜单」列写的是真有出处的名字。
+    # 放在文本定稿之后、写盘之前：改名要连步骤里的「进入「旧名」」一起换。
+    if merged:
+        from core.generator import module_grounded
+        merged, mg_stat = module_grounded.reconcile(
+            merged, requirement, str((meta or {}).get("project") or ""))
+        if mg_stat["renamed"] or mg_stat["unresolved"]:
+            _append_steps(jid, [f"[模块名核对] {module_grounded.summary(mg_stat)}"])
     if extra:
         out["cases"], out["count"] = merged, len(merged)
         # 三类补充分开报数：字段规格 / 专项手法 / 功能点呈现。混成一个数字后
@@ -117,8 +127,12 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         _append_steps(jid, [f"[设计方法] {_m['summary']}"] + _mc.gate_lines(_m, 5))
     except Exception as e:  # noqa: BLE001  核对失败不影响已生成结果
         _append_steps(jid, [f"[设计方法] 核对失败：{type(e).__name__}: {e}"])
-    if not extra and not ff_stat["filled"]:
+    if not extra and not ff_stat["filled"] and not mg_stat["renamed"]:
         return out
+    if mg_stat["renamed"]:
+        # 只改了模块名时也要把改名结果带回任务产物，否则内存里是新的、
+        # 调用方拿到的还是旧的（下次审核保存又会写回编造名）。
+        out["cases"], out["count"] = merged, len(merged)
     path = out.get("file") or ""
     if not path or not os.path.exists(path):
         return out

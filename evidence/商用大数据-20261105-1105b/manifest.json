@@ -1,0 +1,28 @@
+{
+ "project": "商用大数据",
+ "created": "2026-11-05 16:13:57",
+ "git": {
+  "commit": "6de3b83",
+  "subject": "实跑 11-05 全量 run：22.9% 通过率的根因分层，补「引用名核对」一层（1800 passed）",
+  "dirty": true
+ },
+ "runtime": {
+  "python": "3.11.17",
+  "platform": "win32"
+ },
+ "inputs": {
+  "cases": "data/projects/商用大数据/cases/ui/【商用大数据】-UI测试用例-20261105-4.xlsx",
+  "requirement": "data/tmp/req_dual.md"
+ },
+ "verdict": {
+  "audit8": "conditional",
+  "summary": "结论：有条件交付｜13/16｜A 可溯源"
+ },
+ "files": {
+  "商用大数据-20261105-1105b/quality.json": "b4db4986552fe6be",
+  "商用大数据-20261105-1105b/quality.txt": "749c0f0263c9f0b0",
+  "商用大数据-20261105-1105b/audit8.json": "3640817dfb804926",
+  "商用大数据-20261105-1105b/audit8.txt": "4b980aa55228335f",
+  "商用大数据-20261105-1105b/generality.json": "0055bb630d4c2386"
+ }
+}

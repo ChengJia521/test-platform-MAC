@@ -53,6 +53,6 @@
   I-幂等     3.7% →    3.9%    +0.2pp  平
   S-安全     1.2% →    1.3%    +0.1pp  平
 
-结果已写入 C:\Users\hoperun\AppData\Local\Temp\ev-whi_jfpw\q.json
+结果已写入 <home>\AppData\Local\Temp\ev-whi_jfpw\q.json
 账本已更新：<repo>\data\kb\quality_ledger\商用大数据.json（第 6 次）
 

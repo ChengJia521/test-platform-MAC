@@ -1,0 +1,155 @@
+# -*- coding: utf-8 -*-
+"""模块名出处核对：sheet 名必须是需求原文或侦察快照里真有的页面/菜单名。
+
+为什么单独一层（2026-11-05 真机 77 条实测）：
+一条用例挂在哪个 sheet，评审就按那个页面去执行；真机第一步「进入「X」」的 X
+往往就是模块名。模型给的模块名常见两种毛病，盘点时看不出来、执行时第一步就
+停住，整批白跑：
+
+1. **拼接臆造**：把原文两个片段拼成一个不存在的串（实测 77 条全落在一个
+   PRD 里 0 次出现的「A+B」上，而同一批用例的「页面菜单」列写的是真有出处的
+   「A」）。名字看着像真的，逐条读也不刺眼，只有拿原文对一遍才发现没有这页。
+2. **单模块直通放大**：补全层 `_match_module` 在只有一个模块名时直接复用，
+   于是一个臆造名会被复制到这一批每一条补全用例上（77/77）。
+
+判据只看**整串在不在出处里**（需求原文 / 侦察快照 / 已有页面菜单），不认任何
+业务词，也不需要知道页面叫什么。查不到时按下面的顺序退，都不替产品起名：
+
+    模块名 → 该模块多数用例的「页面菜单」 → 用例引用过且有出处的页面名
+
+一个都退不到就**保留原名**并记一条未决（`unresolved`），交给待澄清清单——
+改名改错比不改更糟：评审拿着一个同样点不到的名字，还以为平台修好了。
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter, OrderedDict
+
+from core.generator.fact_guard import FactGuard
+from core.generator.fact_refs import _is_path, page_refs
+
+# 改名时要跟着一起改的文本列：模块名会以「进入「X」」的形式写进步骤与预期，
+# 只改 sheet 名会留下一个指向旧名的死引用（真机照样停在这一步）。
+_TEXT_COLS = ("测试步骤", "预期结果", "用例标题", "前置条件", "备注")
+
+# 分段分隔符：原文常写「A/B 可视化」，模型改写成「A-B 可视化」。
+# 这类只是分隔符不同、每一段都有出处，不能算编造（实测 4 个模块属此类）。
+_SEG = re.compile(r"\s*[-—–·/]\s*")
+
+
+def _segments_grounded(name: str, g: FactGuard) -> bool:
+    """整体查不到、但**每一段**都有出处 → 分隔符/语序差异，不是编造。
+
+    用 all 不用 any：模块名是页面名，只有一段有据（「某页面-瞎写的区」）时
+    整体仍指不到一个真页面，不能放过。段太短（<2 字）不参与判断，否则
+    「A-列表」里的「列表」这种通用词会把任何拼接名都放过。
+    """
+    parts = [p for p in _SEG.split(str(name or "").strip()) if len(p) >= 2]
+    return len(parts) >= 2 and all(g.grounded(p) for p in parts)
+
+
+def _menu_pick(items: list[dict], g: FactGuard) -> str:
+    """退路一：这一组用例里出现最多、且有出处的页面菜单。"""
+    cnt = Counter(str(c.get("页面菜单") or "").strip() for c in items)
+    for name, _n in cnt.most_common():
+        if name and g.grounded(name):
+            return name
+    return ""
+
+
+def _ref_pick(items: list[dict], g: FactGuard) -> str:
+    """退路二：用例自己引用过（「进入「X」」）、且有出处的页面名。"""
+    cnt: Counter = Counter()
+    for c in items:
+        for name in page_refs(c):
+            if name and not _is_path(name) and g.grounded(name):
+                cnt[name] += 1
+    return cnt.most_common(1)[0][0] if cnt else ""
+
+
+def _rename_text(old: str, new: str, text: str) -> str:
+    """把文本里的旧模块名换成新名（整串替换，不改句子结构）。
+
+    只替换**完整旧名**，所以不会碰到别的词：旧名本身就是那个查不到出处的串，
+    它出现在句子里只可能是指那个不存在的页面。
+    """
+    s = str(text or "")
+    if not s or not old or old == new:
+        return s
+    return s.replace(old, new)
+
+
+def reconcile(cases: list[dict], requirement: str = "",
+              project: str = "") -> tuple[list[dict], dict]:
+    """逐模块核对名称出处；有出处的原样放过，没出处的按退路改名。
+
+    返回 (用例, 统计)。统计里的 `unresolved` 是连退路都找不到的模块名——
+    调用方应当把它报出来，而不是当成已修复。
+    """
+    rows = [c for c in (cases or []) if isinstance(c, dict)]
+    stat = {"modules": 0, "checked": 0, "renamed": 0, "cases_touched": 0,
+            "unresolved": [], "detail": {}, "merged_sheets": 0, "derived": 0}
+    if not rows:
+        return rows, stat
+    g = FactGuard(requirement, project)
+    groups: "OrderedDict[str, list[dict]]" = OrderedDict()
+    for c in rows:
+        groups.setdefault(str(c.get("模块") or "").strip(), []).append(c)
+    stat["modules"] = len([k for k in groups if k])
+
+    mapping: dict[str, str] = {}
+    for mod, items in groups.items():
+        if not mod:
+            continue                       # 没写模块的用例由调用方兜底，这里不动
+        stat["checked"] += 1
+        if g.grounded(mod):
+            continue
+        if _segments_grounded(mod, g):
+            stat["derived"] += 1           # 分隔符差异，改名反而更远
+            continue
+        new = _menu_pick(items, g) or _ref_pick(items, g)
+        if not new:
+            stat["unresolved"].append(mod)
+            continue
+        if new != mod:
+            mapping[mod] = new
+
+    if mapping:
+        for c in rows:
+            mod = str(c.get("模块") or "").strip()
+            new = mapping.get(mod)
+            if not new:
+                continue
+            for col in _TEXT_COLS:
+                if c.get(col):
+                    c[col] = _rename_text(mod, new, c[col])
+            c["模块"] = new
+            # 页面菜单原本写的就是这个模块名时一并改，别留两套口径
+            if str(c.get("页面菜单") or "").strip() == mod:
+                c["页面菜单"] = new
+            stat["cases_touched"] += 1
+        after = {str(c.get("模块") or "").strip() for c in rows}
+        stat["renamed"] = len(mapping)
+        stat["detail"] = dict(list(mapping.items())[:6])
+        # 两个旧模块退到同一个页面时 sheet 会合并，条数不变但页数变少，要报出来
+        stat["merged_sheets"] = max(0, stat["modules"] - len([x for x in after if x]))
+    return rows, stat
+
+
+def summary(stat: dict) -> str:
+    """一行结论，进生成日志与自检表。"""
+    n = int(stat.get("renamed") or 0)
+    miss = stat.get("unresolved") or []
+    head = (f"核对 {stat.get('modules', 0)} 个模块名：{n} 个在需求/快照里查不到出处，"
+            f"已按页面菜单改名（影响 {stat.get('cases_touched', 0)} 条）")
+    if not n:
+        head = f"核对 {stat.get('modules', 0)} 个模块名：全部有出处"
+    if stat.get("derived"):
+        head += f"；{stat['derived']} 个仅分隔符与原文不同（各段均有出处，未改）"
+    if miss:
+        head += f"；另有 {len(miss)} 个查不到也无可退页面（{'、'.join(miss[:3])}）"
+    return head
+
+
+__all__ = ["reconcile", "summary"]

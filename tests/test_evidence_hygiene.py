@@ -45,6 +45,20 @@ def test_scrub_leaves_business_text_alone():
     assert ce.scrub(s) == s
 
 
+def test_scrub_masks_home_dir_user_name():
+    """仓库外的绝对路径（工具临时文件）带机器用户名 → 换成 <home>，路径形状保留。
+
+    2026-11-05 实测漏过一处：基准台把 `C:\\Users\\<名>\\AppData\\...\\q.json`
+    写进 quality.txt，只遮仓库根抓不到它。
+    """
+    win = r"C:\Users\somebody\AppData\Local\Temp\ev-x\q.json"
+    out = ce.scrub(win)
+    assert "somebody" not in out and out.startswith("<home>")
+    assert out.endswith("q.json")
+    for p in ("/Users/somebody/x.json", "/home/somebody/x.json"):
+        assert "somebody" not in ce.scrub(p), p
+
+
 def test_evidence_tree_is_publishable():
     """仓库里已有的每份证据：必须有 manifest，且不含敏感串、不超重。"""
     if not os.path.isdir(ce.EVID):
@@ -63,6 +77,8 @@ def test_evidence_tree_is_publishable():
             for word in ("password", "api_key", "apikey"):
                 assert word not in text.lower() or "<redacted>" in text, \
                     f"{name}/{f} 含明文 {word}"
+            for pat in ("C:\\Users\\", "/Users/", "/home/"):
+                assert pat not in text, f"{name}/{f} 含家目录路径 {pat}"
 
 
 def test_manifest_is_json_with_commit():
