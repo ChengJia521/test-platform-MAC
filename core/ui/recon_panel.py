@@ -79,7 +79,9 @@ def _mark_vis(page) -> int:
 
 
 # 结构展开器名字采集：DOM 上 aria-haspopup / aria-expanded / summary 类元素。
-# 这类元素语义就是「展开更多」，天然排除提交/删除类写操作，比按名字猜更安全。
+# 注意：这类元素**不天然安全**——名字为「同步数据」的按钮也带 aria-expanded，
+# 而探针侧对这类写操作词是明令拒点的。所以结构法补收的候选必须过同一道
+# _FORBIDDEN 黑名单（见 panel_triggers），词表白名单路径行为不变。
 _POPUP_NAMES_JS = (
     '() => Array.from(document.querySelectorAll('
     '"button[aria-haspopup],button[aria-expanded],'
@@ -96,7 +98,12 @@ def panel_triggers(table: dict, tabs, popup_names=None) -> list[dict]:
     光靠 PANEL_WORDS 必漏（2026-11-05 ego 对照实验用平台自己的 panel_triggers
     实测：词表法只认出「批量设置」，漏掉了带 aria-haspopup 的那个开关，
     藏进面板的字段就采不到）。不传 → 行为与旧版逐字一致（向后兼容）。
+
+    结构法候选额外过探针的写操作黑名单（`state_probe._FORBIDDEN`）：只走词表
+    路径的按钮维持原行为，新增的补收通道不豁免（2026-11-05 自查：「同步数据」
+    带 aria-expanded 会被结构法收进来之点在侦察里点掉，探针侧同词是拒点的）。
     """
+    from core.ui.state_probe import _FORBIDDEN
     tab_names = {str(t.get("name") or "") for t in tabs or []}
     pops = [str(p).strip() for p in (popup_names or []) if len(str(p).strip()) >= 2]
     out, seen = [], set()
@@ -109,9 +116,12 @@ def panel_triggers(table: dict, tabs, popup_names=None) -> list[dict]:
             continue               # 文件选择入口不是面板开关（点了只会要文件）
         if str(e.get("context") or "").endswith(selectors.PANEL_SUFFIX):
             continue                       # 已在某个弹层里的按钮，不再当面板入口
-        if not any(w in name for w in PANEL_WORDS) and \
-                not any(p == name or p in name or name in p for p in pops):
+        word_hit = any(w in name for w in PANEL_WORDS)
+        struct_hit = any(p == name or p in name or name in p for p in pops)
+        if not word_hit and not struct_hit:
             continue
+        if struct_hit and not word_hit and _FORBIDDEN.search(name):
+            continue                       # 结构补收不豁免写操作词
         seen.add(name)
         out.append({"name": name, "role": "button"})
     return out

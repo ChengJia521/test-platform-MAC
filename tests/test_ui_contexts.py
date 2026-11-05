@@ -395,6 +395,18 @@ def test_panel_triggers_popup_names_adds_structural():
     assert rs.panel_triggers(table, [], ["d"]) == []
 
 
+def test_panel_triggers_structural_respects_forbidden():
+    """结构补收通道不豁免写操作词：「同步数据」带 aria-expanded 也不点。
+
+    探针侧 _FORBIDDEN 对这类词是拒点的（侦察里点了会在环境留副作用）；
+    走词表路径的按钮行为不变（PANEL_WORDS 本来就没这些词）。
+    """
+    from core.ui import recon_scan as rs
+    table = {"同步数据": {"role": "button", "name": "同步数据"},
+             "删除记录": {"role": "button", "name": "删除记录"}}
+    assert rs.panel_triggers(table, [], ["同步数据", "删除记录"]) == []
+
+
 def test_popup_names_js_selector_is_plain_css():
     """querySelectorAll 参数必须是纯 CSS：分段带引号是非法选择器，真实页面必抛。
 

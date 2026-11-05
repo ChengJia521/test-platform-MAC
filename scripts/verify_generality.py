@@ -39,7 +39,10 @@ from core.ui.script_generator import generate             # noqa: E402
 from reference_projects import PROJECTS                    # noqa: E402
 from scripts import demo_biz_site                          # noqa: E402
 
-PY = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
+PY = next((os.path.join(ROOT, ".venv", *sub) for sub in
+           (("Scripts", "python.exe"), ("bin", "python"))
+           if os.path.exists(os.path.join(ROOT, ".venv", *sub))),
+          sys.executable)   # 双端：Windows Scripts/，其它 bin/；没有 venv 用当前解释器
 MIN_PASS_RATE = 0.8
 
 
