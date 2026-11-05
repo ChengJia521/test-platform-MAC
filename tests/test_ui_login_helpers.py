@@ -32,7 +32,7 @@ class FakePytest:
 def _ns(**extra):
     """把登录辅助块 exec 进一个独立命名空间（等同生成脚本里的运行环境）。"""
     from core.ui.storage_state import STORAGE_HELPERS as _ST
-    ns = {"os": os, "pytest": FakePytest, "BASE_URL": "http://172.16.41.212:8086/"}
+    ns = {"os": os, "pytest": FakePytest, "BASE_URL": "http://test-env.example.com/"}
     exec(compile(LOGIN_HELPERS, "<login_helpers>", "exec"), ns)
     exec(compile(_ST, "<storage_helpers>", "exec"), ns)
     ns.update(extra)
@@ -108,13 +108,13 @@ def test_login_url_hints_cover_real_chain():
     """真实跳转链上的每一跳都要被认成「还没到业务页」。"""
     ns = _ns()
     for url in (
-        "http://172.16.41.212:8086/login?redirect=/vehicle-query",
-        "https://erpplus-auth.zgslwl.com/login/oauth/authorize?client_id=d1c492&state=abc",
-        "http://172.16.41.212:8086/login/callback?code=xyz&state=abc",
+        "http://test-env.example.com/login?redirect=/vehicle-query",
+        "https://sso.example.com/login/oauth/authorize?client_id=d1c492&state=abc",
+        "http://test-env.example.com/login/callback?code=xyz&state=abc",
     ):
         assert ns["_is_login_url"](url), url
     # 业务页不能误判
-    assert not ns["_is_login_url"]("http://172.16.41.212:8086/vehicle-query")
+    assert not ns["_is_login_url"]("http://test-env.example.com/vehicle-query")
 
 
 def test_abort_page_reports_first_reason_only():

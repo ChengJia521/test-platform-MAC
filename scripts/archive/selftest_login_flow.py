@@ -1,8 +1,8 @@
 """验证「测试地址会跳到另一个域名的登录页」这种场景能被自动登录穿过。
 
-真实站点 `http://172.16.41.212:8086/` 的跳转链（2026-10-26 实测）：
+真实站点 `http://test-env.example.com/` 的跳转链（2026-10-26 实测）：
 
-    8086/  →  8086/login?redirect=/vehicle-query  →  erpplus-auth.zgslwl.com/login/oauth/authorize
+    8086/  →  8086/login?redirect=/vehicle-query  →  sso.example.com/login/oauth/authorize
            →  8086/login/callback?code=…  →  8086/vehicle-query
 
 本自测不看代码只看结果：用**真实生成器**产出多条用例，真开 Chromium 跑 pytest，断言

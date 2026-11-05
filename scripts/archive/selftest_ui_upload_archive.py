@@ -88,7 +88,7 @@ def _main() -> int:
     arch_dir = os.path.join(store.project_dir(PROJ), "cases", "ui")
     up_dir = os.path.join(ROOT, "data", "uploads")
     # 自测会带着 url 调 view_ui_extract，那会把「测试环境记忆」覆盖成 8081/空账号
-    # （曾把 user_001 清掉、把 172.16.41.212:8086 改成 127.0.0.1:8081），必须原样还原。
+    # （曾把 user_001 清掉、把 test-env.example.com 改成 127.0.0.1:8081），必须原样还原。
     env_path = os.path.join(ROOT, "data", "ui_env.json")
     env_backup = None
     if os.path.isfile(env_path):

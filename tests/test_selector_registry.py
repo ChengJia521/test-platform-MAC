@@ -13,7 +13,7 @@ from core.ui import selectors as _sel         # noqa: E402
 class FakePage:
     """scan_page_dom 的最小 page：eval_on_selector_all 返回预置候选。"""
 
-    url = "http://172.16.41.212:8086/vehicle-query"
+    url = "http://test-env.example.com/vehicle-query"
 
     def __init__(self, rows):
         self._rows = rows

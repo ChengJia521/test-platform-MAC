@@ -1,0 +1,28 @@
+{
+ "project": "商用大数据",
+ "created": "2026-11-05 12:30:48",
+ "git": {
+  "commit": "994e2b1",
+  "subject": "全流程实测修复：导出重定向、静默去重可见、追问残片（1783 passed）",
+  "dirty": true
+ },
+ "runtime": {
+  "python": "3.11.17",
+  "platform": "win32"
+ },
+ "inputs": {
+  "cases": "data/projects/商用大数据/cases/ui/【商用大数据】-UI测试用例-20261105.xlsx",
+  "requirement": "data/tmp/req_full.md"
+ },
+ "verdict": {
+  "audit8": "conditional",
+  "summary": "结论：有条件交付｜13/16｜A 可溯源"
+ },
+ "files": {
+  "商用大数据-20261105-win1105/quality.json": "b23ea623b5bbf613",
+  "商用大数据-20261105-win1105/quality.txt": "ac429691cf30ff99",
+  "商用大数据-20261105-win1105/audit8.json": "fe478065f976b202",
+  "商用大数据-20261105-win1105/audit8.txt": "7786a440ba790ab0",
+  "商用大数据-20261105-win1105/generality.json": "80654387b6d0b068"
+ }
+}

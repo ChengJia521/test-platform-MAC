@@ -56,7 +56,20 @@ from core import kb_store                                # noqa: E402
 from core.agents.case_agent import repair, spec          # noqa: E402
 from core.generator import dimensions as dim             # noqa: E402
 
-GOLD_DIR = os.path.join(_ROOT, "data", "eval", "acceptance_cases")
+GOLD_DIR = os.path.join(_ROOT, "data", "kb", "golden_cases")
+
+
+def gold_path(project: str = "") -> str:
+    """人工基线一个项目一个文件；给了项目就只评它，否则评整个目录。
+
+    老路径 data/eval/acceptance_cases 早就不存在了，`--project` 传了却找不到
+    文件时若不回退，结果会静默变成「没有基线可对照」——对照才是基准台的意义。
+    """
+    if project:
+        p = os.path.join(GOLD_DIR, project + ".json")
+        if os.path.exists(p):
+            return p
+    return GOLD_DIR
 # 平台产物的两个可能落点（评估项目区 / 正式项目区）。
 PRODUCT_ROOTS = (os.path.join(_ROOT, "data", "eval", "_tmp_projects"),
                  os.path.join(_ROOT, "data", "projects"))
@@ -91,7 +104,7 @@ def load_cases(path: str) -> list[dict]:
         # 所以按目录分组、每目录只取一个，xlsx 优先（与生产同格式）。
         found = [p for p in glob.glob(os.path.join(path, "**", "*"), recursive=True)
                  if p.lower().endswith((".xlsx", ".json"))
-                 and not os.path.basename(p).startswith("~$")]
+                 and not os.path.basename(p).startswith(("~$", "_"))]
         by_dir: dict[str, list[str]] = {}
         for p in found:
             by_dir.setdefault(os.path.dirname(p), []).append(p)
@@ -106,7 +119,17 @@ def load_cases(path: str) -> list[dict]:
         return rows
     if path.lower().endswith(".json"):
         data = json.load(open(path, encoding="utf-8"))
-        if isinstance(data, dict):
+        if isinstance(data, dict) and "cases" not in data:
+            # 项目金标准按模块分组：{组名: {"cases": [...]}}，逐组摊平。
+            # 不摊平就是空样本——「人工基线对照」会静默变成 0 条。
+            flat: list = []
+            for v in data.values():
+                if isinstance(v, dict):
+                    flat += v.get("cases") or []
+                elif isinstance(v, list):
+                    flat += v
+            data = flat
+        elif isinstance(data, dict):
             data = data.get("cases") or []
         return [c for c in data if isinstance(c, dict)]
     return spec.read_workbook(path)
@@ -299,15 +322,16 @@ def main(argv=None) -> int:
             _req = fh.read()
     out: dict = {}
     gold = None
-    if os.path.isdir(GOLD_DIR):
-        gold_cases = load_cases(GOLD_DIR)
+    gold_src = gold_path(args.project)
+    if os.path.exists(gold_src):
+        gold_cases = load_cases(gold_src)
         if gold_cases:
             gold = score(gold_cases, "人工金标准样本", do_repair=args.repair,
                          requirement=_req, project=args.project)
             print_score(gold)
             out["gold"] = gold
     if not gold:
-        print(f"[提示] 未找到金标准样本：{GOLD_DIR}")
+        print(f"[提示] 未找到金标准样本：{gold_src}")
 
     prod = None
     path = args.cases or ("" if args.gold_only else find_latest_product())

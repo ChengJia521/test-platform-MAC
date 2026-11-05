@@ -3,7 +3,7 @@
 
 跑法：
   .venv/Scripts/python.exe scripts/ui_smoke.py --project 商用大数据 \
-      [--url http://172.16.41.212:8086/]
+      [--url http://test-env.example.com/]
 
 地址/账号/登录态一律环境变量（不硬编码）：
   TEST_BASE_URL / TEST_USERNAME / TEST_PASSWORD / UI_STORAGE_STATE
@@ -44,7 +44,7 @@ def main() -> int:
     ap.add_argument("--url", default=os.environ.get("TEST_BASE_URL", ""))
     args = ap.parse_args()
 
-    base = args.url or "http://172.16.41.212:8086/"
+    base = args.url or "http://test-env.example.com/"
     user, pwd = _creds()
     from core.ui.storage_state import state_path
     storage = os.environ.get("UI_STORAGE_STATE") or state_path(args.project, ROOT)

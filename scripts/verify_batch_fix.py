@@ -24,7 +24,7 @@ from core.ui import recon, selectors  # noqa: E402
 from core.ui.script_generator import generate  # noqa: E402
 
 PROJECT = "商用大数据"
-BASE = "http://172.16.41.212:8086/"
+BASE = "http://test-env.example.com/"
 # 登录态复用：侦察登录 1 次落盘，子集/全量直接带态跑（目标：全程 ≤1 次登录）。
 STORAGE = os.path.join(ROOT, "data", "projects", PROJECT, "data",
                        "ui_storage_state.json")

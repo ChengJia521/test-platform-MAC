@@ -36,11 +36,11 @@ def test_page_name_is_filesystem_safe():
 
 
 def test_abs_url_and_path_of_roundtrip():
-    base = "http://172.16.41.212:8086/"
+    base = "http://test-env.example.com/"
     assert rc.path_of(base) == "/"
     assert rc.path_of(base + "vehicle-query?a=1") == "/vehicle-query"
-    assert rc.abs_url(base, "/vehicle-query") == "http://172.16.41.212:8086/vehicle-query"
-    assert rc.abs_url(base, "/") == "http://172.16.41.212:8086/"
+    assert rc.abs_url(base, "/vehicle-query") == "http://test-env.example.com/vehicle-query"
+    assert rc.abs_url(base, "/") == "http://test-env.example.com/"
 
 
 # ------------------------------------------------------------------ 读写

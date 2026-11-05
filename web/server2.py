@@ -40,6 +40,16 @@ def _mime_for(filename: str) -> str:
 
 class Handler(BaseHTTPRequestHandler):
     def _send(self, body, ctype="text/html; charset=utf-8", extra=None):
+        # 视图返回 {"_redirect": url} 表示「别渲染页面，让浏览器跳过去」（导出追问
+        # 文档这类先落盘再给下载链的流程）。收在这里统一处理：GET 与 POST 两条分发
+        # 都走它，任一侧漏判都会把 dict 当字符串发出去（len(dict)==1 → 空响应，
+        # 实测「导出追问文档」按钮点了没反应）。
+        if isinstance(body, dict) and body.get("_redirect"):
+            self.send_response(302)
+            self.send_header("Location", str(body["_redirect"]))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         raw = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(200)
         self.send_header("Content-Type", ctype)
@@ -114,16 +124,11 @@ class Handler(BaseHTTPRequestHandler):
                        {"Cache-Control": "private, max-age=600"})
             return
 
-        # 生成进度轮询：返回 JSON 而不是页面，供进度页的 fetch 使用。
-        if u.path == "/cases/job":
-            self._send(json.dumps(
-                case_jobs.progress(q.get("jid", [""])[0]), ensure_ascii=False),
-                "application/json; charset=utf-8")
-            return
-
-        # 补充生成批次进度（打回后自动补生成）：同样是给页面轮询的 JSON。
-        if u.path == "/cases/regen/job":
-            self._send(json.dumps(app.view_cases_regen_job(q), ensure_ascii=False),
+        # 生成 / 补充生成批次进度：只回 JSON，供进度页每 2 秒 fetch（不渲染页面）。
+        if u.path in ("/cases/job", "/cases/regen/job"):
+            res = (case_jobs.progress(q.get("jid", [""])[0])
+                   if u.path == "/cases/job" else app.view_cases_regen_job(q))
+            self._send(json.dumps(res, ensure_ascii=False),
                        "application/json; charset=utf-8")
             return
 
@@ -256,13 +261,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             result = fn(f)
-            # A view may ask for a redirect instead of rendering a page.
-            if isinstance(result, dict) and result.get("_redirect"):
-                self.send_response(302)
-                self.send_header("Location", result["_redirect"])
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-                return
+            # 重定向约定收在 _send 里（见其注释），这里不用再判。
             # /report/load 等返回 JSON，供页面局部更新（不刷新整页）。
             # view 可以返回 dict 或已 dumps 的字符串：_send 不认 dict，
             # 这里统一兜一层，否则 len(dict) 会被当成字节数写出截断内容。

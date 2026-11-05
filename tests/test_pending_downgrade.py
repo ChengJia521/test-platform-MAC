@@ -163,3 +163,17 @@ def test_field_matrix_does_not_emit_placeholder_title():
     pending = [t for t in titles if t.startswith("T-xx 待澄清")]
     assert pending and "口径未落到具体字段" in pending[0]
     assert stats.get("gaps") == 1
+
+
+def test_numeric_fragment_is_not_a_field_name():
+    """表格切碎后的纯数字首格不是字段名，不能问「6校验口径未定义」。
+
+    2026-11-05 真实 PRD 实测：追问清单里出现「6校验口径未定义」「2校验口径未定义」，
+    来自「6位号 → 蓝色」这类说明句；产品对这种问题无从答起。
+    同时**空首格必须保留**——那是「缺字段名」的合法信号，别一起挡掉。
+    """
+    from core.generator.field_spec_rows import _not_field_row
+    assert _not_field_row("| 6 | 蓝色 |", "6") is True
+    assert _not_field_row("| 20 | 黄色 |", "20") is True
+    assert _not_field_row("必填，长度不超过 20 个字符。", "") is False
+    assert _not_field_row("| 机型代码 | 必填 |", "机型代码") is False

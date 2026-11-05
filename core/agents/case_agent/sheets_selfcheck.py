@@ -122,6 +122,17 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
         ("覆盖页签", sheets),
         ("用例总数", f"{len(cases)} 条"),
     ]
+    # 标题去重必须报出来（2026-11-05 实测）：同模块同名用例在落盘前被删，此前
+    # meta 里留了痕但没上表，用户只看到「通过 90 条 / 文件 77 条」对不上账，
+    # 完全不知道少了 13 条、少的是哪些。删得对，但必须让人看得见。
+    dedup = meta.get("title_dedup") or {}
+    if dedup.get("dropped") or dedup.get("renamed"):
+        rows.append(("标题去重",
+                     f"删除 {dedup.get('dropped', 0)} 条（同模块标题完全相同，"
+                     f"执行动作与落点一样，不可能发现新缺陷）；"
+                     f"改名 {dedup.get('renamed', 0)} 条（跨模块同名，标题补模块名区分）"))
+        for t in (dedup.get("detail_drop") or [])[:6]:
+            rows.append(("标题去重明细", f"删除：{t}"))
     # P0 占比体检（只警示不拦）：占比超阈值时把警示与 P0 清单一起写进自检表，
     # 人工打开文件第一眼就能看到「这批判例是不是把什么都标成 P0 了」。
     try:

@@ -85,7 +85,7 @@ def _decode(raw: bytes) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--file", required=True)
-    ap.add_argument("--url", default="http://172.16.41.212:8086/")
+    ap.add_argument("--url", default="http://test-env.example.com/")
     ap.add_argument("--project", default="商用大数据")
     ap.add_argument("--subset", choices=("all", "core"), default="all")
     ap.add_argument("--min-pass", type=int, default=0)

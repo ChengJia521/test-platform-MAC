@@ -1,10 +1,10 @@
 """注入生成脚本的「登录辅助」代码块（纯字符串模板，不执行）。
 
-2026-10-26 真实站点（`http://172.16.41.212:8086/`）实测出的完整跳转链：
+2026-10-26 真实站点（`http://test-env.example.com/`）实测出的完整跳转链：
 
     8086/                              → SPA 守卫 JS 重定向
     8086/login?redirect=/vehicle-query → 站内中转
-    erpplus-auth.zgslwl.com/login/oauth/authorize?client_id=…&state=…  → 真正的登录页（Casdoor，标题 ERP+）
+    sso.example.com/login/oauth/authorize?client_id=…&state=…  → 真正的登录页（Casdoor，标题 ERP+）
     8086/login/callback?code=…         → 回调换 JWT
     8086/vehicle-query                 → 业务页
 

@@ -124,8 +124,17 @@ def test_main_writes_json(tmp_path):
 
 
 def test_gold_dir_has_459_cases_once():
-    """金标准样本必须能读到；条数是 459（不是 918——同目录两种格式只读一份）。"""
-    if not os.path.isdir(bench.GOLD_DIR):
-        pytest.skip("没有金标准样本目录")
-    rows = bench.load_cases(bench.GOLD_DIR)
-    assert len(rows) == 459, f"金标准条数应为 459，实际 {len(rows)}"
+    """金标准必须能读到，且只算一遍（同目录两种格式不重复计）。
+
+    项目金标准是「按模块分组」的 dict（{组名: {"cases": [...]}}），不摊平就是
+    0 条——「没有基线可对照」会静默通过。条数不写死：和文件里逐组 len(cases)
+    对账，只守下限防归零。（声明字段 case_count 与实际不符，不能拿来对数。）
+    """
+    p = bench.gold_path("商用大数据")
+    if not os.path.exists(p):
+        pytest.skip("没有金标准样本文件")
+    rows = bench.load_cases(p)
+    raw = json.load(open(p, encoding="utf-8"))
+    expect = sum(len(v.get("cases") or []) for v in raw.values())
+    assert len(rows) == expect, f"金标准读到 {len(rows)} 条，文件里 {expect} 条"
+    assert len(rows) > 400, f"金标准只读到 {len(rows)} 条，疑似格式没认"

@@ -9,7 +9,7 @@
 所以跑多少次都不消耗登录次数）：
 
     .venv/Scripts/python.exe scripts/verify_assertion_struct.py \
-        --project 商用大数据 --url http://172.16.41.212:8086/vehicle-query
+        --project 商用大数据 --url http://test-env.example.com/vehicle-query
 
 输出每条断言的 PASS / FAIL 与失败原因，最后给出假失败率。
 登录态失效时不自动重登（登录次数是硬资源，第 4 次起限流 12 分钟），

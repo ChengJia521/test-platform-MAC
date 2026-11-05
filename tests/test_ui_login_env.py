@@ -71,9 +71,9 @@ def test_cred_hint_warns_when_missing():
 
 def test_pytest_env_bypasses_proxy_for_target_host():
     """被测地址必须进 NO_PROXY：本机代理会把内网请求打到代理上（502/超时）。"""
-    env = app2._pytest_env({"BASE_URL": "http://172.16.41.212:8086/"})
-    assert "172.16.41.212" in env["NO_PROXY"]
-    assert "172.16.41.212:8086" in env["NO_PROXY"]
+    env = app2._pytest_env({"BASE_URL": "http://test-env.example.com/"})
+    assert "test-env.example.com" in env["NO_PROXY"]
+    assert "test-env.example.com" in env["NO_PROXY"]
     # 端口片段写错（无端口）时也不能崩
     env2 = app2._pytest_env({"BASE_URL": "http://example.com/x"})
     assert "example.com" in env2["NO_PROXY"]
