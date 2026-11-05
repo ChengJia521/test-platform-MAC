@@ -40,6 +40,8 @@ import web.question_store as question_store  # noqa: E402
 import web.questions_doc as questions_doc  # noqa: E402
 # 需求对齐（生成前置确认，2026-11-05）：提纲/编辑页与注入都在 web/align_views。
 import web.align_views as align_views  # noqa: E402
+# 缺陷转回归（bugs/ 单据 → R- 用例，2026-11-05）：生成与并入都在 web/bug_views。
+import web.bug_views as bug_views  # noqa: E402
 # UI 执行的异步化：pytest 放后台线程 + 子进程跑，页面轮询真实进度。
 import web.exec_jobs as exec_jobs  # noqa: E402
 # 静态外观（赛博风 CSS）单独放 assets：视图函数改起来不用在 4000 行里翻样式。
@@ -337,7 +339,7 @@ value="{esc(project)}" title="沿用第 1 步填写的项目名"></label>
 <div class="bar"><label>补充约束：<input type="text" name="extra" size="60"
 placeholder="选填：不测的范围、特殊环境、已知缺陷等"></label></div>
 <div class="bar"><span class="hint">其他生成方式：</span>
-<button class="btn sm gray" type="button" disabled title="即将支持">缺陷补回归用例 · 即将支持</button>
+{bug_views.bugs_entry_html(project)}
 <button class="btn sm gray" type="button" disabled title="即将支持">存量回归/冒烟 · 即将支持</button>
 {_questions_entry_html(project)}
 {align_views.align_entry_html(project)}</div>

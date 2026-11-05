@@ -160,12 +160,23 @@ def test_page_step1_has_two_optional_slots(tmp_root):
 
 
 def test_page_step2_has_placeholder_buttons(tmp_root):
-    """第 2 步：两个占位按钮 disabled + 即将支持，不实现逻辑。"""
+    """第 2 步入口区：缺陷转回归已实现（无单据→disabled 占位，不骗人），
+    存量回归仍是占位。"""
     app._save_prd_docs({"change_text": "一点变更"}, "p")
     html = app.view_cases({"step": ["2"], "project": ["p"]})
-    assert ('disabled title="即将支持">缺陷补回归用例 · 即将支持</button>') in html
+    assert "缺陷补回归用例 · 暂无单据" in html      # tmp_root 没有 bugs/ → 占位
     assert ('disabled title="即将支持">存量回归/冒烟 · 即将支持</button>') in html
     assert 'name="chapter"' not in html        # 只B 模式不显示章节勾选
+
+
+def test_page_step2_bugs_entry_links_when_present(tmp_root):
+    """bugs/ 有单据时入口变真链接（带张数），不再是占位。"""
+    bugs = tmp_root / "bugs"
+    bugs.mkdir()
+    (bugs / "BUG-20260101-001-甲.md").write_text("# x\n", encoding="utf-8")
+    app._save_prd_docs({"change_text": "一点变更"}, "p")
+    html = app.view_cases({"step": ["2"], "project": ["p"]})
+    assert 'href="/cases/bugs?project=p"' in html and "1 张单据" in html
 
 
 def test_page_mode_switch_chapter_list(tmp_root):
