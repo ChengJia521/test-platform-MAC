@@ -1,1 +1,0 @@
-{"node": "data/projects/支付交易/runs/generality-20261105-123840/script.py::test_04_正向切换退款明细页签查看退款交易[chromium]", "name": "test_04_正向切换退款明细页签查看退款交易[chromium]", "status": "failed", "url": "http://127.0.0.1:51300/trade", "shot": "test_04-c23ae8.png", "phase": "call"}

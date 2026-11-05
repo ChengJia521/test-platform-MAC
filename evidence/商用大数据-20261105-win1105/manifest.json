@@ -1,9 +1,9 @@
 {
  "project": "商用大数据",
- "created": "2026-11-05 12:30:48",
+ "created": "2026-11-05 12:39:30",
  "git": {
-  "commit": "994e2b1",
-  "subject": "全流程实测修复：导出重定向、静默去重可见、追问残片（1783 passed）",
+  "commit": "c5bd20d",
+  "subject": "接入 win-dev：本机全部改动落到新库基线（1791 passed）",
   "dirty": true
  },
  "runtime": {
@@ -20,9 +20,9 @@
  },
  "files": {
   "商用大数据-20261105-win1105/quality.json": "b23ea623b5bbf613",
-  "商用大数据-20261105-win1105/quality.txt": "ac429691cf30ff99",
+  "商用大数据-20261105-win1105/quality.txt": "fda667533c6776f9",
   "商用大数据-20261105-win1105/audit8.json": "fe478065f976b202",
   "商用大数据-20261105-win1105/audit8.txt": "7786a440ba790ab0",
-  "商用大数据-20261105-win1105/generality.json": "80654387b6d0b068"
+  "商用大数据-20261105-win1105/generality.json": "39a7907813caba3d"
  }
 }
