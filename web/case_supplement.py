@@ -115,6 +115,21 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
                     src="模块名核对")
             except Exception as e:      # noqa: BLE001  台账坏了不能拖垮生成
                 _append_steps(jid, [f"[模块名核对] 追问台账写入失败：{type(e).__name__}: {e}"])
+    # 最后一道（2026-11-06）：预期里仍查无出处的引号引用一律降级。
+    # 必须在 `module_grounded.reconcile` **之后**——那一步会把模块名改成有出处的
+    # 真名并同步改「进入「X」」；先降级的话，X 已被换成占位，改名就无从下手了。
+    # 判据是「需求原文与页面证据都没有」，所以需求里写明的字段名不受影响：
+    # 页面没渲染出这个字段是**缺陷**，不是用例编造。
+    ur_stat = {"demoted": 0, "loc": 0, "text": 0, "details": []}
+    if merged:
+        merged, ur_stat = fact_fill.demote_unref(
+            merged, requirement, str((meta or {}).get("project") or ""))
+        if ur_stat["demoted"]:
+            _append_steps(jid, [
+                f"[无出处降级] {ur_stat['demoted']} 条预期里有 {ur_stat['loc']} 处位置名、"
+                f"{ur_stat['text']} 处文案在需求与页面证据里都查不到，已改为"
+                f"「（页面名待确认）」/「（文案以实测为准）」："
+                + "、".join(ur_stat["details"][:5])])
     if extra:
         out["cases"], out["count"] = merged, len(merged)
         # 三类补充分开报数：字段规格 / 专项手法 / 功能点呈现。混成一个数字后

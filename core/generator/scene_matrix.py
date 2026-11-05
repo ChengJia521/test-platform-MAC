@@ -28,6 +28,7 @@ from __future__ import annotations
 import re
 
 from core.generator.case_skeleton import case as _case
+from core.generator.scene_shape import shape as _shape
 
 __all__ = ["build", "summary"]
 
@@ -257,14 +258,14 @@ def build(body: str, module: str = "", menu: str = "",
             # 等于让执行人去找一个不存在的入口。
             page = f"「{module}」" if module else "目标页面"
             area = f"「{name}-{head_txt}」" if name else f"「{head_txt}」"
-            list_txt = "、".join(els)
-            steps = [f"进入{page}后，打开{area}所在的页面或页签。",
-                     f"查看{area}区域内实际呈现的信息项。"]
-            expects = [
-                f"页面进入{page}，{area}可见。",
-                (f"{area}区域可见「{list_txt}」这一项。" if len(els) == 1
-                 else f"{area}区域可见以下 {len(els)} 项：{list_txt}。"),
-            ]
+            # 形状单独一层（`scene_shape`）：只认能判 PASS/FAIL 的真值句——
+            # 字段清单给「逐字+顺序+列数」，取值枚举给「可选项+项数」，
+            # 都给不出就跳过。旧写法「区域可见以下 N 项」对任何实现都为真。
+            shaped = _shape(head_txt, els, page, area)
+            if shaped is None:
+                stat["rule"] += 1
+                continue
+            steps, expects = shaped
             note_txt = f"呈现核对：需求原文「{item[:40]}」"
             if pre:
                 note_txt += f"；适用场景：{pre[:40]}"

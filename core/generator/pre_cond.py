@@ -103,8 +103,15 @@ def build(module: str, menu: str = "") -> str:
     project = current_project()
     env = _cfg(project, "env_profile.json")
     entry = str(env.get("entry") or "").strip()
-    path = (f"登录后经「{entry}」进入「{module}」页" if entry
-            else f"登录后经菜单「{menu or module}」进入「{module}」页")
+    if entry:
+        path = f"登录后经「{entry}」进入「{module}」页"
+    elif menu:
+        path = f"登录后经菜单「{menu}」进入「{module}」页"
+    else:
+        # 菜单名没出处就不写成「经菜单「X」」（2026-11-06）：那会把模块名冒充成
+        # 一行菜单标签，执行人照着点不到，判据也会把它记成编造。写「以实测为准」
+        # 至少是诚实的——执行前问一句就能补，写错了没人会怀疑。
+        path = f"登录后进入「{module}」页（该页菜单名以实测为准）"
     acct = _account(env) or _UNSET
     lines = [
         f"1. 账号与角色：{acct}，需具备「{module}」的访问权限。",

@@ -62,3 +62,20 @@ def test_keyword_from_another_row_does_not_mark_element_present():
     assert "环境与版本" in pre_cond._missing(pre), pre_cond._missing(pre)
     # 同一句里的「环境」不能把「数据起始状态」也带成已写
     assert "数据起始状态" not in pre_cond._missing(pre)
+
+
+# ---- 菜单名没出处时不许拿模块名冒充（2026-11-06）---------------------------
+# 旧写法 `menu or module` 会把章节短名写进「经菜单「X」」，执行人第一步就找不到
+# 入口（实测 11 条）。判据 `fact_refs.menu_refs` 也会把它记成编造。
+
+def test_build_without_menu_does_not_pass_module_off_as_menu(monkeypatch):
+    monkeypatch.setattr(pre_cond, "_cfg", lambda *a, **k: {})
+    text = pre_cond.build("甲/乙页面", "")
+    assert "经菜单「甲/乙页面」" not in text
+    assert "菜单名以实测为准" in text
+
+
+def test_build_with_menu_keeps_menu_form(monkeypatch):
+    monkeypatch.setattr(pre_cond, "_cfg", lambda *a, **k: {})
+    text = pre_cond.build("甲页面", "甲菜单")
+    assert "经菜单「甲菜单」" in text

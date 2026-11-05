@@ -124,15 +124,21 @@ _PAGE_WORD = re.compile(r"查询|管理|列表|详情|配置|导出|导入|看�
 
 
 def short_title(title: str) -> str:
-    r"""章节标题 → 可当模块名的短名（去掉编号前缀与分隔符）。
+    r"""章节标题 → 可当模块名的短名（只去掉编号前缀与分隔符）。
 
-    模块名要进 sheet 名（≤31 字符、禁 \ / ? * [ ] :），所以不能带「3.1.1.1.2」。
+    **不清洗 Excel 非法字符**（2026-11-06 修正）：模块名会被写进
+    「前置条件 → 入口路径 → 经菜单「X」」和「进入「X」页」，而菜单是屏幕上
+    的一行字面标签——把需求原文的 `A/B` 改成 `A-B` 就点不到（实测 11 条用例
+    的入口因此作废，判据把这 11 处记成「菜单名编造」，其实是我这里改坏了一个
+    字符）。sheet 名该走的清洗在 `spec_normalize.sheet_name()`，那里是删字符
+    不是换字符，也不会回灌到正文。**这里不重复做那件事。**
+
     只做结构处理，不改写标题内容；**文档级标题返回空**，由调用方换用页面名。
     """
     s = _LEAD_NUM.sub("", str(title or "")).strip(" ·-—、.．")
     if _META_TITLE.search(s) and not _PAGE_WORD.search(s):
         return ""
-    return re.sub(r"[\\/?*\[\]:]", "-", s)[:24].strip()
+    return s[:24].strip()
 
 
 def titles(text: str) -> list[str]:

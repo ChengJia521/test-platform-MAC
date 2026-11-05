@@ -70,10 +70,12 @@ def read_cases(path: str) -> tuple[list[dict], int]:
 
 def judge(cases: list[dict], prd: str, project: str) -> dict:
     """四条尺子逐条量。返回结构里每一处缺失都带用例编号，便于逐条举证。"""
+    prd_doc = str(prd or "")
     kinds: dict[str, int] = defaultdict(int)
     total_line = 0
     by_case_kind: dict[str, dict] = {}
     bad_lit: dict[str, list[str]] = defaultdict(list)
+    snap_miss: dict[str, list[str]] = defaultdict(list)
     with cache.use(project):
         for c in cases:
             cid = c["用例编号"] or c["用例标题"][:12]
@@ -87,9 +89,13 @@ def judge(cases: list[dict], prd: str, project: str) -> dict:
                 own[kind] += 1
                 total_line += 1
                 for lit in QUOTED.findall(line):
-                    if page_evidence.check(lit, project) == "miss" \
-                            and not SOFT.search(line):
-                        bad_lit[cid].append(lit)
+                    # 分两类，别混成一个数（2026-11-06 自证纠偏）：
+                    # ① 需求原文也没有 → 真无据，用例自己造的字；
+                    # ② 需求有、快照没采到 → **侦察缺口**，不是用例的错。
+                    # ②里还可能是字段名/枚举值：页面没渲染它是**缺陷**，断它应当成立。
+                    if SOFT.search(line) or page_evidence.check(lit, project) != "miss":
+                        continue
+                    (bad_lit if lit not in prd_doc else snap_miss)[cid].append(lit)
             by_case_kind[cid] = dict(own)
 
     # ② 两档口径：旧（非 todo 即算）/ 有据（非 todo 且本条无无据字面量）
@@ -132,10 +138,12 @@ def judge(cases: list[dict], prd: str, project: str) -> dict:
     return {"cases": len(cases), "lines": total_line,
             "kinds": dict(kinds), "trio": {k: dict(v) for k, v in trio.items()},
             "refs": ref, "shell": shell, "bad_lit": dict(bad_lit),
+            "snap_miss": dict(snap_miss),
             "all_four": sorted(all_four), "trio_ok": sorted(trio_ok),
             "same": {"can_judge_old": len(not_todo), "can_judge_grounded": len(grounded),
                      "miss_literals": sum(len(v) for v in bad_lit.values()),
-                     "miss_cases": len(bad_lit)}}
+                     "miss_cases": len(bad_lit),
+                     "snap_miss_literals": sum(len(v) for v in snap_miss.values())}}
 
 
 def report(res: dict, meta: dict) -> str:
@@ -154,8 +162,10 @@ def report(res: dict, meta: dict) -> str:
                f"  有据口径 {s['can_judge_grounded']}/{n}"
                f"（{s['can_judge_grounded'] * 100 // n}%）")
     out.append(f"   句级类别：{res['kinds']}")
-    out.append(f"   无据字面量 {s['miss_literals']} 处 / {s['miss_cases']} 条用例"
-               f"（页面上查不到，断它必假失败）")
+    out.append(f"   无据引用 {s['miss_literals']} 处 / {s['miss_cases']} 条用例"
+               f"（需求原文也没有，用例自己造的字）")
+    out.append(f"   侦察缺口 {s['snap_miss_literals']} 处"
+               f"（需求有出处、快照没采到：字段名/枚举值属此类，页面没渲染是缺陷，不算编造）")
     lack = []
     for m, d in res["trio"].items():
         miss = [k for k in ("正向", "异常", "边界") if d.get(k, 0) == 0]

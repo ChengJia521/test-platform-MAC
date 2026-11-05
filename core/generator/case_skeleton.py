@@ -43,7 +43,7 @@ def case(title: str, module: str, menu: str, steps: list[str],
         "预期结果": "\n".join(f"{i}、{e}" for i, e in enumerate(expects, 1)),
         "优先级": prio,
         "备注": note,
-        "页面菜单": menu or module,
+        "页面菜单": menu or "",
         "模块": module,
         # 生成阶段这两列必须留空，但列要在——否则 spec_check 会按「缺列」报 C1。
         "测试结果": "",

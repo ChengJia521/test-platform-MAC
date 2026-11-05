@@ -122,3 +122,42 @@ def test_demote_leaves_clean_expect_alone():
     case = {"用例标题": "【边界】甲-取上限", "预期结果": "1、正常接受。", "备注": "原备注"}
     out, stat = fact_fill.demote([dict(case)])
     assert stat["demoted"] == 0 and out[0]["备注"] == "原备注"
+
+
+# ---------------------------------------------------------------- demote_unref
+# 2026-11-06：预期里查无出处的引号引用一律降级。现行交付稿实测 42 处 / 19 条，
+# 断它必假失败。守四件事：需求有出处不动、页面证据有不动、字段名不误伤、两种占位。
+
+
+def test_demote_unref_drops_unknown_location_name():
+    case = {"用例标题": "【正向】甲",
+            "预期结果": "1、页面跳转至「甲弹窗」。\n2、保存成功。", "备注": ""}
+    out, stat = ff.demote_unref([case], "需求原文里没有这个词", "无此项目")
+    assert stat["demoted"] == 1 and stat["loc"] == 1
+    assert "「甲弹窗」" not in out[0]["预期结果"]
+    assert "（页面名待确认）" in out[0]["预期结果"]
+    # 只动查不到的那一处，别的字不动
+    assert "保存成功" in out[0]["预期结果"]
+
+
+def test_demote_unref_keeps_requirement_text():
+    """需求原文里有的字不动——字段名/枚举值靠它豁免（页面没渲染是缺陷，不是编造）。"""
+    case = {"用例标题": "【正向】甲",
+            "预期结果": "1、下拉展示「甲、乙、丙」三项。", "备注": ""}
+    out, stat = ff.demote_unref([case], "下拉展示「甲、乙、丙」三项", "无此项目")
+    assert stat["demoted"] == 0
+    assert out[0]["预期结果"] == case["预期结果"]
+
+
+def test_demote_unref_marks_text_placeholder_for_non_location():
+    case = {"用例标题": "【异常】甲", "预期结果": "1、页面提示「必填项未填」。", "备注": "原备注"}
+    out, stat = ff.demote_unref([case], "需求里没写这句提示", "无此项目")
+    assert stat["text"] == 1
+    assert "（文案以实测为准）" in out[0]["预期结果"]
+    assert "原备注" in out[0]["备注"]
+
+
+def test_demote_unref_ignores_case_without_quotes():
+    case = {"用例标题": "【正向】甲", "预期结果": "1、结果列表刷新。", "备注": ""}
+    out, stat = ff.demote_unref([case], "", "无此项目")
+    assert stat["demoted"] == 0 and out[0]["预期结果"] == case["预期结果"]

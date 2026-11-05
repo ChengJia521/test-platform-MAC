@@ -122,7 +122,11 @@ def supplement(requirement: str, cases: list[dict],
         module = (_match_module(title, names) or _sec.short_title(title)
                   or _by_body(body, names)
                   or (names[0] if names else "字段校验矩阵"))
-        menu = menus.get(module, module)
+        menu = menus.get(module, "")
+        # 菜单名取不到就**留空**，不再拿模块名兜底（2026-11-06）：模块名是章节
+        # 标题的短名，页面上不一定有一行一模一样的字；拿它当菜单名写进
+        # 「经菜单「X」」，执行人第一步就找不到入口（实测 11 条全停在这一步）。
+        # 空值让 `pre_cond` 写「菜单名以实测为准」，好过写一个假的。
         plan = action_plan(body)
         # 幂等（I）/ 依赖（D）两维**先跑**，且不依赖字段规格：这两项恰恰常出现在
         # 「只讲流程、不讲字段」的章节（数据同步、回调通知），挂在 specs 判空之后

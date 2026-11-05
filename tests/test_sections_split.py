@@ -73,3 +73,16 @@ def test_locate_reports_owning_section():
     assert "甲功能" in sections.locate(text, "甲按钮")
     assert "乙功能" in sections.locate(text, "乙按钮")
     assert sections.locate(text, "不存在的按钮") == ""
+
+
+def test_short_title_keeps_separators():
+    """章节标题里的 `/` 不许被换成 `-`（2026-11-06）。
+
+    模块名会被写进「经菜单「X」」「进入「X」页」，而菜单是屏幕上的一行字面标签：
+    `A/B` 改成 `A-B` 就点不到。实测 11 条用例的入口因此作废，判据把它们记成
+    「菜单名编造」——真因是这里换了一个字符。Excel 非法字符该由
+    `spec_normalize.sheet_name()` 在写盘时处理（删而不是换），不在这里。
+    """
+    assert sections.short_title("3.1.1.2 批量车辆实时位置/轨迹可视化") == \
+        "批量车辆实时位置/轨迹可视化"
+    assert sections.short_title("2.2 甲?乙*丙") == "甲?乙*丙"

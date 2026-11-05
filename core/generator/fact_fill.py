@@ -106,6 +106,63 @@ _PROMPT_CTX = re.compile(r"(?:提示|报错|弹出|弹出提示|显示提示|弹
 # 提示语境里的引号文案：前面紧邻「提示/报错/弹出」，说明这句是页面回显的话。
 _QUOTED = re.compile(r"「([^」]{2,60})」")
 
+# 位置名形态：以构件名收尾的引用是「在哪看」，不是「看到什么」。
+_LOC_NAME = re.compile(r"(?:页面|弹窗|列表|区域|栏|面板|页签|详情|页|区)$")
+
+
+def demote_unref(cases: list[dict], requirement: str,
+                 project: str = "") -> tuple[list[dict], dict]:
+    """预期里**查无出处**的引号引用一律降级（2026-11-06）。
+
+    与 `drop_ungrounded` 的分工：那个只管「提示/报错」语境里的文案，这里管
+    **所有会被当断言对象的引号内容**。判据只有一条——既不在需求原文、也不在
+    页面证据（快照 / 探针文案）里。
+
+    为什么这么狠：这些字一旦进预期，`to_contain_text` 断它必假失败（现行交付稿
+    实测 42 处 / 19 条用例），而执行人分不清「页面缺字」和「用例写错」，只会把
+    整批判成不可信。断言错一次的代价，比断言弱十倍。
+
+    **字段名不在此列**：字段在需求里出现就够了——页面没把它渲染出来是**缺陷**，
+    不是用例编造。所以判据是「需求里也没有」才动。
+
+    降级成两种占位，按形态分：
+    - 位置名（页面/弹窗/列表/区域…）→ 「（页面名待确认）」，执行人知道去找哪一页；
+    - 其他（提示语、状态文案）→ 「（文案以实测为准）」，至少不假装知道。
+    """
+    from core.ui import page_evidence as pe
+
+    stats = {"demoted": 0, "loc": 0, "text": 0, "details": []}
+    for case in cases or []:
+        expect = str(case.get("预期结果") or "")
+        if "「" not in expect:
+            continue
+        changed = False
+
+        def _sub(m: re.Match) -> str:
+            nonlocal changed
+            q = m.group(1).strip()
+            if not q or q in requirement:
+                return m.group(0)
+            try:
+                if pe.has(q, project):
+                    return m.group(0)
+            except Exception:              # noqa: BLE001  取不到证据就别改，宁漏不误
+                return m.group(0)
+            changed = True
+            if _LOC_NAME.search(q):
+                stats["loc"] += 1
+                return "（页面名待确认）"
+            stats["text"] += 1
+            return "（文案以实测为准）"
+
+        new = _QUOTED.sub(_sub, expect)
+        if not changed:
+            continue
+        case["预期结果"] = new
+        stats["demoted"] += 1
+        stats["details"].append(str(case.get("用例标题") or "")[:30])
+    return cases, stats
+
 
 def drop_ungrounded(cases: list[dict], requirement: str,
                     project: str = "") -> tuple[list[dict], dict]:
