@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 
 from core.generator import audit8, audit8_dims, audit8_judge, pre_cond
 
@@ -146,7 +147,11 @@ def test_pre_cond_ensure_appends_single_missing():
     got = pre_cond.ensure(pre, "M")
     assert "admin" in got
     assert "环境" in got
-    assert got.startswith(pre)
+    # 原文内容一字不动，但编号必须重排成 1..N（原「4. 入口路径」有空洞）。
+    for line in pre.splitlines():
+        assert line.split(". ", 1)[1] in got
+    assert got.startswith("1. ")
+    assert re.findall(r"^(\d+)\.", got, re.M) == ["1", "2", "3"]
 
 
 def test_pre_cond_enrich_counts_changed():

@@ -41,13 +41,30 @@ def test_other_rows_are_not_touched_when_one_is_missing(monkeypatch):
     assert "数据起始状态" in out
 
 
-def test_appended_row_number_follows_existing_max():
+def test_pre_numbers_are_sequential_after_heal():
+    """补完项后编号重排 1..N：既不留空洞，也不许撞号（2026-11-06）。
+
+    原先只保证「追加行取已有最大值 +1」，于是模型自己写重号时（实测一条用例
+    出现两个「2.」）整格读起来像漏了一项，而四要素齐不齐的审计判它合规——
+    「看着齐、读着乱」比缺项更费口舌。
+    """
     pre = _pre("1. 账号与角色：ops01（只读角色）",
                "3. 环境与版本：http://x/ Chrome 最新版",
                "4. 入口路径：登录后经菜单「甲页面」进入「甲页面」页。")
     out = pre_cond.ensure(pre, "甲页面", "甲页面")
     nums = [r.split(".")[0] for r in out.splitlines() if r[:1].isdigit()]
-    assert nums == ["1", "3", "4", "5"], out
+    assert nums == ["1", "2", "3", "4"], out
+
+
+def test_duplicate_numbers_get_renumbered():
+    """模型写重号（两个「2.」）时按出现顺序重排，不丢项。"""
+    pre = _pre("1. 账号与角色：ops01",
+               "2. 数据起始状态：环境已有记录",
+               "2. 环境与版本：http://x/ Chrome 最新版",
+               "3. 入口路径：登录后经菜单「甲页面」进入「甲页面」页。")
+    out = pre_cond.ensure(pre, "甲页面", "甲页面")
+    nums = [r.split(".")[0] for r in out.splitlines() if r[:1].isdigit()]
+    assert nums == ["1", "2", "3", "4"], out
 
 
 def test_keyword_from_another_row_does_not_mark_element_present():
@@ -79,3 +96,32 @@ def test_build_with_menu_keeps_menu_form(monkeypatch):
     monkeypatch.setattr(pre_cond, "_cfg", lambda *a, **k: {})
     text = pre_cond.build("甲页面", "甲菜单")
     assert "经菜单「甲菜单」" in text
+
+
+def test_two_items_on_one_line_get_split():
+    """模型把两项写进同一行 → 拆成两行再编号（2026-11-06 实测 12 条）。
+
+    原样留在格子里：「1. 使用 user_001 账号登录平台 2. 该账号具备「甲页面」菜单
+    权限」下一行紧接「2. 数据起始状态：…」——两个 2. 且第 1 项里塞了两件事，
+    执行人读到「2.」以为进行第二项，其实第一项还没读完。
+    """
+    pre = _pre("1. 使用 user_001 账号登录平台 2. 该账号具备「甲页面」菜单权限",
+               "2. 数据起始状态：环境已有记录",
+               "3. 环境与版本：http://x/ Chrome 最新版",
+               "4. 入口路径：登录后经菜单「甲页面」进入「甲页面」页。")
+    out = pre_cond.ensure(pre, "甲页面", "甲页面")
+    rows = out.splitlines()
+    assert rows[0] == "1. 使用 user_001 账号登录平台", out
+    assert rows[1] == "2. 该账号具备「甲页面」菜单权限", out
+    assert [r.split(".")[0] for r in rows if r[:1].isdigit()] == ["1", "2", "3", "4", "5"]
+
+
+def test_value_with_decimal_is_not_split():
+    """「取值 5. 5」这类正常内容不能被当成新的一项切开。"""
+    pre = _pre("1. 账号与角色：ops01，阈值取 5. 5 分钟",
+               "2. 数据起始状态：环境已有记录",
+               "3. 环境与版本：http://x/ Chrome 最新版",
+               "4. 入口路径：登录后经菜单「甲页面」进入「甲页面」页。")
+    out = pre_cond.ensure(pre, "甲页面", "甲页面")
+    assert "5. 5" in out, out
+    assert len(out.splitlines()) == 4, out

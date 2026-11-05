@@ -161,3 +161,24 @@ def test_supplement_matches_module_by_chapter():
     rows, _ = sm.supplement(prd, base)
     assert rows and all(c["模块"] == "台账管理" for c in rows)
     assert all(c["页面菜单"] == "台账" for c in rows)
+
+
+def test_numeric_field_not_used_for_script_injection():
+    """数字/日期/枚举字段不产「脚本片段被原样接受」（2026-11-06）。
+
+    实测同一份交付里并列着两条互相矛盾的用例：边界「停车时长阈值输入非数字
+    被拦截」与安全「停车时长阈值输入脚本片段被原样接受」。执行人只能抛硬币。
+    安全用例只该落在**自由文本**字段上。
+    """
+    specs = [{"name": "阈值", "cats": ["nonneg"]},
+             {"name": "日期", "cats": ["date"]}]
+    rows = sm.security_cases("填写阈值后点击保存。", specs, "M", "M")
+    assert rows == []
+
+
+def test_free_text_field_still_gets_security_case():
+    specs = [{"name": "阈值", "cats": ["nonneg"]},
+             {"name": "说明", "cats": ["required"]}]
+    rows = sm.security_cases("填写说明后点击保存。", specs, "M", "M")
+    assert len(rows) == 1
+    assert "说明" in rows[0]["测试步骤"]

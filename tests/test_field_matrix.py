@@ -42,7 +42,11 @@ PRD_PROSE = """## 主需求章节 7.3 人员登记
 
 def _case(title, module="台账"):
     return {"用例标题": title, "前置条件": "1. 已登录", "测试步骤": "1、打开页面。",
-            "预期结果": "1、页面加载完成。", "优先级": "P1", "备注": "",
+            # 预期必须是**可判定的**：「页面加载完成」既没有数字也没有可观测落点，
+            # 2026-11-06 起会被 ask_park 判成空断言退回澄清清单，这条夹具就变成
+            # 一条待澄清行，后面的 count 断言全废。
+            "预期结果": "1、列表显示 3 行数据，页面无错误提示。",
+            "优先级": "P1", "备注": "",
             "页面菜单": module, "模块": module}
 
 
@@ -215,12 +219,17 @@ def test_generation_hook_supplements_and_rewrites(tmp_path):
 
 
 def test_hook_skips_when_nothing_to_add(tmp_path):
-    """没有字段规格可抽时不重写文件（不产生无意义 IO）。"""
+    """没有字段规格可抽、也没有别的东西要改时，不重写文件（不产生无意义 IO）。
+
+    需求里得带上「台账」：2026-11-06 起收尾层会核对「页面菜单」列，菜单名查无
+    出处会被清空——那属于**该改**的东西，会正常触发重写（见
+    `test_bad_menu_cleared_and_noted`）。这里要测的是「没事可做时不写」。
+    """
     path = str(tmp_path / "b.xlsx")
     base = [_case("【正向】台账-加载")]
     spec.write_workbook(base, path, "ui")
     before = os.path.getmtime(path)
-    res = case_jobs._supplement_matrix("j2", "本章无字段规格，只有业务描述。",
+    res = case_jobs._supplement_matrix("j2", "本章无字段规格。台账页面只做只读展示。",
                                        {"cases": list(base), "count": 1,
                                         "file": path}, "ui")
     assert res["count"] == 1

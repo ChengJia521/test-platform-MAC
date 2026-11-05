@@ -119,3 +119,27 @@ def test_access_permission_sentence_is_not_a_menu_reference():
     """「需具备「X」的访问权限」不是菜单引用，别把权限名当成标签。"""
     r = fr.audit([_case_with_pre("需具备「戊权限」的访问权限")], REQ)
     assert r["bad_menus"] == []
+
+
+# ---- 条款标题当控件：带单位的条款标题就是字段名（2026-11-06）----------------
+# 需求原文有两类「编号 + 名字：」的行：
+#   a.甲条件与乙条件：逻辑不变；        ← 把两个字段拼成一句话的**条款标题**
+#   c.某数值阈值（分钟）：默认填充 5；   ← **字段名本身**（单位写在括号里）
+# 只按形态判会把后者也当条款标题，实测 7 条用例因此被判「编造」——而那个控件
+# 在页面上确实叫这个名字。判据误报比漏报更伤：它逼着人改对的用例。
+
+def test_clause_title_with_unit_is_field_not_clause():
+    req = ("a.甲条件与乙条件：条件配置逻辑不变；\n"
+           "c.某数值阈值（分钟）：默认填充 5（分钟）；\n")
+    names = fr._clause_titles(req)
+    assert "甲条件与乙条件" in names
+    assert fr._norm("某数值阈值（分钟）") not in names
+
+
+def test_clause_title_without_unit_still_reported():
+    req = "（4）查询条件：\na.甲条件与乙条件：条件配置逻辑不变；\n"
+    case = {"用例标题": "【正向】甲", "前置条件": "", "页面菜单": "",
+            "测试步骤": "1、在「甲条件与乙条件」下拉框选择「甲」。",
+            "预期结果": "1、下拉框显示「甲」。"}
+    res = fr.audit([case], req, "")
+    assert [n for _t, n in res["clause_as_ctrl"]] == ["甲条件与乙条件"]

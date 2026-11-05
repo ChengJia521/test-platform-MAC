@@ -68,13 +68,24 @@ def _case(title: str, module: str, menu: str, steps: list[str],
     }
 
 
+# 只有「自由文本」字段才谈得上「输入脚本片段会不会被执行」。数字/日期/枚举/
+# 纯字母数字类字段有自己的格式校验，给它们写安全用例会跟边界用例直接打架：
+# 实测同一份交付里「停车时长阈值输入非数字被拦截」（边界）与「停车时长阈值
+# 输入脚本片段被原样接受」（安全）并列，执行人无法判断哪条是对的（2026-11-06）。
+_NUMERIC_CATS = ("nonneg", "date", "enum", "alnum")
+
+
 def _text_fields(specs: list[dict], limit: int = 1) -> list[str]:
     """可接受自由文本的字段名（时间/日期类字段走控件，排除）。"""
     out = []
     for sp in specs or []:
         name = str(sp.get("name") or "").strip()
-        if name and not name.endswith(_TIME_SUFFIX):
-            out.append(name)
+        cats = tuple(sp.get("cats") or ())
+        if not name or name.endswith(_TIME_SUFFIX):
+            continue
+        if any(c in cats for c in _NUMERIC_CATS):
+            continue
+        out.append(name)
         if len(out) >= limit:
             break
     return out
@@ -238,7 +249,13 @@ def supplement(requirement: str, cases: list[dict]) -> tuple[list[dict], dict]:
         module = (_fm._match_module(title, names) or _sec.short_title(title)
                   or _fm._by_body(body, names) or (names[0] if names else "专项测试"))
         menu = menus.get(module, module)
-        specs = _fm.extract(body, []) + _fields_from_cases(cases, module)
+        # 先放 PRD 抽出的规格（带 cats），再补从用例步骤里回收的字段名：同一个
+        # 字段名只认前者——后者没有 cats，「停车时长阈值」这类数字字段会以「自由
+        # 文本」的身份二次混进来（2026-11-06）。
+        specs = _fm.extract(body, [])
+        seen = {str(s.get("name") or "") for s in specs}
+        specs += [s for s in _fields_from_cases(cases, module)
+                  if str(s.get("name") or "") not in seen]
         rows = build(body, specs, module, menu)
         if rows:
             hits["sections"] += 1

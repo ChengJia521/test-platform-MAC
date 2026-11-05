@@ -115,6 +115,7 @@ def supplement(requirement: str, cases: list[dict],
              for c in cases}
     added: list[dict] = []
     trio_done: set = set()      # 同一阈值在多个章节重复出现时只处理一次
+    scene_sigs: set = set()     # 呈现用例的断言签名（跨小节去重，见下）
     stats = {"sections": 0, "specs": 0, "added": 0, "chapters": [],
              "ext": 0, "dim": 0, "scope": len(_scope_sections(requirement))}
     for title, body in _scope_sections(requirement):
@@ -178,6 +179,16 @@ def supplement(requirement: str, cases: list[dict],
             key = f"{module}|{c['用例标题'].strip()}"
             if key in titles:
                 continue
+            # 同一模块内「断言内容完全相同」的呈现用例只留第一条（2026-11-06）：
+            # 需求常把同一组字段写在两个小节下（「查询结果列表：甲、乙、丙」与
+            # 「标题区：甲、乙、丙」），按标题去重挡不住——标题不同、断言一字
+            # 不差。交付稿实测 2 条完全重复，评审一眼看出是凑数。
+            # 用第一句预期当签名：形状层给的正是「字段逐字+列数」，相同即等价。
+            sig = f"{module}|{(c.get('预期结果') or '').splitlines()[:1]}"
+            if sig in scene_sigs:
+                stats["scene_dup"] = stats.get("scene_dup", 0) + 1
+                continue
+            scene_sigs.add(sig)
             titles.add(key)
             added.append(c)
             n_scene += 1

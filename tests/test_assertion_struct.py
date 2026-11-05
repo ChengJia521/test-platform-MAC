@@ -14,6 +14,7 @@ from core import pending_mark as pm
 from core.ui import assertion_map as am
 from core.ui import assertion_split as sp
 from core.ui import assertion_struct as st
+from core.ui import assertion_table as stb
 from core.ui import page_facts as pf
 
 
@@ -289,7 +290,7 @@ def test_nav_rule_is_project_agnostic(tmp_path, monkeypatch):
 # ------------------------------------------------- 结果集呈现（2026-11-01 补）
 def test_result_set_asserts_rows_when_table_evidence(monkeypatch):
     """有真表格证据 → 断行数 > 0（weak），不带具体条数（数据量随环境变）。"""
-    monkeypatch.setattr(st, "_table_evidence", lambda: True)
+    monkeypatch.setattr(stb, "table_evidence", lambda: True)
     code, kind, note = st.structured("页面展示查询结果列表")
     assert kind == "weak" and "table tbody tr" in code
     assert "not_to_have_count(0)" in code
@@ -298,14 +299,14 @@ def test_result_set_asserts_rows_when_table_evidence(monkeypatch):
 
 def test_result_set_refuses_empty_state_sentence(monkeypatch):
     """「空态 / 无数据」是另一类断言，拿行数 > 0 去断它当场假失败。"""
-    monkeypatch.setattr(st, "_table_evidence", lambda: True)
+    monkeypatch.setattr(stb, "table_evidence", lambda: True)
     assert st._result_set("查询无数据时展示空态明细", "", "") is None
     assert st._result_set("页面展示空态提示", "", "") is None
 
 
 def test_result_set_refuses_without_table_evidence(monkeypatch):
     """没有表格证据就不许断行数（div 伪表格数出来恒为 0）。"""
-    monkeypatch.setattr(st, "_table_evidence", lambda: False)
+    monkeypatch.setattr(stb, "table_evidence", lambda: False)
     assert st._result_set("页面展示查询结果列表", "", "") is None
 
 
@@ -320,8 +321,37 @@ def test_table_evidence_reads_snapshot_html(tmp_path, monkeypatch):
     (proj / "p.html").write_text("<div><table><tbody><tr><td>1</td></tr></tbody></table></div>",
                                  encoding="utf-8")
     pe._text_of.cache_clear()
-    assert st._table_evidence() in (True, False)   # 无项目上下文时不越权判定
+    assert stb.table_evidence() in (True, False)   # 无项目上下文时不越权判定
     monkeypatch.setattr(pe, "_project", lambda: "P")
     pe._text_of.cache_clear()
-    assert st._table_evidence() is True
+    assert stb.table_evidence() is True
     pe._text_of.cache_clear()
+
+
+# --------------------------------- 倒装句式：名字在前（2026-11-06 实测 47 句）
+def test_page_open_inverted_phrase(monkeypatch):
+    """「「X」页面打开」是「进入「X」页面」的倒装写法，同一件事。
+
+    一份交付稿 232 句预期里 21 句这么写，判据只认「进入/打开 + 名字」，
+    倒装的全部落 TODO —— ② 能判定因此从 37% 掉到 21%，而用例本身没变差。
+    """
+    from core.ui import page_facts as _pf
+    monkeypatch.setattr(_pf, "knows", lambda n, p="": True)
+    monkeypatch.setattr(_pf, "page_paths", lambda p="": ["/only-page"])
+    code, kind, _ = st.structured("「甲页面」页面打开")
+    assert kind == "det" and "to_have_url" in code and "only" in code
+
+
+def test_tab_selected_state_phrase(monkeypatch):
+    """「「X」标签为选中态」：`_TAB` 只认「切换至 X」，状态陈述要单独认。"""
+    from core.ui import page_facts as _pf
+    monkeypatch.setattr(_pf, "is_tab", lambda n, p="": True)
+    code, kind, _ = st.structured("「甲标签」标签为选中态")
+    assert kind == "det" and 'aria-selected' in code and 'name="甲标签"' in code
+
+
+def test_unknown_page_name_still_todo(monkeypatch):
+    """名字在侦察数据里查不到 → 不许猜 URL（多页项目也没有名字→路径映射）。"""
+    from core.ui import page_facts as _pf
+    monkeypatch.setattr(_pf, "knows", lambda n, p="": False)
+    assert st.structured("「无此页面」页面打开")[1] == "todo"

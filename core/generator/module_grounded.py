@@ -185,6 +185,58 @@ def reconcile(cases: list[dict], requirement: str = "",
     return rows, stat
 
 
+def reconcile_menu(cases: list[dict], requirement: str,
+                   project: str = "") -> tuple[list[dict], dict]:
+    """「页面菜单」列里查不到出处的菜单路径 → 清空 + 备注标记（2026-11-06）。
+
+    为什么只管这一列：它是**操作指令**——执行人照着它点菜单。写了原文与快照
+    都查不到的路径（实测：模型把原文的「A反馈列表」写成「B结果列表」，且前面
+    又拼了一个上级菜单名），第一步就停在菜单树上，整条用例作废；而且 `pre_cond`
+    会把它抄进前置条件「经菜单「X」进入」，一条假名扩散成两条。
+
+    与 `reconcile`（改 sheet 名）的差别：sheet 必须有个名字，所以那边保留原名 +
+    标记；这一列**可以空**，空着比留假名好——`pre_cond` 见空会写「菜单名以
+    实测为准」，那是诚实的表述，不会让人照着找一个不存在的菜单。
+
+    退路只认一条：模块名本身有出处时用它（同一页面，粒度可接受）。不猜近似名
+    （差一两个字的长串之间做模糊匹配，换个项目就会乱配，这里宁可让产品确认）。
+    """
+    g = FactGuard(requirement, project)
+    stat = {"checked": 0, "kept": 0, "cleared": 0, "replaced": 0, "empty": 0,
+            "details": []}
+    for c in cases or []:
+        v = str(c.get("页面菜单") or "").strip()
+        mod = str(c.get("模块") or "").strip()
+        if not v:
+            # 空着同样没法执行：执行人不知道去哪一页。模块名是 sheet 名，经过
+            # `reconcile` 核对后它是有出处的页面名，可以当入口用（粒度粗于菜单
+            # 路径，但不误导）；核对不过就继续空着。
+            stat["checked"] += 1
+            if mod and (g.grounded(mod) or _segments_grounded(mod, g)):
+                c["页面菜单"] = mod
+                stat["replaced"] += 1
+            else:
+                stat["empty"] += 1
+            continue
+        stat["checked"] += 1
+        if g.grounded(v) or _segments_grounded(v, g) or _is_path(v):
+            stat["kept"] += 1
+            continue
+        use = mod if mod and (g.grounded(mod) or _segments_grounded(mod, g)) else ""
+        if use:
+            c["页面菜单"] = use
+            stat["replaced"] += 1
+        else:
+            c["页面菜单"] = ""
+            stat["cleared"] += 1
+        note = str(c.get("备注") or "").strip()
+        mark = f"菜单名「{v}」在需求与快照中都查不到，已按页面实际菜单确认后再执行"
+        if mark not in note:
+            c["备注"] = (note + "；" if note else "") + mark
+        stat["details"].append(f"{v}→{use or '（清空，待确认）'}")
+    return cases, stat
+
+
 def summary(stat: dict) -> str:
     """一行结论，进生成日志与自检表。
 
@@ -210,4 +262,4 @@ def summary(stat: dict) -> str:
     return head
 
 
-__all__ = ["reconcile", "summary"]
+__all__ = ["reconcile", "reconcile_menu", "summary"]

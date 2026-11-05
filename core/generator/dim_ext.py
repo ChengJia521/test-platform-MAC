@@ -119,13 +119,27 @@ def _pick(names: list[str], words) -> str:
     return ""
 
 
+def _submit_button(text: str) -> str:
+    """挑一个**真正会写数据**的按钮；导航类（返回/取消/重新上传）不算。
+
+    2026-11-06 交付评审据此删掉 6 条：`_pick` 曾经只看「名字里有没有写动作词」，
+    「重新上传」含「上传」就被当成提交按钮，于是三个同类章节各产出一条
+    「连续两次点击【重新上传】→ 列表新增 1 条记录」。点那个按钮只是回到文件
+    上传页并弹本地文件选择窗口，列表不新增任何东西——用例一执行就红，而且
+    红的原因是用例本身写错了。
+    """
+    from core.generator.act_kind import is_nav
+
+    return _pick([b for b in _buttons(text) if not is_nav(b)], _WRITE_ACT)
+
+
 def idempotent_cases(text: str, module: str = "", menu: str = "",
                      plan: dict | None = None) -> list[dict]:
     """幂等（I）两条：连点只生效一次、刷新后不重复累加。
 
     抽不到具体写操作按钮就返回空——没有可点对象，用例写出来也执行不了。
     """
-    btn = _pick(_buttons(text), _WRITE_ACT)
+    btn = _submit_button(text)
     if not btn:
         return []
     act = next((w for w in _WRITE_ACT if w in btn), "提交")
@@ -161,7 +175,7 @@ def dependent_cases(text: str, module: str = "", menu: str = "",
         return []
     plan = plan or {}
     res = str(plan.get("result") or "结果")
-    btn = _pick(_buttons(text), _WRITE_ACT)
+    btn = _submit_button(text)
     if not btn:
         return [_pending(f"该功能依赖「{dep}」，其不可用时的表现与提示文案未定义",
                          module, menu, f"{dep}异常时的表现")]

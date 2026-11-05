@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from core.generator.module_grounded import reconcile, summary
+from core.generator.module_grounded import reconcile, reconcile_menu, summary
 
 REQ = """## 甲页面
 
@@ -143,3 +143,39 @@ def test_summary_counts_all_grounded():
     """全部有出处时结论要明确说「全部有出处」，不能只说改了几条。"""
     _out, stat = reconcile([_case("甲页面", "甲页面")], REQ)
     assert "全部有出处" in summary(stat)
+
+
+# ---- 「页面菜单」列核对（2026-11-06）----------------------------------------
+# 这一列是操作指令，执行人照着它点菜单。实测一批 12 条写着需求里 0 次出现的
+# 路径，pre_cond 又把它抄进前置条件「经菜单「X」进入」——一条假名扩散成两条。
+
+def test_bad_menu_cleared_and_noted():
+    """模块名本身也没出处 → 清空。空着比留假名好：pre_cond 见空会写
+    「菜单名以实测为准」，不会让人照着点一个不存在的菜单。"""
+    cases = [_case("丙模块", "丁页面-戊结果列表")]
+    out, stat = reconcile_menu(cases, REQ, "")
+    assert stat["cleared"] == 1
+    assert out[0]["页面菜单"] == ""
+    assert "已按页面实际菜单确认" in out[0]["备注"]
+
+
+def test_good_menu_untouched():
+    cases = [_case("甲页面", "甲页面")]
+    out, stat = reconcile_menu(cases, REQ, "")
+    assert stat["cleared"] == 0 and out[0]["页面菜单"] == "甲页面"
+    assert out[0]["备注"] == ""
+
+
+def test_bad_menu_replaced_by_grounded_module():
+    """模块名本身有出处时退到模块名：同一页面，粒度可接受，好过空着。"""
+    cases = [_case("乙页面", "乙页面-瞎写的子页")]
+    out, stat = reconcile_menu(cases, REQ, "")
+    assert stat["replaced"] == 1
+    assert out[0]["页面菜单"] == "乙页面"
+
+
+def test_menu_note_not_duplicated():
+    cases = [_case("丙模块", "丁页面-戊结果列表")]
+    reconcile_menu(cases, REQ, "")
+    out, _ = reconcile_menu(cases, REQ, "")
+    assert out[0]["备注"].count("已按页面实际菜单确认") == 1

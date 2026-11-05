@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import openpyxl  # noqa: E402
 
-from core.generator import expect_guard, fact_refs  # noqa: E402
+from core.generator import expect_guard, fact_fill, fact_refs  # noqa: E402
 from core.ui import assertion_cache as cache  # noqa: E402
 from core.ui import assertion_rules as rules  # noqa: E402
 from core.ui import page_evidence  # noqa: E402
@@ -94,6 +94,12 @@ def judge(cases: list[dict], prd: str, project: str) -> dict:
                     # ② 需求有、快照没采到 → **侦察缺口**，不是用例的错。
                     # ②里还可能是字段名/枚举值：页面没渲染它是**缺陷**，断它应当成立。
                     if SOFT.search(line) or page_evidence.check(lit, project) != "miss":
+                        continue
+                    # 测试输入值（时间戳、越界数、脚本片段）既不在需求也不在快照——
+                    # 那是**我们自己填进去的数据**，不是页面文案。生产链路
+                    # `fact_fill.demote_unref` 已按 `_is_io_value` 豁免，这里必须
+                    # 同一判据，否则脚本会把「填什么回显什么」记成编造（实测 12 处）。
+                    if fact_fill._is_io_value(lit, c):
                         continue
                     (bad_lit if lit not in prd_doc else snap_miss)[cid].append(lit)
             by_case_kind[cid] = dict(own)

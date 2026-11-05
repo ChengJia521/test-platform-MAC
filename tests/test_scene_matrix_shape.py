@@ -100,3 +100,38 @@ def test_format_spec_produces_nothing():
 def test_field_set_still_treated_as_columns():
     cases = _build_note("模板字段：车牌号（必填）、车牌颜色（必选）、查询开始时间（必填）")
     assert cases and "共 3 列" in cases[0]["预期结果"]
+
+
+# ---- 同模块内断言等价的呈现用例只留一条（2026-11-06）------------------------
+# 需求常把同一组字段写在两个小节下（「查询结果列表：甲、乙」「标题区：甲、乙」），
+# 标题不同、断言一字不差。按标题去重挡不住，交付稿实测 2 条完全重复——评审一眼
+# 看出是凑数，而且执行时是同一件事做两遍。
+
+def test_equivalent_scene_cases_deduplicated():
+    from core.generator import field_matrix
+
+    req = ("## 甲页面\n\n| 功能点 | 说明 |\n|---|---|\n"
+           "| 查询结果列表 | 展示核心概要：车牌号、车牌颜色 |\n"
+           "| 查询详情 | 标题区：车牌号、车牌颜色 |\n")
+    base = [{"用例标题": "【正向】甲-默认加载", "模块": "甲页面",
+             "页面菜单": "甲页面", "测试步骤": "1、打开页面。",
+             "预期结果": "1、页面加载完成。", "备注": ""}]
+    extra, stat = field_matrix.supplement(req, base)
+    scene = [c for c in extra if "字段自左至右依次为" in c["预期结果"]]
+    assert len(scene) == 1, [c["用例标题"] for c in scene]
+    assert stat.get("scene_dup") == 1
+
+
+def test_different_field_sets_both_kept():
+    """字段清单不同的两个小节各出一条——去重只认「断言等价」。"""
+    from core.generator import field_matrix
+
+    req = ("## 甲页面\n\n| 功能点 | 说明 |\n|---|---|\n"
+           "| 查询结果列表 | 展示核心概要：车牌号、车牌颜色 |\n"
+           "| 查询详情 | 标题区：定位时间、车速 |\n")
+    base = [{"用例标题": "【正向】甲-默认加载", "模块": "甲页面",
+             "页面菜单": "甲页面", "测试步骤": "1、打开页面。",
+             "预期结果": "1、页面加载完成。", "备注": ""}]
+    extra, _st = field_matrix.supplement(req, base)
+    scene = [c for c in extra if "字段自左至右依次为" in c["预期结果"]]
+    assert len(scene) == 2

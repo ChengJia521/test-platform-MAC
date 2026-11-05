@@ -103,8 +103,8 @@ def _dialog_close(src: str, module: str, step: str):
 
 
 def _tab_switch(src: str, module: str, step: str):
-    """「页签切换至航线网络」→ 该 tab 的 aria-selected 为 true。"""
-    m = _TAB.search(src)
+    """「页签切换至航线网络」/「「X」标签为选中态」→ 该 tab 的 aria-selected 为 true。"""
+    m = _TAB.search(src) or _TAB_ON.search(src)
     if not m:
         return None
     name = _clean(m.group(1))
@@ -175,6 +175,16 @@ def _replay(src: str, module: str, step: str):
 # 页面后不设 lookahead：复合预期（「…页面且默认选中…」）靠分句与 X 懒匹配承接。
 _NAV = re.compile(r"(?<![不未无])(?:成功)?(?:进入|打开|跳转(?:至|到)|回到)\s*"
                   r"[「『\"]?([^「」『』\"，。；、\s]{2,16}?)[」』\"]?(?:页面|页)")
+# 「「X」页面打开 / 「X」页面已打开」：与 _NAV 是**同一件事的倒装写法**（名字在前、
+# 动作在后）。2026-11-06 实测一份交付稿 232 句预期里 21 句这么写、10 句写
+# 「「X」标签为选中态」，判据都不认识 → 全落 TODO，② 能判定从 37% 掉到 21%。
+# 这不是用例变差，是句式没接住：页面打开的可断点就是页面标题/URL。
+_PAGE_OPEN = re.compile(r"[「『\"]([^」』\"，。；、]{2,16})[」』\"]\s*页面\s*"
+                        r"(?:已|成功)?\s*(?:打开|加载完成|呈现|显示)")
+# 「「X」标签/页签为选中态」：`_TAB` 只认「切换至 X」，这种**状态陈述**要单独认。
+_TAB_ON = re.compile(r"[「『\"]([^」』\"，。；、]{2,16})[」』\"]\s*"
+                     r"(?:标签|页签|标签页|table|Table|Tab)\s*"
+                     r"(?:为|处于|呈)?\s*选中")
 
 
 def _nav_page(src: str, module: str, step: str):
@@ -185,10 +195,15 @@ def _nav_page(src: str, module: str, step: str):
        说明 X 是本项目的真实页面入口，不是 PRD 里随口一提的地名；
     2. 项目只有**单一**已知页面路径——多页项目的名字→路径映射侦察里还没有。
     """
-    m = _NAV.search(src)
+    m = _NAV.search(src) or _PAGE_OPEN.search(src)
     if not m:
         return None
-    name = _clean(m.group(1))
+    return _nav_assert(m.group(1))
+
+
+def _nav_assert(raw_name: str):
+    """名字 → 「断 URL」断言（拿不到佐证返回 None，由调用方留 TODO）。"""
+    name = _clean(raw_name)
     if not name:
         return None
     try:
@@ -222,61 +237,10 @@ def _nav_page(src: str, module: str, step: str):
 # 快照没有「已勾选5辆」这个计数 → 缓存行也照样下架）。
 
 
-def _table_evidence() -> bool:
-    """侦察映射表里有没有真表格（role/tag = table）。没有就不许断行数。
-
-    扫**项目全部**映射表而不是某一页：多页项目按页名取表，断言这里没有页名上下文；
-    只要有一页是真 table，就说明这系统的结果集是表格形态（伪表格项目照样不接）。
-    """
-    try:
-        import json
-        import os
-        from core.ui import page_evidence as _pe
-        from core.ui import selector_map as _sm
-        proj = _pe._project()
-    except Exception:                              # noqa: BLE001
-        return False
-    if not proj:
-        return False
-    base = os.path.join(_sm.MAP_ROOT, _sm.safe_project(proj))
-    try:
-        files = [f for f in os.listdir(base) if f.endswith(".json")]
-    except OSError:
-        return False
-    for fn in files:
-        try:
-            with open(os.path.join(base, fn), encoding="utf-8") as fh:
-                table = json.load(fh)
-        except Exception:                          # noqa: BLE001
-            continue
-        for ent in (table or {}).values():
-            if not isinstance(ent, dict):
-                continue
-            if str(ent.get("role") or "") == "table" \
-                    or str(ent.get("tag") or "") == "table":
-                return True
-    # 侦察只登记「控件」，表格不一定入册（真机实测：表里有 7 种 role，没有 table）。
-    # 快照 HTML 里有没有真 `<table>` 才是硬证据——组件库的 el-table 也渲成真 table，
-    # div 拼的伪表格不会，正好用来挡假断言。
-    try:
-        return "<table" in (_pe.corpus(proj) or "").lower()
-    except Exception:                              # noqa: BLE001
-        return False
-
-
 def _result_set(src: str, module: str, step: str):
-    """「展示 X 列表 / 查询结果明细」→ 断结果集非空（前提：映射表里有真表格）。
-
-    只接**非空态**的句子：说了「空态/无数据/暂无」的是另一回事（那要断空态文案），
-    拿行数 > 0 去断空态用例会当场变成假失败。没有表格证据也不接——用 div 拼的
-    伪表格用 `table tbody tr` 数一定是 0，那种「断言」比 TODO 更坏。
-    """
-    if _EMPTY_HINT.search(src) or not _RESULT_SET.search(src):
-        return None
-    if not _table_evidence():
-        return None
-    return ('expect(page.locator("table tbody tr")).not_to_have_count(0)', "weak",
-            "结果集呈现 → 断表格行数 > 0（映射表有 table 证据；不断具体条数）")
+    """结果集断言：实现搬到 `assertion_table`（见那里的模块说明）。"""
+    from core.ui.assertion_table import result_set as _rs
+    return _rs(src, module, step)
 
 
 _RULES = (_dialog_close, _dialog_open, _tab_switch, _field_empty,

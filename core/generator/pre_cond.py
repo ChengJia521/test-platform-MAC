@@ -190,12 +190,12 @@ def ensure(pre: str, module: str, menu: str = "") -> str:
       读者看到的是自相矛盾，而审计因为「有一行不带负向词」把它判成合规（实测
       66 条里 29 条中招，D 维从该有的 1 分变成 2 分）。
     """
-    old = str(pre or "").strip()
+    old = _split_merged(str(pre or "").strip())
     if not old:
-        return build(module, menu)
+        return _renumber(build(module, menu))
     miss = _missing(old)
     if not miss:
-        return _drop_dup_supp(old)
+        return _renumber(_drop_dup_supp(old))
     fresh = build(module, menu).splitlines()
     rows = old.splitlines()
     touched = False
@@ -223,7 +223,45 @@ def ensure(pre: str, module: str, menu: str = "") -> str:
                     if (m := re.match(r"^\s*(\d+)[、.]", r))]
             rows.append(f"{(max(nums) + 1) if nums else len(rows) + 1}. {body}")
         touched = True
-    return _drop_dup_supp("\n".join(rows)) if touched else _drop_dup_supp(old)
+    return _renumber(_drop_dup_supp("\n".join(rows)) if touched
+                     else _drop_dup_supp(old))
+
+
+_NUM = re.compile(r"^\s*\d+\s*[、.．)）]\s*")
+# 行中间又冒出一个编号：`1. 使用 user_001 账号登录平台 2. 该账号具备「X」菜单权限`
+# ——模型把两项写进了同一行（2026-11-06 交付评审实测 12 条）。只认「空格 + 数字 +
+# 点/顿号 + 空格 + 汉字或引号」，避开「取值 5. 5」「08:00」这类正常内容。
+_MERGED_NUM = re.compile(r"[ \t\u3000]+(?=\d{1,2}[、.．]\s*[\u4e00-\u9fa5「『])")
+
+
+def _split_merged(pre: str) -> str:
+    """把「一行里挤了两项」的前置条件拆成两行（只对已经有编号的行生效）。"""
+    out: list[str] = []
+    for r in str(pre or "").splitlines():
+        if not _NUM.match(r):
+            out.append(r)
+            continue
+        out.extend(p for p in _MERGED_NUM.split(r) if p.strip())
+    return "\n".join(out)
+
+
+def _renumber(pre: str) -> str:
+    """编号行按出现顺序重排 1..N（2026-11-06）。
+
+    模型写的前置条件常自己编号，且会写重：实测一条用例里出现两个「2.」
+    （「2. 该账号具备…」与「2. 数据起始状态…」），第 4 项直接消失。评审读的
+    时候会以为漏了一项，而审计只看四要素齐不齐，判它合规——这种"看着齐、
+    读着乱"的格子比缺项更费口舌。不带编号的行原样留着（可能是模型的补充说明）。
+    """
+    out, n = [], 0
+    for r in _split_merged(pre).splitlines():
+        m = _NUM.match(r)
+        if m:
+            n += 1
+            out.append(f"{n}. " + r[m.end():])
+        else:
+            out.append(r)
+    return "\n".join(out)
 
 
 def _drop_dup_supp(pre: str) -> str:

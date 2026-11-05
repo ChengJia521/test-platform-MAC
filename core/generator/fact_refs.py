@@ -89,8 +89,10 @@ def field_refs(case: dict) -> list[str]:
     return _uniq(names)
 
 
+# 名字里**不含括号**才算条款标题：`c.某数值阈值（分钟）：默认填充5` 的标题就是
+# 字段名本身（单位在括号里），页面上真有的控件（2026-11-06 修正，实测 7 条被误报）。
 _CLAUSE = re.compile(
-    r"(?:[a-zA-Z]\.|[（(]\d+[）)]|\d+[.、])\s*([^：:\n；;，。]{2,20})\s*[：:]")
+    r"(?:[a-zA-Z]\.|[（(]\d+[）)]|\d+[.、])\s*([^：:\n；;，。（(]{2,20})\s*[：:]")
 
 
 def _clause_titles(requirement: str) -> set[str]:
@@ -102,6 +104,8 @@ def _clause_titles(requirement: str) -> set[str]:
 
     与 `_cells` 的 fields 求差：真字段也常以「（1）字段名：取值说明」出现，
     只按形态判会误伤，必须排除表格里已认定为字段的那些。
+
+    带括号单位的由正则本身排除（见 `_CLAUSE` 的注释）：那种标题就是字段名。
     """
     out: set[str] = set()
     for m in _CLAUSE.finditer(str(requirement or "")):

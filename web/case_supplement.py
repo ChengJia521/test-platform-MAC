@@ -95,12 +95,24 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
     # 0 次出现的串上），而同一批用例的「页面菜单」列写的是真有出处的名字。
     # 放在文本定稿之后、写盘之前：改名要连步骤里的「进入「旧名」」一起换。
     mg_stat = {"renamed": 0, "unresolved": []}     # 空批次也要有值，下面几处直接取键
+    mm_stat = {"checked": 0, "kept": 0, "cleared": 0, "replaced": 0, "details": []}
     if merged:
         from core.generator import module_grounded
         merged, mg_stat = module_grounded.reconcile(
             merged, requirement, str((meta or {}).get("project") or ""))
         if mg_stat["renamed"] or mg_stat["unresolved"]:
             _append_steps(jid, [f"[模块名核对] {module_grounded.summary(mg_stat)}"])
+        # 「页面菜单」列核对：这一列是**操作指令**，执行人照着它点菜单。写了原文与
+        # 快照都查不到的路径，第一步就停住；`pre_cond` 还会把它抄进前置条件，
+        # 一条假名扩散成两条。清空比留假名好——pre_cond 见空会写「菜单名以实测为准」。
+        merged, mm_stat = module_grounded.reconcile_menu(
+            merged, requirement, str((meta or {}).get("project") or ""))
+        if mm_stat["cleared"] or mm_stat["replaced"]:
+            _append_steps(jid, [
+                f"[菜单名核对] 「页面菜单」列核对 {mm_stat['checked']} 条："
+                f"{mm_stat['kept']} 条有出处，{mm_stat['replaced']} 条改用模块名，"
+                f"{mm_stat['cleared']} 条查不到出处已清空并写备注（"
+                + "、".join(mm_stat["details"][:4]) + "）"])
         # 未决的模块名已经写进用例备注了，但备注不会有人主动翻：同时落一条追问，
         # 让产品在追问文档里直接答「这页在哪个菜单下」。不落库的话，这批复用名会
         # 一直留在交付物里，而门禁和真机都不会因为它变红（2026-11-05 实测）。
@@ -123,13 +135,35 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
     ur_stat = {"demoted": 0, "loc": 0, "text": 0, "details": []}
     if merged:
         merged, ur_stat = fact_fill.demote_unref(
-            merged, requirement, str((meta or {}).get("project") or ""))
+            merged, requirement, str((meta or {}).get("project") or ""),
+            extra_cols=("测试步骤", "前置条件"))
         if ur_stat["demoted"]:
             _append_steps(jid, [
                 f"[无出处降级] {ur_stat['demoted']} 条预期里有 {ur_stat['loc']} 处位置名、"
                 f"{ur_stat['text']} 处文案在需求与页面证据里都查不到，已改为"
                 f"「（页面名待确认）」/「（文案以实测为准）」："
                 + "、".join(ur_stat["details"][:5])])
+    # 预期缺主语（「输入框显示为空」没写是哪个输入框）：从对应步骤借回控件名。
+    # 必须排在 `demote_unref` **之后**——补进来的控件名来自步骤里的引号，若该名
+    # 在需求/快照里查不到，先前那一步会把它换成「（页面名待确认）」，补主语就变成
+    # 往句子里塞占位符。实测交付稿 12 句如此，执行人无法记录 PASS/FAIL。
+    es_stat = {"filled": 0, "cases": 0, "details": []}
+    if merged:
+        from core.generator import expect_subject
+        merged, es_stat = expect_subject.fill(merged)
+        if es_stat["filled"]:
+            _append_steps(jid, [f"[预期主语] {expect_subject.summary(es_stat)}："
+                                + "、".join(es_stat["details"][:5])])
+    # 最后一道形态闸（2026-11-06）：标题写成问句、或预期去掉占位符后什么都不剩的
+    # 条目，本来就没定口径（需求确实没写），留在用例表里只会白占编号——执行人做完
+    # 动作不知道判 PASS 还是 FAIL。退回待澄清清单，让产品答一句。
+    pk_stat = {"parked": 0, "ask": 0, "empty": 0, "details": []}
+    if merged:
+        from core.generator import ask_park
+        merged, pk_stat = ask_park.park(merged)
+        if pk_stat["parked"]:
+            _append_steps(jid, [f"[待定口径回收] {ask_park.summary(pk_stat)}："
+                                + "、".join(pk_stat["details"][:5])])
     if extra:
         out["cases"], out["count"] = merged, len(merged)
         # 三类补充分开报数：字段规格 / 专项手法 / 功能点呈现。混成一个数字后
@@ -157,11 +191,15 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         _append_steps(jid, [f"[设计方法] {_m['summary']}"] + _mc.gate_lines(_m, 5))
     except Exception as e:  # noqa: BLE001  核对失败不影响已生成结果
         _append_steps(jid, [f"[设计方法] 核对失败：{type(e).__name__}: {e}"])
-    if not extra and not ff_stat["filled"] and not mg_stat["renamed"]:
+    if (not extra and not ff_stat["filled"] and not mg_stat["renamed"]
+            and not es_stat["filled"] and not ur_stat["demoted"]
+            and not mm_stat["cleared"] and not mm_stat["replaced"]
+            and not pk_stat["parked"]):
         return out
-    if mg_stat["renamed"]:
-        # 只改了模块名时也要把改名结果带回任务产物，否则内存里是新的、
-        # 调用方拿到的还是旧的（下次审核保存又会写回编造名）。
+    if (mg_stat["renamed"] or es_stat["filled"] or ur_stat["demoted"]
+            or mm_stat["cleared"] or mm_stat["replaced"] or pk_stat["parked"]):
+        # 只改了模块名/主语/降级描述时也要把结果带回任务产物，否则内存里是新的、
+        # 调用方拿到的还是旧的（下次审核保存又会写回旧文本）。
         out["cases"], out["count"] = merged, len(merged)
     path = out.get("file") or ""
     if not path or not os.path.exists(path):

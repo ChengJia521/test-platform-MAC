@@ -190,3 +190,24 @@ def test_cache_summary_missing_log(tmp_path, monkeypatch):
     monkeypatch.setattr(usage_log, "USAGE_LOG", str(tmp_path / "nope.jsonl"))
     res = usage_log.cache_summary()
     assert res["calls"] == 0 and "还没有用量日志" in res["verdict"]
+
+
+def test_null_choices_envelope_downgrades():
+    """上游返回「有 id/usage 但 choices=null」→ 按「这家出不了稿」降级。
+
+    2026-11-06 连跑三次生成全栽在这：每次都等到 190s 才发现没产出，然后
+    判 other 不降级，整批零产出。它不是我们的 400（参数没错），也不是内容
+    解析失败（没有内容），而是这家端点当时给不出回答。
+    """
+    e = Exception("Received response with null value for 'choices'. This can "
+                  "happen when using OpenAI-compatible APIs (e.g., vLLM) that "
+                  "return a response in an unexpected format.")
+    assert model_config.classify_error(e) == "connect"
+    assert model_config.should_fallback(e)
+
+
+def test_content_parse_error_still_not_downgrade():
+    """模型给的内容解析不出来仍然不降级——换一家结果一样。"""
+    e = ValueError("JSONDecodeError: Expecting value: line 1 column 1")
+    assert model_config.classify_error(e) == "other"
+    assert not model_config.should_fallback(e)

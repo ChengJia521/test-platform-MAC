@@ -40,7 +40,12 @@ _ERROR_RULES = (
                  "ssl", "proxy", "refused", "unreachable", "network",
                  "dns", "temporary failure", "reset by peer",
                  "bad gateway", "service unavailable", "gateway timeout",
-                 "502", "503", "504")),
+                 "502", "503", "504",
+                 # 上游返回了**结构不对**的信封（有 id/usage 但 choices 是 null）：
+                 # 不是我们这边的 400，也不是模型内容解析失败，而是这家端点当时
+                 # 出不了稿。按「这家当前用不了」处理，换下一家（2026-11-06 实测
+                 # 连跑三次全栽在这，每次都白等 190s 后零产出）。
+                 "null value for 'choices'", "unexpected format")),
 )
 
 FALLBACK_KINDS = ("auth", "connect", "timeout")

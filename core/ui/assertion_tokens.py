@@ -52,10 +52,15 @@ _VALUE_RE = re.compile(r"(?:显示|展示|出现|提示|填充为|默认填充�
 _SUBJECT_AFTER = re.compile(r"^[」』】]\s*(?:显示|展示|为|仍为|默认|会|由|下)")
 # 「「A号」显示V1」→ 断字段的 value，不能拿 body 文本断：
 # input 的值根本不进页面文本，`to_contain_text` 100% 失败。
+#
+# 值允许被引号包起来（2026-11-06 补）：用例规范推荐把取值写成「5」「查询失败」
+# ——这正是引号的用途（标明逐字）。旧正则的值部不认引号，于是
+# `「停车次数」显示「0」` 一个都匹配不上，全线退化成「无字面量」TODO（实测 60 句）。
+# 判据不认规范的写法，等于把写得越规范越判不了。
 _FIELD_VALUE_RE = re.compile(
     r"[「『]([^」』]{2,20})[」』]\s*(?:输入框|字段|下拉框)?\s*"
     r"(?:显示|回填|填充|仍为|为)\s*[为]?\s*"
-    r"([A-Za-z0-9\u4e00-\u9fff．.\-/:：]{1,24})")
+    r"[「『]?([A-Za-z0-9\u4e00-\u9fff．.\-/:：]{1,24})[」』]?")
 # 值里出现这些词说明抓到的是半句话/描述，不是可断言的确定值
 _NOT_VALUE = re.compile(r"[的推填写默认当前上述该本所有全部等前后是否并或和与]")
 # 纯 ASCII 标识符（编号/流水/UUID 片段）：长度放宽到 24，见 _ok_value 说明。
@@ -93,8 +98,12 @@ def _ok_value(tok: str, names_ok: bool = False) -> bool:
     交易号、流水号这类**纯字母数字的编号**动辄 13~24 位，按 10 字砍等于把
     最典型的断言目标全丢掉（换域实测：ALI2026110100001 直接被判「无字面量」）。
     形态判据与领域无关：含中文就按 10 字收，纯 ASCII 且 ≥6 位按标识符收。
+    **单个数字放行**（见下），单个汉字/字母仍不收。
     """
-    if not tok or len(tok) < 2 or tok in _NOISE or tok in _EMPTY_TOK:
+    # 单个数字是真值（「停车次数」显示「0」、「阈值」显示「5」）：长度判据是
+    # 为了挡「半句中文描述」，一位数不属于那种情况。旧写法 `len < 2` 把 60 句
+    # `「X」显示「N」` 全判成「无字面量」TODO（2026-11-06 实测）。
+    if not tok or (len(tok) < 2 and not tok.isdigit()) or tok in _NOISE or tok in _EMPTY_TOK:
         return False
     if len(tok) > 10 and not _ASCII_ID.match(tok):
         return False
