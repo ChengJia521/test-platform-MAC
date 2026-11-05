@@ -3,7 +3,12 @@
 # ===================================================================
 .env
 *.env
+.env.*
 !*.env.example
+!.env.example
+# 证书/私钥：任何形式都不入库（*.pfx / id_rsa* 2026-11-05 与 mac-dev 对齐补齐）
+*.pfx
+id_rsa*
 # 项目环境档案：内网地址 + 测试账号密码（真实值只在本地）
 env_profile.local.json
 *.local.json
