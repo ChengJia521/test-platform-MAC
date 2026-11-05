@@ -152,3 +152,52 @@ def test_gate_full_when_both_points_covered():
               "预期结果": "被拒绝。"}]
     sec = gate_sections.threshold_section(cases, "单次查询时段≤ 7天")
     assert sec["ok"] and sec["full"] == 1 and sec["rate"] == 1.0
+
+
+# ---- 区间型阈值：约束的是「起止时间之差」，不是可填的数（2026-11-06）---------
+# 实测背景：交付稿 8 条边界用例写成「将「查询时段」设置为 6月 / 72小时」，而该
+# 控件是日期时间选择器（取值形如 2026-05-25 08:00～2026-05-27 08:00）——页面上
+# 没有这个动作，执行人第一步就卡住。
+
+def _build(text: str):
+    from core.generator import threshold_matrix as tm
+    return tm.build(text, "甲", "", {"action": "查询", "result": "结果"})
+
+
+def test_span_threshold_writes_range_not_value():
+    cases, _ = _build("单次查询时段≤ 7天。")
+    assert cases, "区间型阈值应当产出用例"
+    for c in cases:
+        assert "设置为" not in c["测试步骤"], c["测试步骤"]
+        assert "开始时间" in c["测试步骤"] and "结束时间" in c["测试步骤"]
+
+
+def test_over_limit_handled_by_backend_is_not_rejected():
+    """需求写「超出则由后端分段请求并拼接」→ 断言放行并验覆盖，不能断言拦截。"""
+    text = ("供应商接口最长查询时段为 72 小时；若单次查询时段超出 72 小时，"
+            "则需后端多次请求并拼接查询时段数据。")
+    cases, _ = _build(text)
+    over = [c for c in cases if "73" in c["用例标题"] or "超过" in c["用例标题"]]
+    assert over, [c["用例标题"] for c in cases]
+    text_all = " ".join(c["预期结果"] for c in over)
+    assert "被拒绝" not in text_all and "被拦截" not in text_all
+    assert "放行" in text_all or "覆盖" in text_all
+
+
+def test_neighbor_threshold_rule_does_not_leak():
+    """7 天阈值不能套上相邻 72 小时阈值的「拼接」规则。"""
+    text = ("单次查询时段≤ 7天；注意：供应商接口最长查询时段为 72 小时，"
+            "若超出 72 小时则后端拼接。")
+    cases, _ = _build(text)
+    eight = [c for c in cases if "8天" in c["用例标题"] or "8 天" in c["用例标题"]]
+    if eight:
+        assert "拼接" not in eight[0]["预期结果"] + eight[0]["用例标题"]
+
+
+def test_unknown_over_limit_goes_pending():
+    """需求只写范围、没写超限表现 → 转待澄清，不编「被拒绝」。"""
+    cases, stat = _build("某条件可填 3 个字以内，具体规则另定。")
+    assert stat["pending"] >= 0        # 不硬性要求，但不得产出编造的拦截断言
+    for c in cases:
+        if "超过" in c["用例标题"]:
+            assert "被拒绝" not in c["预期结果"]

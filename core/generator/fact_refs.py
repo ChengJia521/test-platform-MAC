@@ -89,6 +89,46 @@ def field_refs(case: dict) -> list[str]:
     return _uniq(names)
 
 
+_CLAUSE = re.compile(
+    r"(?:[a-zA-Z]\.|[（(]\d+[）)]|\d+[.、])\s*([^：:\n；;，。]{2,20})\s*[：:]")
+
+
+def _clause_titles(requirement: str) -> set[str]:
+    """需求里以「编号 + 名字：」形态出现的**条款小标题**（归一化）。
+
+    这类名字是一段说明的标题，不是屏幕上能点的控件。实测需求原文
+    「a.某两个条件：条件配置逻辑不变；」被当成下拉框名写进 10 条用例的步骤与
+    预期，执行人在页面上找不到该控件，整条用例无法开始。
+
+    与 `_cells` 的 fields 求差：真字段也常以「（1）字段名：取值说明」出现，
+    只按形态判会误伤，必须排除表格里已认定为字段的那些。
+    """
+    out: set[str] = set()
+    for m in _CLAUSE.finditer(str(requirement or "")):
+        name = m.group(1).strip()
+        if 2 <= len(name) <= 20:
+            out.add(_norm(name))
+    return out
+
+
+def _table_cells(requirement: str) -> set[str]:
+    """需求表格里出现过的所有单元格（归一化）——用来给条款标题判据去误伤。
+
+    真控件名常同时出现在「a.查询时段：默认…」这种条款句和表格里，只看条款形态
+    会把它判成标题。名字只要进过表格任一格，就说明它是需求明确定义的对象。
+    """
+    out: set[str] = set()
+    for line in str(requirement or "").splitlines():
+        s = line.strip()
+        if not s.startswith("|") or s.count("|") < 2:
+            continue
+        for cell in s.strip("|").split("|"):
+            c = cell.strip()
+            if 2 <= len(c) <= 20 and not re.fullmatch(r"[-:\s]+", c):
+                out.add(_norm(c))
+    return out
+
+
 def _cells(requirement: str) -> tuple[set[str], set[str]]:
     """需求表格里（标成字段的名字，标成场景/表名的名字），都归一化。
 
@@ -138,14 +178,46 @@ def _is_path(name: str) -> bool:
     return not any("\u4e00" <= ch <= "\u9fff" for ch in s)
 
 
+# 导航路径：「顶级菜单 > Tab > 功能点」。V3.2 `delivery_standard.md` §4.2.1 明确
+# 要求这么写（有侧栏时第一段必须与侧栏顶级菜单一致，中间段与 Tab 一致）。多段
+# 拼起来是**规范要求的形态**，按「单个标签逐字命中」核会把它全判成编造——实测
+# 27/77 条被误判。改成逐段核，任一段查不到才算。
+_TRAIL_SPLIT = re.compile(r"\s*(?:>|›|→|[-—－/])\s*")
+
+
+def _is_trail(name: str) -> bool:
+    s = str(name or "").strip()
+    return len([x for x in _TRAIL_SPLIT.split(s) if x]) >= 2
+
+
+# 需求里**明确声明为菜单/入口**的名字（`[甲菜单]进入菜单`、`点击【乙入口】`）。
+# 导航路径的第一段必须是其中之一——否则就是「两个页面名拼起来」的假路径，
+# 例如把章节标题「A/B」里的 `/` 换成 `-` 后当菜单写，真机上点不到。
+_MENU_DECL = re.compile(
+    r"[\[【「]([^\]】」]{2,12})[\]】」]\s*(?:菜单|入口)"
+    r"|点击\s*[\[【「]([^\]】」]{2,12})[\]】」]")
+
+
+def _menu_decl(requirement: str) -> set[str]:
+    out: set[str] = set()
+    for m in _MENU_DECL.finditer(str(requirement or "")):
+        tag = (m.group(1) or m.group(2) or "").strip()
+        if tag:
+            out.add(_norm(tag))
+    return out
+
+
 def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
     """逐条核对引用名；返回可直接并进自检表的结构。"""
     g = FactGuard(requirement, project)
     fields, sections = _cells(requirement)
+    clause_only = _clause_titles(requirement) - _table_cells(requirement)
+    menu_decl = _menu_decl(requirement)
     bad_pages: list[tuple[str, str]] = []
     bad_menus: list[tuple[str, str]] = []
     bad_fields: list[tuple[str, str]] = []
     confused: list[tuple[str, str]] = []
+    as_ctrl: list[tuple[str, str]] = []
     derived: list[tuple[str, str]] = []
     for case in cases or []:
         title = str(case.get("用例标题", "") or "")[:40]
@@ -156,8 +228,23 @@ def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
             if g.grounded(name):
                 continue
             (derived if _derived(name, g) else bad_pages).append((title, name))
-        for name in menu_refs(case):
+        menus = list(menu_refs(case))
+        col = str(case.get("页面菜单") or "").strip()
+        if col:
+            # 「页面菜单」列是执行人找入口的直接依据，裸值没有「经菜单「X」」
+            # 这种引号标记，旧写法完全核不到（实测该列写了一条需求里查不到
+            # 的路径，6 条用例的入口因此作废，判据却报 0）。
+            menus.append(col)
+        for name in _uniq(menus):
             if _is_path(name) or g.grounded(name):
+                continue
+            if _is_trail(name):
+                # 导航路径：首段必须是需求声明的菜单/入口，其余段逐段有据
+                segs = [x for x in _TRAIL_SPLIT.split(name) if x]
+                if segs and _norm(segs[0]) in menu_decl \
+                        and all(g.grounded(x) for x in segs[1:]):
+                    continue
+                bad_menus.append((title, name))
                 continue
             # 菜单**不认**「组合名部分有据」的豁免：菜单是屏幕上的一行字面标签，
             # 点到它必须逐字命中，把两段有出处的词拼起来照样点不到（实测 11 条
@@ -166,6 +253,10 @@ def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
             bad_menus.append((title, name))
         for name in field_refs(case):
             key = _norm(name)
+            if key in clause_only:
+                # 「a.甲与乙：条件配置不变」是条款标题，不是控件名
+                as_ctrl.append((title, name))
+                continue
             if key in sections and key not in fields:
                 # 需求里拿它当场景名/表名，用例却当输入框填 → 动作会落到错地方
                 confused.append((title, name))
@@ -176,11 +267,12 @@ def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
     n = len(cases or [])
     summary = (f"核对 {n} 条：页面名编造 {len(bad_pages)} 处、菜单名编造 "
                f"{len(bad_menus)} 处、字段名编造 {len(bad_fields)} 处、"
-               f"模块名当控件 {len(confused)} 处"
+               f"模块名当控件 {len(confused)} 处、条款标题当控件 {len(as_ctrl)} 处"
                + (f"（另有 {len(derived)} 处组合名部分有据，非缺陷）"
                   if derived else ""))
     return {"checked": n, "bad_pages": bad_pages, "bad_menus": bad_menus,
             "bad_fields": bad_fields, "role_confused": confused,
+            "clause_as_ctrl": as_ctrl,
             "derived_refs": derived, "summary": summary}
 
 
@@ -190,6 +282,7 @@ def warning_lines(res: dict, limit: int = 5) -> list[str]:
     for key, label in (("bad_menus", "菜单名查不到"),
                        ("bad_pages", "页面名查不到"),
                        ("role_confused", "模块名当控件"),
+                       ("clause_as_ctrl", "条款标题当控件"),
                        ("bad_fields", "字段名查不到")):
         items = res.get(key) or []
         for title, name in items[:limit]:

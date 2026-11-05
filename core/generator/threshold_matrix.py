@@ -22,14 +22,17 @@ V3.2 的三条纪律里，「每个阈值测三个点」是最能量化的一条
 
 from __future__ import annotations
 
+import re
+
 from core.generator import thresholds as _th
 from core.generator.act_kind import accepted, is_read, no_effect
 from core.generator.case_skeleton import case as _case, pending as _pending
 from core.generator.action_plan import has_write_path
+from core.generator.threshold_span import is_backward, is_span, over_kind
 
 __all__ = ["build", "summary"]
 
-_TIME_UNITS = ("天", "日", "小时", "分钟", "秒", "月", "年")
+# 计数类阈值（行数/条数/个数）：超限表现为「超出部分不被处理」，不是「拒绝」。
 _CNT_UNITS = ("行", "条", "个", "项", "次")
 _FILE_ACTS = ("导入", "上传")
 _SEL_ACTS = ("勾选", "选择", "选中", "批量")
@@ -93,8 +96,58 @@ def _edge_of(it: dict, v: int) -> tuple[str, int]:
     return side, int(it["value"])
 
 
+def _span_one(it: dict, v: int, edge: bool, act: str, res: str,
+              module: str, menu: str, body: str = "") -> dict | None:
+    """区间型阈值的边界用例。返回 None 表示需求没写超限表现、只能转待澄清。"""
+    scope = _fit(it.get("scope"))
+    val = _th.label(it, v)
+    side, limit = _edge_of(it, v)
+    lim = _th.label(it, limit)
+    src = f"需求原文「{it['source'][:36]}」"
+    word = ("超过" if v > limit else "低于") if edge else "取"
+    obj = f"「{scope}」" if scope else "该时间范围"
+    hay = "".join(str(it.get(k) or "") for k in ("clause", "raw"))
+    if is_backward(it):
+        # 回溯型：终点钉在当前时刻，往前推 val
+        steps = [f"将{obj}的结束时间设为当前时刻，开始时间设为结束时间 − {val}。",
+                 f"点击【{act}】。"]
+    else:
+        steps = [f"将{obj}的开始时间设为当前时刻，结束时间设为开始时间 + {val}。",
+                 f"点击【{act}】。"]
+    if not edge:
+        return _case(
+            f"【边界】{scope or it['raw']}-取{side}（跨度 {val}）可正常查询", module, menu,
+            steps,
+            [f"跨度恰为 {val}（需求{side} {lim}），查询被放行。", accepted(act, res)],
+            "P1", note=f"{src}；取值等于{side} {lim}，属合法取值", act=act, res=res)
+    kind = over_kind(it, body)
+    if kind == "unknown":
+        return None
+    if kind == "handle":
+        # 需求说「超出由后端分段请求并拼接」——这类必须验**覆盖是否完整**，
+        # 断言「被拦截」既与需求相反，也放过了分段拼接丢数据的真实风险。
+        return _case(
+            f"【边界】{scope or it['raw']}-{word}{side}（跨度 {val}）由后端分段拼接",
+            module, menu, steps,
+            [f"跨度 {val} {word}需求写明的{side} {lim}，查询仍被放行。",
+             f"返回数据覆盖整个 {val} 区间（首条定位时间不晚于开始时间，"
+             f"末条定位时间不早于结束时间）。"],
+            "P1", note=f"{src}；需求写明超限由后端分段请求拼接，故不判拦截，"
+                       f"判覆盖完整性；若出现拒绝即为缺陷", act=act, res=res)
+    tail = "，不发起查询请求" if kind == "reject" else ""
+    note = f"{src}；按{side} {lim} 判定"
+    if kind == "hard":
+        note += "；需求只写了约束未写超限表现，本条按「不能发起」判，以实测为准"
+    return _case(
+        f"【边界】{scope or it['raw']}-{word}{side}（跨度 {val}）时不可查询", module, menu,
+        steps,
+        [f"跨度 {val} {word}需求写明的{side} {lim}，{obj}出现校验反馈{tail}。",
+         no_effect(act, res)],
+        "P1", note=note, act=act, res=res)
+
+
 def _one(it: dict, v: int, edge: bool, act: str, res: str,
-         module: str, menu: str) -> dict:
+         module: str, menu: str, body: str = "") -> dict:
     """一条阈值边界用例。"""
     scope = _fit(it.get("scope"))
     unit = str(it.get("unit") or "")
@@ -113,6 +166,9 @@ def _one(it: dict, v: int, edge: bool, act: str, res: str,
         note = (f"{src}；按{side} {lim} 判定。若实际是整体拒绝而非截断，"
                 "本条应报缺陷；提示文案以实测为准")
     else:                       # 时间/数值类：作为条件取值
+        if is_span(it):
+            # 约束的是「起止时间之差」，不是可填的数 → 走区间写法
+            return _span_one(it, v, edge, act, res, module, menu, body)
         obj = f"「{scope}」" if scope else "该条件"
         steps = [f"将{obj}设置为 {val}。", f"点击【{act}】。"]
         if edge:
@@ -170,10 +226,23 @@ def build(body: str, module: str = "", menu: str = "",
             out.append(c)
             stat["pending"] += 1
             continue
+        made: list[dict] | None = []
         for v, edge in miss:
-            c = _one(it, v, edge, act, res, module, menu)
-            out.append(c)
-            stat["added"] += 1
+            c = _one(it, v, edge, act, res, module, menu, body)
+            if c is None:            # 需求连超限表现都没写 → 转待澄清，不编
+                made = None
+                break
+            made.append(c)
+        if made is None:
+            out.append(_pending(
+                it["scope"] or it["raw"],
+                f"需求写明「{it['source'][:40]}」，但没写超限后的表现"
+                "（拒绝 / 截断 / 分段拼接 / 放行取整），越界用例无法判定，请确认口径",
+                module, menu, f"阈值超限口径未定义：{it['raw']}"))
+            stat["pending"] += 1
+            continue
+        out.extend(made)
+        stat["added"] += len(made)
         stat["missing"].append(it["source"][:40])
     if not act_default and out:
         stat["no_act"] = True
