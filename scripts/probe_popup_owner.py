@@ -8,7 +8,7 @@
 
 用法：
     .venv/Scripts/python.exe scripts/probe_popup_owner.py \
-        --project 商用大数据 --url http://172.16.41.212:8086/vehicle-query \
+        --project 商用大数据 --url http://test-env.example.com/vehicle-query \
         --tab 历史轨迹
 """
 

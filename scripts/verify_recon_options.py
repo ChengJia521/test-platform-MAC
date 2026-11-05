@@ -8,7 +8,7 @@
 跑多少次都不消耗登录次数）：
 
     .venv/Scripts/python.exe scripts/verify_recon_options.py \
-        --project 商用大数据 --url http://172.16.41.212:8086/vehicle-query
+        --project 商用大数据 --url http://test-env.example.com/vehicle-query
 
 验证三件事：
 1. COLLECT_JS 在真页面能点开 select-container 并读到选项（结构特征，不认业务词）；

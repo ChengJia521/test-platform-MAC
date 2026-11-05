@@ -3,7 +3,7 @@
 用法（复用登录态，不消耗登录次数）：
 
     .venv/Scripts/python.exe scripts/probe_recon_options_ctx.py \
-        --project 商用大数据 --url http://172.16.41.212:8086/vehicle-query
+        --project 商用大数据 --url http://test-env.example.com/vehicle-query
 
 输出：默认视图与每个 tab 视图下，所有 select-container 的
 「可见性 / 显示名 / 所属 tab / 是否在弹层里」，以及切 tab 后真实点击能读到几个选项。

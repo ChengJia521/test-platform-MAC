@@ -64,6 +64,13 @@ def _not_field_row(line: str, name: str) -> bool:
     """
     if re.sub(r"\s+", "", name or "") in _STRUCT_LABELS:
         return True
+    # ③ 首格**有内容但只剩数字/符号** → 不是字段名，是表格被切碎的残片。
+    # 实测（2026-11-05）：真实 PRD 抽出「6校验口径未定义」「2校验口径未定义」两条
+    # 追问，产品根本答不了——那两行是「6位号 → 蓝色」这类说明句，首格只剩个数字。
+    # 注意：**空首格**不能挡——「必填，长度不超过 20 个字符」这种没写字段名的行，
+    # 正是要产「缺字段名」追问的合法信号（见 tests/test_pending_downgrade.py）。
+    if (name or "").strip() and not re.sub(r"[\s\d\W_]+", "", name):
+        return True
     row = _cells(line)
     if len(row) < 2:
         return False                      # 冒号行/引号行没有列结构，交给文字判据

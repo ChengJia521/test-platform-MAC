@@ -22,7 +22,7 @@ sys.path.insert(0, ROOT)
 from scripts.verify_batch_fix import (CASE_XLSX, PROJECT, STORAGE, _env_creds,
                                       read_cases)  # noqa: E402
 
-BASE = "http://172.16.41.212:8086/"
+BASE = "http://test-env.example.com/"
 SUMMARY = {"recon": {}, "probe": {}, "gen": {}, "subset": {}}
 
 # 子集 17 条：车牌替换族（蓝/黄绿/保留空态对照）+ skip 规则族 + 造数转绿族

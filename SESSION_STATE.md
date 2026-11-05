@@ -96,7 +96,7 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 | 事项 | 状态 |
 |---|---|
 | 接口执行引擎 `view_api_exec` | **已接入**：生成 requests 脚本 → `_run_pytest` 执行 → Allure 报告 |
-| UI 侦察 + selector 映射 | 卡在无可访问的被测环境（内网 172.16.x 不通） |
+| UI 侦察 + selector 映射 | 卡在无可访问的被测环境（内网环境 不通） |
 | 测试报告深化 | **概述+执行环境+失败明细+覆盖度全部自动化**（`deepening.py`）；版本/人员仍无数据源留空 |
 | 接禅道/Jira | 占位按钮 |
 

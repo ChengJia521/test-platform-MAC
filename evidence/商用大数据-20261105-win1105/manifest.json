@@ -1,0 +1,28 @@
+{
+ "project": "商用大数据",
+ "created": "2026-11-05 12:39:30",
+ "git": {
+  "commit": "c5bd20d",
+  "subject": "接入 win-dev：本机全部改动落到新库基线（1791 passed）",
+  "dirty": true
+ },
+ "runtime": {
+  "python": "3.11.17",
+  "platform": "win32"
+ },
+ "inputs": {
+  "cases": "data/projects/商用大数据/cases/ui/【商用大数据】-UI测试用例-20261105.xlsx",
+  "requirement": "data/tmp/req_full.md"
+ },
+ "verdict": {
+  "audit8": "conditional",
+  "summary": "结论：有条件交付｜13/16｜A 可溯源"
+ },
+ "files": {
+  "商用大数据-20261105-win1105/quality.json": "b23ea623b5bbf613",
+  "商用大数据-20261105-win1105/quality.txt": "fda667533c6776f9",
+  "商用大数据-20261105-win1105/audit8.json": "fe478065f976b202",
+  "商用大数据-20261105-win1105/audit8.txt": "7786a440ba790ab0",
+  "商用大数据-20261105-win1105/generality.json": "39a7907813caba3d"
+ }
+}

@@ -1,0 +1,49 @@
+{
+ "ts": "2026-11-05 12:39:04",
+ "rows": [
+  {
+   "project": "电商订单",
+   "base": "http://<host>:51300/",
+   "total": 5,
+   "passed": 4,
+   "failed": 1,
+   "rc": 1,
+   "violations": 0,
+   "recon_ok": true,
+   "hits": 3,
+   "todos": 0,
+   "cases_xlsx": "data\\projects\\电商订单\\cases\\ui\\电商订单-UI测试用例.xlsx",
+   "script": "data\\projects\\电商订单\\runs\\generality-20261105-123817\\script.py",
+   "tail": [
+    "-------------------------- Captured stdout teardown ---------------------------",
+    "",
+    "[失败截图] <repo>\\data\\projects\\电商订单\\runs\\generality-20261105-123817\\screenshots\\test_04_正向切换退款记录页签查看退款列表_chromium___123837.png",
+    "=========================== short test summary info ===========================",
+    "FAILED data/projects/电商订单/runs/generality-20261105-123817/script.py::test_04_正向切换退款记录页签查看退款列表[chromium]",
+    "1 failed, 4 passed in 22.01s"
+   ]
+  },
+  {
+   "project": "支付交易",
+   "base": "http://<host>:51300/trade",
+   "total": 5,
+   "passed": 4,
+   "failed": 1,
+   "rc": 1,
+   "violations": 0,
+   "recon_ok": true,
+   "hits": 3,
+   "todos": 0,
+   "cases_xlsx": "data\\projects\\支付交易\\cases\\ui\\支付交易-UI测试用例.xlsx",
+   "script": "data\\projects\\支付交易\\runs\\generality-20261105-123840\\script.py",
+   "tail": [
+    "-------------------------- Captured stdout teardown ---------------------------",
+    "",
+    "[失败截图] <repo>\\data\\projects\\支付交易\\runs\\generality-20261105-123840\\screenshots\\test_04_正向切换退款明细页签查看退款交易_chromium___123900.png",
+    "=========================== short test summary info ===========================",
+    "FAILED data/projects/支付交易/runs/generality-20261105-123840/script.py::test_04_正向切换退款明细页签查看退款交易[chromium]",
+    "1 failed, 4 passed in 21.64s"
+   ]
+  }
+ ]
+}

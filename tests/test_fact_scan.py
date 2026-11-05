@@ -104,3 +104,33 @@ def test_distill_answers_permanent_and_idempotent(kb):
     # 蒸馏出的口径进得了注入通道（lesson_inject 读 merged 规则）
     g, _ = fstore.feedback_rules_grouped("1.1", project="甲项目")
     assert any("已确认" in x or "编码" in x for x in g)
+
+
+# ---------------------------------------------------------------- 误报守门
+def test_unique_as_identifier_is_not_a_constraint():
+    """「唯一标识/唯一依据/唯一出口」是“只有一个”的语义，不是去重约束。
+
+    2026-11-05 实测：真实 PRD 抽出 9 条里 4 条全是这类误报，而且表现为**假覆盖**
+    ——账本判成“已测”，实际一条用例都没测，比漏报更危险。所以这里逐条钉死。
+    """
+    for text in ("MMSI 为船舶的唯一标识码",
+                 "船舶的唯一匹配依据",
+                 "该字段是平台数据回源的唯一出口",
+                 "唯一的第三方回源出口",
+                 "MMSI：当前船舶的 MMSI 码（唯一标识符）"):
+        assert fs.extract(text) == [], f"误报未挡：{text}"
+
+
+def test_real_uniqueness_constraint_survives():
+    """真去重约束一条都不能丢——修误报最容易把真话一起删掉。"""
+    for text in ("台账编码必须唯一，重复时提示已存在",
+                 "编码唯一性约束",
+                 "该字段不允许重复"):
+        got = fs.extract(text)
+        assert got and got[0]["type"] == "重复策略", f"真约束丢失：{text}"
+
+
+def test_same_clause_reports_once():
+    """同一小句只归第一组：「不允许重复」不该同时进重复策略和禁止口径。"""
+    got = fs.extract("编码不允许重复")
+    assert len(got) == 1, [g["type"] for g in got]

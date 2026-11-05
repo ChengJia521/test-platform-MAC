@@ -68,3 +68,38 @@ skills instead; Ponytail's "smallest" rule would strip coverage the task require
 Reason: a test case's value *is* its coverage. "Minimum code" there means dropping
 validations and edge cases the requirement asked for — the opposite of the goal.
 Ponytail still governs the code that *implements* those skills.
+
+---
+
+# 跨机器协作（两台机器各有一个 AI 时守这套）
+
+**裁判优先级**：真机结果 > 三件套 > 对方 AI 的意见 > 各自的感觉。
+两个 LLM 有同类盲区（都爱加防御代码、都容易过度设计），互相能抓实现错误和
+接线遗漏，抓不住方向性共识错误——所以别把「对方也说对」当证据。
+
+**三件套**（谁改的代码，三样绿了才配推）：
+
+```bash
+env -u PYTHONPATH .venv/Scripts/python.exe -m pytest tests -q -p no:randomly
+python scripts/verify_generality.py          # 双域，基线各 5/5、审计 0 违例
+python scripts/ci_gate.py
+```
+
+**证据靠报告传，不靠数据传。** `data/kb`（侦察表/账本/选择器）、页面快照、
+执行留痕都不入库（防泄密），所以另一台机器天然拿不到运行时资产。结论必须
+落成 `evidence/<项目>-<日期>/` 下的小报告：
+
+```bash
+python scripts/collect_evidence.py --project <项目> --cases <xlsx> \
+    --requirement <平台口径需求.md> --tag <标记>
+```
+
+产出 manifest（commit/输入/哈希）+ quality（基准台） + audit8（8 维） +
+generality + summary.md，单份 ≤256KB。**核对事实用需求全文**（生成才按变更段裁剪），
+否则基线里明写的数值会被判成编造。证据入库前脱敏（内网地址、密钥、账号、
+本机路径），守门测试 `tests/test_evidence_hygiene.py` 挡在提交前。
+
+**拉取姿势**：两端历史不同源（一侧做过 filter-repo）。首次同步先 `git status`
+确认干净，再 `git pull --rebase`；冲突停手问用户，别硬合 4000 行的 `web/app2.py`。
+永不 `rsync --delete`。检查对方改动只报问题带证据，不顺手改它的代码。
+

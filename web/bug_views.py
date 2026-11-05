@@ -57,7 +57,7 @@ def view_bugs(params) -> str:
             md = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
         except OSError:
             md = ""
-        cases, asks = br.build_cases(md) if md else ([], [])
+        cases, asks = br.build_cases(md, project) if md else ([], [])
         rows = ""
         for c in cases:
             rows += (f"<tr><td>{esc(c['用例标题'])}</td>"
@@ -101,7 +101,7 @@ def view_bugs_merge(form) -> str:
     path = os.path.join(store.ROOT, "bugs", os.path.basename(pick))
     if not os.path.isfile(path):
         return page("失败", "/cases/bugs", '<div class="err">缺陷单不存在</div>')
-    cases, _asks = br.build_cases(open(path, encoding="utf-8").read())
+    cases, _asks = br.build_cases(open(path, encoding="utf-8").read(), project)
     if not cases:
         return page("没有可并入的用例", "/cases/bugs",
                    '<div class="hint">这张单的口径还在追问里，等产品答复后再生成。</div>')

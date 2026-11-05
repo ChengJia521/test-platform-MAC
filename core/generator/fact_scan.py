@@ -51,6 +51,15 @@ _PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("禁止口径", ("不允许", "不支持", "禁止")),
 )
 
+# 命中词的后文排除：「唯一」有两种语义——去重约束（编码唯一/唯一性约束）与
+# “只有一个”（唯一标识/唯一依据/唯一出口）。后者是标识语义，不可验、也不该
+# 进追问：实测 9 条抽取里 4 条全栽在这，而且表现为**假覆盖**（判成已测、实际
+# 一条没测），比漏报更危险。命中词后紧邻下列词即跳过（通用中文词，非业务词）。
+_EXCLUDE_AFTER: dict[str, tuple[str, ...]] = {
+    "唯一": ("标识", "依据", "出口", "来源", "匹配", "索引", "编码", "编号",
+             "入口", "通道", "的", "性标"),
+}
+
 # 约束主体的取词：整句太长不像“字段/功能名”。上限与 thresholds._scope_of 同口径。
 _MAX_SCOPE = 18
 
@@ -84,10 +93,21 @@ def _scope_of(line_pre: str) -> str:
     return cand if 0 < len(cand) <= _MAX_SCOPE else ""
 
 
+def _excluded(text: str, end: int, word: str) -> bool:
+    """命中位置的后文是否属于排除语境（见 _EXCLUDE_AFTER）。"""
+    tails = _EXCLUDE_AFTER.get(word)
+    if not tails:
+        return False
+    nxt = text[end:end + 4]
+    return any(nxt.startswith(t) for t in tails)
+
+
 def extract(text: str) -> list[dict]:
     """扫需求原文，返回事实账本 [{"type","hit","clause","scope","line"}]。
 
-    同一小句同一类型只记一次；跨小节同句去重（按归一化小句文本）。
+    **同一小句只归第一组**（2026-11-05 修：原实现按 (类型,小句) 记，于是
+    「不允许重复」既进重复策略又进禁止口径，同一条约束产两条追问）。_PATTERNS
+    的顺序即占位优先级，更具体的模式排前面。
     """
     s = str(text or "")
     out, seen = [], set()
@@ -95,8 +115,8 @@ def extract(text: str) -> list[dict]:
         for w in words:
             for m in re.finditer(re.escape(w), s):
                 clause = _clause_span(s, m.start(), m.end())
-                key = (name, re.sub(r"\s+", "", clause))
-                if key in seen:
+                key = re.sub(r"\s+", "", clause)
+                if not key or key in seen or _excluded(s, m.end(), w):
                     continue
                 seen.add(key)
                 line_no = s.count("\n", 0, m.start()) + 1
