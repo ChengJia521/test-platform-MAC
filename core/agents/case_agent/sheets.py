@@ -230,6 +230,10 @@ def write_extra_sheets(wb, groups: dict[str, list[dict]], cases: list[dict],
     """
     pending = (collect_pending(cases, (meta or {}).get("pending_items"))
                if pending is None else pending)
+    # 自检页的「待澄清收敛」行要报同一个数（否则上面说「无需产品确认」、下面的
+    # 追问汇总说「共 23 条」，同一张表两套结论）。这里只传数，不再调 collect_pending。
+    meta = dict(meta or {})
+    meta.setdefault("pending_count", len(pending))
 
     ws2 = wb.create_sheet(EXTRA_SHEETS[1])
     for r, (k, v) in enumerate(selfcheck_rows(groups, cases, meta), 2):

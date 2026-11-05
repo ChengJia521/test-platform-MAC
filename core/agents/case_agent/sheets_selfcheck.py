@@ -81,6 +81,9 @@ def _validity_rows(cases: list[dict], meta: dict) -> list[tuple[str, str]]:
         head = (f"成立 {res['valid']}/{res['total']} 条，重复覆盖组 {res['duplicate_groups']} 组"
                 if res["invalid"] else
                 f"成立 {res['valid']}/{res['total']} 条（四问全部通过）")
+        # 「全部通过」只说明句子是条用例，**不说明句子里的名字页面上真有**。
+        # 不加这句解释，评审会拿它去对冲下面「页面名编造 N 处」（实测被这么问过）。
+        head += "；本行只判「是不是一条用例」，名字/数值有没有出处见「事实核对」维"
         rows = [("成立性核对（V1-V9）", head)]
         for k, v in res["by_rule"].items():
             rows.append((f"成立性 {k} {_cv.RULES[k]}", f"{v} 条"))
@@ -192,9 +195,16 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
                                project=str(meta.get("project") or ""))
                 _miss = "；".join(f"{p['id']} {p['text'][:26]}"
                                  for p in _r["uncovered"][:6])
+                # 分子分母必须同源：coverage 的分母排除平台自己推导的边界项，
+                # 而屏幕上写的是 covered/total（41/46 配 98%，评审一算就问）。
+                denom = _r["total_points"] - int(_r.get("boundary_count") or 0)
+                denom = denom or _r["total_points"]
                 rows.append(("需求点覆盖（账本）",
-                             f"{_r['covered_points']}/{_r['total_points']} 条需求点有用例"
+                             f"{_r['covered_points']}/{denom} 条可核对需求点有用例"
                              f"（{_r['coverage']:.0%}）"
+                             f"；需求点共 {_r['total_points']} 条"
+                             f"（其中 {_r['total_points'] - denom} 条为平台推导的"
+                             "边界项，不计入分母）"
                              + (f"；未覆盖：{_miss}" if _miss else "")))
         except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
             rows.append(("需求点覆盖（账本）", f"未统计（{type(e).__name__}: {e}）"))
@@ -236,13 +246,25 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
     # 待澄清收敛：同类问题在清单里已合并为一次提问（清单行数 = 实际要回答的问题数）。
     # 这里只做只读计数——绝不能在这里再调 collect_pending：它会就地回写编号，
     # 第二次编号会覆盖第一次写进备注的 T-xx（两次分组结果不同时备注就指错了）。
+    # 计数以调用方算好的 meta["pending_count"] 为准：只数「正文带【待确认】的用例」
+    # 会说「无需产品确认」，而同一张表下面又写着「共 N 条待澄清/口径问题」。
     try:
         from core.agents.case_agent import sheets as _sh
-        n = sum(1 for c in cases if _sh._is_pending(c))
-        rows.append(("待澄清收敛",
-                     f"含待确认内容的用例 {n} 条；清单中同类问题已合并为一次提问，"
-                     "行数即需要产品回答的问题数"
-                     if n else "无需产品确认的缺输入信息"))
+        n_cases = sum(1 for c in cases if _sh._is_pending(c))
+        n_scope = sum(1 for c in cases if _sh._scope_of(c))
+        n_total = meta.get("pending_count")
+        n_total = int(n_total) if isinstance(n_total, int) else n_cases + n_scope
+        if n_total:
+            bits = ([f"缺输入信息 {n_total - n_scope} 问"] if n_total - n_scope else []) \
+                + ([f"业务口径 {n_scope} 问（用例按某一口径假设编写，结论待确认）"]
+                   if n_scope else [])
+            rows.append(("待澄清收敛",
+                         f"需产品回答 {n_total} 问（{'、'.join(bits)}），同类已合并，"
+                         "明细见追问文档"
+                         + (f"；其中 {n_cases} 条正文带【待确认】标记"
+                            if n_cases else "")))
+        else:
+            rows.append(("待澄清收敛", "无需产品确认的缺输入信息"))
     except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
         rows.append(("待澄清收敛", f"未统计（{type(e).__name__}: {e}）"))
     # 事实核对（2026-11-03 新增）：拿需求原文 + 侦察快照逐条核对控件与边界值。

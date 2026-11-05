@@ -27,6 +27,19 @@ _PAGE_REF = re.compile(
     r"(?:进入|打开|切换至|切换|跳转至|跳转到|定位到|返回)"
     r"[「\"“]([^」\"”\n]{2,24})[」\"”]")
 
+# 「经菜单「X」进入…」→ X 是导航菜单名。菜单名和页面名是两套名字（一级菜单
+# 下挂着若干页签，页签名与菜单名可以完全不同），混在一起核对会把「页签名写对、
+# 菜单名编造」的用例判成通过。只认「菜单/导航/侧边栏 + 引号名」，
+# 不认裸引号（正文里引号词太多）。
+_MENU_REF = re.compile(
+    r"(?:菜单|导航栏|侧边栏|左侧树)[^\n「」\"“]{0,6}"
+    r"[「\"“]([^」\"”\n]{2,24})[」\"”]")
+
+# 用例里被引用为「页面/控件」的文本列。**前置条件必须在内**：本轮的入口路径
+# 就写在「前置条件 · 4. 入口路径：登录后经菜单「X」进入「Y」页」，只读步骤与
+# 预期时这 11 条编造菜单名一处都报不出来（自检表照旧说「页面名编造 2 处」）。
+_TEXT_COLS = ("前置条件", "测试步骤", "预期结果", "用例标题")
+
 # 「X」+ 控件类型词 → X 是字段/控件名。
 _CTRL = (r"(?:输入框|文本框|下拉框|下拉列表|下拉|按钮|页签|标签页|标签|"
          r"复选框|单选框|单选|开关|日期控件|日期选择器|时间选择器|搜索框|"
@@ -54,17 +67,23 @@ def _uniq(seq):
     return out
 
 
+def _blob(case: dict) -> str:
+    return " ".join(str(case.get(k) or "") for k in _TEXT_COLS)
+
+
 def page_refs(case: dict) -> list[str]:
     """用例里被当作页面/面板名引用的词。"""
-    blob = " ".join(str(case.get(k) or "") for k in
-                    ("测试步骤", "预期结果", "用例标题"))
-    return _uniq(m.group(1).strip() for m in _PAGE_REF.finditer(blob))
+    return _uniq(m.group(1).strip() for m in _PAGE_REF.finditer(_blob(case)))
+
+
+def menu_refs(case: dict) -> list[str]:
+    """用例里被当作导航菜单名引用的词（「经菜单「X」」）。"""
+    return _uniq(m.group(1).strip() for m in _MENU_REF.finditer(_blob(case)))
 
 
 def field_refs(case: dict) -> list[str]:
     """用例里被当作字段/控件名引用的词。"""
-    blob = " ".join(str(case.get(k) or "") for k in
-                    ("测试步骤", "预期结果", "用例标题"))
+    blob = _blob(case)
     names = [m.group(1).strip() for m in _FIELD_REF.finditer(blob)]
     names += [m.group(1).strip() for m in _FIELD_BY_VERB.finditer(blob)]
     return _uniq(names)
@@ -124,6 +143,7 @@ def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
     g = FactGuard(requirement, project)
     fields, sections = _cells(requirement)
     bad_pages: list[tuple[str, str]] = []
+    bad_menus: list[tuple[str, str]] = []
     bad_fields: list[tuple[str, str]] = []
     confused: list[tuple[str, str]] = []
     derived: list[tuple[str, str]] = []
@@ -136,6 +156,14 @@ def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
             if g.grounded(name):
                 continue
             (derived if _derived(name, g) else bad_pages).append((title, name))
+        for name in menu_refs(case):
+            if _is_path(name) or g.grounded(name):
+                continue
+            # 菜单**不认**「组合名部分有据」的豁免：菜单是屏幕上的一行字面标签，
+            # 点到它必须逐字命中，把两段有出处的词拼起来照样点不到（实测 11 条
+            # 入口路径就这么写的，真机第一步全停）。页面名仍保留豁免——页面可以
+            # 是「A页-标题区」这种由平台描述的复合引用，菜单不行。
+            bad_menus.append((title, name))
         for name in field_refs(case):
             key = _norm(name)
             if key in sections and key not in fields:
@@ -146,19 +174,21 @@ def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
                 continue
             (derived if _derived(name, g) else bad_fields).append((title, name))
     n = len(cases or [])
-    summary = (f"核对 {n} 条：页面名编造 {len(bad_pages)} 处、字段名编造 "
-               f"{len(bad_fields)} 处、模块名当控件 {len(confused)} 处"
+    summary = (f"核对 {n} 条：页面名编造 {len(bad_pages)} 处、菜单名编造 "
+               f"{len(bad_menus)} 处、字段名编造 {len(bad_fields)} 处、"
+               f"模块名当控件 {len(confused)} 处"
                + (f"（另有 {len(derived)} 处组合名部分有据，非缺陷）"
                   if derived else ""))
-    return {"checked": n, "bad_pages": bad_pages, "bad_fields": bad_fields,
-            "role_confused": confused, "derived_refs": derived,
-            "summary": summary}
+    return {"checked": n, "bad_pages": bad_pages, "bad_menus": bad_menus,
+            "bad_fields": bad_fields, "role_confused": confused,
+            "derived_refs": derived, "summary": summary}
 
 
 def warning_lines(res: dict, limit: int = 5) -> list[str]:
-    """自检表要显示的几行警示（按「最影响执行」排序：页面名 → 角色 → 字段）。"""
+    """自检表要显示的几行警示（按「最影响执行」排序：入口 → 页面 → 角色 → 字段）。"""
     out: list[str] = []
-    for key, label in (("bad_pages", "页面名查不到"),
+    for key, label in (("bad_menus", "菜单名查不到"),
+                       ("bad_pages", "页面名查不到"),
                        ("role_confused", "模块名当控件"),
                        ("bad_fields", "字段名查不到")):
         items = res.get(key) or []
@@ -169,4 +199,4 @@ def warning_lines(res: dict, limit: int = 5) -> list[str]:
     return out
 
 
-__all__ = ["audit", "field_refs", "page_refs", "warning_lines"]
+__all__ = ["audit", "field_refs", "menu_refs", "page_refs", "warning_lines"]

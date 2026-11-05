@@ -1,11 +1,11 @@
 {
   "_comment": "CI 多维门禁阈值（scripts/ci_gate.py）。min_passed 跟着单测总数抬——它是防止「测试被删掉还显示绿」的唯一抓手；max_violations 默认 0，放宽等于允许裸动作进脚本。run_id 留空 = 自动挑覆盖率达标的最近一次全量 run（分母取用例文件条数，子集验证 run 会被跳过，min_run_cover 定门槛）。case_xlsx 留空 = 项目 cases/ 目录下最新的 .xlsx（*.bak* 不算）；base_url 留空 = 项目环境档案 env_profile.json 的 base_url，都没有就空串（不编造、硬编码 IP 会静默测错站点）。contract_current 留空表示契约漂移维 SKIP（拿基线跟自身比永远无漂移，那种绿是假的）。",
   "project": "商用大数据",
-  "case_xlsx": "data/projects/商用大数据/cases/ui/【商用大数据】-UI测试用例-20261105-4.xlsx",
+  "case_xlsx": "data/projects/商用大数据/cases/ui/【商用大数据】-UI测试用例-20261105-5.xlsx",
   "base_url": "",
   "run_id": "",
   "min_run_cover": 0.8,
-  "min_passed": 1814,
+  "min_passed": 1825,
   "max_violations": 0,
   "min_judgeable": 0.7,
   "min_pass_rate": 0.75,

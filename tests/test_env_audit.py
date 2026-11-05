@@ -96,6 +96,34 @@ def test_quoted_literal_outside_window_not_flagged(sel_root):
     assert ea.audit([case], "甲项目")["off_enum"] == []
 
 
+def test_value_window_does_not_cross_lines(sel_root):
+    """取值只认与字段名**同一行**的词。
+
+    真机取证（2026-11-05 交付稿）：预期写「仅展示甲字段输入框与颜色甲下拉框，
+    不展示…」，下一行「甲字段输入框显示「某值」」——跨行取会把下一行的值算成
+    颜色甲的取值，5 处「待人工核对」全是这么来的，评审一看就知平台没读懂用例。
+    """
+    _make_recon(sel_root, "甲项目", "颜色甲", "顶栏甲", ("甲一", "甲二"))
+    case = _case("【正向】只看展示项",
+                 "1、查看查询条件区展示的字段\n2、在「甲字段」输入框中输入「某值」",
+                 "1、仅展示甲字段输入框与颜色甲下拉框\n2、甲字段输入框显示「某值」")
+    assert ea.audit([case], "甲项目")["off_enum"] == []
+
+
+def test_sentence_particle_bare_value_skipped(sel_root):
+    """无动词引导的裸值带助词 → 半句话不是取值（「…与「颜色甲」的**记录**」）。"""
+    _make_recon(sel_root, "甲项目", "颜色甲", "顶栏甲", ("甲一", "甲二"))
+    case = _case("t", "1、查询", "1、结果中只出现同时满足「甲字段」与「颜色甲」的记录。")
+    assert ea.audit([case], "甲项目")["off_enum"] == []
+
+
+def test_visibility_word_is_not_an_enum_value(sel_root):
+    """「…「颜色甲」可见」是呈现态，不是下拉取值。"""
+    _make_recon(sel_root, "甲项目", "颜色甲", "顶栏甲", ("甲一", "甲二"))
+    case = _case("t", "1、查看", "1、「颜色甲」可见。")
+    assert ea.audit([case], "甲项目")["off_enum"] == []
+
+
 def test_off_enum_dedup_same_field_value(sel_root):
     _make_recon(sel_root, "甲项目", "颜色甲", "顶栏甲", ("甲一",))
     cases = [_case(f"t{i}", f"1、选择「颜色甲」为「甲九」", "1、拦截")

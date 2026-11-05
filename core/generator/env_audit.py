@@ -41,7 +41,13 @@ _STOP_GENERAL = {"控件", "按钮", "输入框", "下拉框", "页面", "面板
 _NOUN_SUFFIX = ("页面", "面板", "弹窗", "列表", "详情", "中心", "区域",
                 "按钮", "控件", "标签", "入口", "栏")
 # 状态反馈话术（与 page_evidence._STATUS_HINT 同源）：是结果描述不是取值。
-_STATUS_HINT = ("成功", "失败", "完成", "生效", "已保存", "已提交", "超时")
+# 「可见/不可见/隐藏」是**呈现态**不是取值域成员——下拉选项不会叫「可见」，
+# 它挂在句子末尾（「…「某字段」可见」），窗口里会被当成裸值捕获。
+_STATUS_HINT = ("成功", "失败", "完成", "生效", "已保存", "已提交", "超时",
+                "可见", "不可见", "隐藏", "置灰", "禁用", "反显")
+# 句子残渣：无动词引导的裸值里带结构助词/连词，说明捕获的是半句话不是值
+# （实测「…与「某字段」的**记录**」被当成取值）。
+_SENTENCE_PARTICLE = "的了地得与和或中上下"
 # 空值场景不是枚举取值（清空/置空对下拉是合法操作），不报越界。
 _EMPTY_VALS = {"空", "空值", "空串", "无", "为空"}
 _PENDING = "待确认"
@@ -198,15 +204,21 @@ def audit(cases: list[dict], project: str) -> dict:
         for f in hits:
             opts = set(fields[f])
             for m in re.finditer(re.escape(f), blob):
-                window = blob[m.end():m.end() + _VALUE_WINDOW]
-                cands = list(_QUOTED.findall(window))
+                # 取值窗口**不跨行**：步骤与预期都是「1、…」一行一条，取值只可能
+                # 写在与字段名同一行。跨行取会把下一行的值算成本字段的取值
+                # （实测 5 处「待核对」全部是这样来的：某条预期写「仅展示甲字段
+                # 与乙字段」，下一行「甲字段显示「某值」」的值被算成 乙字段=某值）。
+                le = blob.find("\n", m.end())
+                window = blob[m.end():min(le if le >= 0 else len(blob),
+                                          m.end() + _VALUE_WINDOW)]
+                cands = [(v, True) for v in _QUOTED.findall(window)]
                 # 引号字段名后先剥掉闭引号再找裸值（「字段」为甲值 → 窗口以」开头）
                 bare = _VALUE_BARE.match(window.lstrip("」 \n"))
                 if bare and bare.group(2).strip():
                     # 无动词引导的裸接续只认短值（长串是句子残渣）
                     if bare.group(1) or len(bare.group(2).strip()) <= _NO_VERB_MAX:
-                        cands.append(bare.group(2).strip())
-                for v0 in cands:
+                        cands.append((bare.group(2).strip(), bool(bare.group(1))))
+                for v0, has_verb in cands:
                     v = _norm_val(v0)
                     # 跳过规则（宁少报不误报，全部语言模式）：
                     # 结构字符/概念词尾/负向场景前缀 → 句子成分不是取值；
@@ -216,6 +228,9 @@ def audit(cases: list[dict], project: str) -> dict:
                             or v.startswith(_NEG_PREFIX) or v.endswith("空")
                             or v.endswith("值") or v.endswith(_NOUN_SUFFIX)
                             or any(s in v for s in _STATUS_HINT)
+                            # 无动词引导还带助词/连词 → 半句话（「…的**记录**」）
+                            or (not has_verb
+                                and any(ch in v for ch in _SENTENCE_PARTICLE))
                             or any(ch in v for ch in "+→：")
                             or any(o in v for o in opts)
                             or any(k in v for k in known if len(k) >= 2)

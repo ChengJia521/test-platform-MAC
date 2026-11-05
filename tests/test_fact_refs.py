@@ -84,3 +84,38 @@ def test_composed_name_with_some_evidence_is_derived_not_fabricated():
 def test_summary_counts_are_human_readable():
     r = fr.audit([_case("1、进入「戊页面」；2、在「乙流程」输入框输入 x")], REQ)
     assert "页面名编造 1 处" in r["summary"] and "模块名当控件 1 处" in r["summary"]
+
+
+# ---- 前置条件里的入口路径（2026-11-05 加）--------------------------------
+# 用例的入口路径写在「前置条件 · 4. 入口路径：登录后经菜单「X」进入「Y」页」。
+# 早先只读步骤/预期/标题，这 11 条编造菜单名一处都报不出来，自检表照旧说
+# 「页面名编造 2 处」——交付文件里最显眼的一行反而是漏报的。
+
+def _case_with_pre(entry: str, step: str = "1、在「甲面板」输入框输入「abc」") -> dict:
+    c = _case(step)
+    c["前置条件"] = "1. 账号与角色：测试账号\n4. 入口路径：" + entry
+    return c
+
+
+def test_menu_name_in_precondition_is_checked():
+    r = fr.audit([_case_with_pre("登录后经菜单「戊菜单」进入「甲面板」页")], REQ)
+    assert [n for _, n in r["bad_menus"]] == ["戊菜单"]
+    assert "菜单名编造 1 处" in r["summary"]
+
+
+def test_menu_name_does_not_get_the_composed_name_exemption():
+    """菜单是屏幕上的一行字面标签：两段各有出处拼起来照样点不到，不豁免。"""
+    r = fr.audit([_case_with_pre("登录后经菜单「乙流程-丁字段」进入「甲面板」页")], REQ)
+    assert [n for _, n in r["bad_menus"]] == ["乙流程-丁字段"]
+
+
+def test_grounded_menu_name_is_not_reported():
+    """「经菜单「乙流程」」有出处（需求里是场景名），不报编造。"""
+    r = fr.audit([_case_with_pre("登录后经菜单「乙流程」进入「甲面板」页")], REQ)
+    assert r["bad_menus"] == []
+
+
+def test_access_permission_sentence_is_not_a_menu_reference():
+    """「需具备「X」的访问权限」不是菜单引用，别把权限名当成标签。"""
+    r = fr.audit([_case_with_pre("需具备「戊权限」的访问权限")], REQ)
+    assert r["bad_menus"] == []
