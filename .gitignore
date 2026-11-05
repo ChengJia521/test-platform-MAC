@@ -70,3 +70,6 @@ venv/
 
 # 一次性调试脚本（不进产品）
 .tmp/
+
+# pytest / UI 执行产物（每次跑都变，不入库）
+/test-results/

@@ -55,7 +55,24 @@ def test_no_grounded_fallback_keeps_original():
     assert stat["renamed"] == 0
     assert stat["unresolved"] == ["丙页面-条件区"]
     assert out[0]["模块"] == "丙页面-条件区"
-    assert "查不到也无可退页面" in summary(stat)
+    assert "分配不到有出处的页面名" in summary(stat)
+
+
+def test_unresolved_is_marked_in_note():
+    """未决不能只打一行日志：备注里要留下「执行前需人工确认」，且重复跑不叠加。"""
+    rows = [_case("丙页面-条件区", "丙页面")]
+    out, stat = reconcile(rows, REQ)
+    assert stat["marked"] == 1
+    assert "【模块名待确认】" in out[0]["备注"]
+    again, stat2 = reconcile(out, REQ)
+    assert stat2["marked"] == 0
+    assert again[0]["备注"].count("【模块名待确认】") == 1
+
+
+def test_unresolved_mark_is_not_pending_mark():
+    """「【模块名待确认】」不能被当成【待确认】——那是需求缺口，会污染待确认率。"""
+    from core import pending_mark
+    assert not pending_mark.has_mark("【模块名待确认】模块名「X」查不到出处")
 
 
 def test_fallback_to_referenced_page():
@@ -67,13 +84,34 @@ def test_fallback_to_referenced_page():
     assert stat["renamed"] == 1
 
 
-def test_two_fabricated_modules_merge_into_one_sheet():
-    """两个假名退到同一页面 → 合页，条数不减、页数要报出来。"""
+def test_two_fabricated_modules_do_not_merge_into_one_sheet():
+    """两个假名退到同一页面 → 只许一个改，后到的不许并进去。"""
     rows = [_case("甲页面-列表", "甲页面"), _case("甲页面条件配置", "甲页面")]
     out, stat = reconcile(rows, REQ)
-    assert {c["模块"] for c in out} == {"甲页面"}
-    assert stat["modules"] == 2
-    assert stat["merged_sheets"] == 1
+    mods = {c["模块"] for c in out}
+    assert len(mods) == 2                     # 页数不缩，绝不并表
+    assert stat["renamed"] == 1
+    assert stat["collides"] == [("甲页面条件配置", "甲页面")]
+    assert stat["marked"] == 1
+
+
+def test_rename_never_steals_an_existing_sheet():
+    """退到的页面名已经是一个真有出处的模块 → 并表，不改。"""
+    rows = [_case("甲页面", "甲页面"),
+            _case("甲页面条件配置", "甲页面")]
+    out, stat = reconcile(rows, REQ)
+    assert {c["模块"] for c in out} == {"甲页面", "甲页面条件配置"}
+    assert stat["collides"] == [("甲页面条件配置", "甲页面")]
+
+
+def test_menu_pick_prefers_the_most_specific_one():
+    """同组菜单列混着上级与叶子 → 取叶子（更具体），不取出现次数最多的。"""
+    rows = [_case("甲页面-条件配置", "甲页面") for _ in range(4)]
+    rows += [_case("甲页面-条件配置", "甲页面-条件区") for _ in range(2)]
+    req = REQ + "\n甲页面-条件区 是甲页面下的条件区。\n"
+    out, stat = reconcile(rows, req)
+    assert {c["模块"] for c in out} == {"甲页面-条件区"}
+    assert stat["renamed"] == 1
 
 
 def test_separator_only_difference_is_not_fabrication():

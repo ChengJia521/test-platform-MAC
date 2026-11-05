@@ -94,12 +94,27 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
     # 模型常把原文两个片段拼成一个**不存在**的页面名（实测 77/77 落在一个 PRD 里
     # 0 次出现的串上），而同一批用例的「页面菜单」列写的是真有出处的名字。
     # 放在文本定稿之后、写盘之前：改名要连步骤里的「进入「旧名」」一起换。
+    mg_stat = {"renamed": 0, "unresolved": []}     # 空批次也要有值，下面几处直接取键
     if merged:
         from core.generator import module_grounded
         merged, mg_stat = module_grounded.reconcile(
             merged, requirement, str((meta or {}).get("project") or ""))
         if mg_stat["renamed"] or mg_stat["unresolved"]:
             _append_steps(jid, [f"[模块名核对] {module_grounded.summary(mg_stat)}"])
+        # 未决的模块名已经写进用例备注了，但备注不会有人主动翻：同时落一条追问，
+        # 让产品在追问文档里直接答「这页在哪个菜单下」。不落库的话，这批复用名会
+        # 一直留在交付物里，而门禁和真机都不会因为它变红（2026-11-05 实测）。
+        if mg_stat["unresolved"]:
+            try:
+                import web.question_store as question_store
+                question_store.register(
+                    str((meta or {}).get("project") or ""),
+                    [{"question": f"模块「{m}」在需求原文与实测快照中都查不到对应页面，"
+                                  "请确认它属于哪个菜单页（决定用例归属的 sheet 名）。",
+                      "ref": m} for m in mg_stat["unresolved"]],
+                    src="模块名核对")
+            except Exception as e:      # noqa: BLE001  台账坏了不能拖垮生成
+                _append_steps(jid, [f"[模块名核对] 追问台账写入失败：{type(e).__name__}: {e}"])
     if extra:
         out["cases"], out["count"] = merged, len(merged)
         # 三类补充分开报数：字段规格 / 专项手法 / 功能点呈现。混成一个数字后
