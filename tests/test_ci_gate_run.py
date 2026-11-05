@@ -215,3 +215,23 @@ def test_snapshot_missing_falls_back_to_config_denominator(tmp_path, monkeypatch
     got = cgr.pick({"project": "样本项目", "case_xlsx": xlsx})
     assert got["denom_src"] == "config" and got["full_cases"] == 10
     assert got["ok"] is True and got["cover"] == 1.0
+
+
+def test_relative_case_xlsx_resolves_against_repo_root(tmp_path, monkeypatch):
+    """配置写相对路径时，cwd 不是仓库根也要解析到。
+
+    否则 `os.path.isfile` 判假 → 静默退回「目录里最新一份」，分母悄悄换成另一个
+    文件，通过率整体失真，而报告上看不出任何异常（实测被两份 8 条残稿抢先）。
+    """
+    root = tmp_path / "repo"
+    (root / "cases").mkdir(parents=True)
+    _xlsx(root / "cases" / "用例.xlsx", 5)
+    monkeypatch.setattr(cgr, "ROOT", str(root))
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    got = cgr.case_xlsx_of({"case_xlsx": "cases/用例.xlsx"})
+    assert os.path.isabs(got) and os.path.isfile(got)
+    # 确实不存在时仍返回空串（报「未配置」），不凭相对路径蒙一个
+    assert cgr.case_xlsx_of({"case_xlsx": "cases/没有这份.xlsx"}) == ""

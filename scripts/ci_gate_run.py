@@ -65,7 +65,13 @@ def case_xlsx_of(cfg: dict) -> str:
     """
     p = str(cfg.get("case_xlsx") or "").strip()
     if p:
-        return p if os.path.isfile(p) else ""
+        # 显式配置优先，但相对路径要按仓库根解析：脚本被从别处调用（cwd 不是
+        # 仓库根）时直接 isfile 会判假，然后静默退回「自动挑最新」——分母就换
+        # 成另一个文件了，报出来的通过率整体失真且看不出来。
+        if os.path.isfile(p):
+            return p
+        alt = p if os.path.isabs(p) else os.path.join(ROOT, p)
+        return alt if os.path.isfile(alt) else ""
     project = str(cfg.get("project") or "").strip()
     if not project:
         return ""
@@ -217,8 +223,9 @@ def sample_xlsx(cfg: dict) -> tuple[str, str]:
     explicit = str(cfg.get("case_xlsx") or "").strip()
     if explicit:
         # 显式配置就只认它：路径写错要当场报「未配置」，**不能**退回 run 快照
-        # 兜底——那会把配置错误静默成一个看起来正常的绿色结果。
-        return (explicit if os.path.isfile(explicit) else ""), "config"
+        # 兜底——那会把配置错误静默成一个看起来正常的绿色结果。解析走同一个
+        # `case_xlsx_of`，否则两处对相对路径的处理不一致（一处认一处不认）。
+        return case_xlsx_of(cfg), "config"
     if name and s.get("denom_src") == "run":
         p = os.path.join(runs_root(project), name, "input.xlsx")
         if os.path.isfile(p):

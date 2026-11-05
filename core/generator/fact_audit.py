@@ -238,11 +238,21 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
                f"数值来源不明 {len(bad_numbers)} 处"
                + (f"（另有 {len(derived)} 处平台按边界规则推导，非缺陷）"
                   if derived else ""))
+    # 引用名核对另走一层（`fact_refs`）：动作控件只覆盖【X】，但真机上卡住
+    # 整条用例的常常是「进入「不存在的页面」」与「把模块名当输入框」。
+    refs: dict = {}
+    try:
+        from core.generator import fact_refs as _fr
+        refs = _fr.audit(cases, requirement, project)
+        summary += "；" + refs.get("summary", "")
+    except Exception:  # noqa: BLE001 核对失败不该让审计整体失败
+        refs = {}
     return {
         "checked": len(cases or []),
         "bad_controls": bad_controls,
         "bad_numbers": bad_numbers,
         "derived_numbers": derived,
+        "refs": refs,
         "summary": summary,
     }
 
@@ -258,6 +268,15 @@ def warning_lines(res: dict, limit: int = 5) -> list[str]:
     for title, val in (res.get("bad_numbers") or [])[:max(0, limit - len(out))]:
         out.append(f"用例《{title}》里的数值「{val}」既不是需求原文，也不是任何"
                    "范围的端点±1，来源不明，请确认是产品口径还是平台推导")
+    # 引用名问题排在最后但**一定要出现**：它比「数值来源」更影响执行——
+    # 控件点不到，整条用例连一步都走不完。
+    refs = res.get("refs") or {}
+    if refs:
+        try:
+            from core.generator import fact_refs as _fr
+            out += _fr.warning_lines(refs, limit)
+        except Exception:  # noqa: BLE001
+            pass
     return out
 
 

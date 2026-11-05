@@ -1,0 +1,28 @@
+{
+ "project": "商用大数据",
+ "created": "2026-11-05 15:31:06",
+ "git": {
+  "commit": "43391b4",
+  "subject": "复核 mac-dev 第二批：模块名修复有单模块盲区、ci_gate 的绿是换样本；.gitignore 三缺口补齐",
+  "dirty": true
+ },
+ "runtime": {
+  "python": "3.11.17",
+  "platform": "win32"
+ },
+ "inputs": {
+  "cases": "data/projects/商用大数据/cases/ui/【商用大数据】-UI测试用例-20261105.xlsx",
+  "requirement": "data/tmp/req_full.md"
+ },
+ "verdict": {
+  "audit8": "conditional",
+  "summary": "结论：有条件交付｜13/16｜A 可溯源"
+ },
+ "files": {
+  "商用大数据-20261105-win1105-run/quality.json": "b23ea623b5bbf613",
+  "商用大数据-20261105-win1105-run/quality.txt": "1ba5f40d34df9e57",
+  "商用大数据-20261105-win1105-run/audit8.json": "fe478065f976b202",
+  "商用大数据-20261105-win1105-run/audit8.txt": "7786a440ba790ab0",
+  "商用大数据-20261105-win1105-run/generality.json": "473eaa537bf1b6fd"
+ }
+}
