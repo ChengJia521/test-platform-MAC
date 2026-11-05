@@ -135,15 +135,37 @@ _ELEMS = {k: re.compile(v) for k, v in (
     ("环境与版本", r"环境|版本|http|浏览器"),
     ("入口路径", r"路径|菜单|入口|导航|进入"),
 )}
+# 行首标签：`1. 环境与版本：…` → 「环境与版本」。按标签认要素，不按关键词全文搜。
+# 全文搜会把别项的行算进来（实测「数据起始状态：…不依赖**环境**既有数据」这句
+# 让「环境与版本」这一项永远查得到、永远不算缺——而那一行其实写着「未登记」）。
+_LABEL = re.compile(r"^\s*(?:\d+[、.]\s*)?([^：:]{2,14})[：:]")
+_LABEL_WORDS = {
+    "账号与角色": ("账号", "账户", "角色", "登录", "用户"),
+    "数据起始状态": ("数据", "前置数据"),
+    "环境与版本": ("环境", "版本"),
+    "入口路径": ("入口", "路径", "导航"),
+}
 # 写着「未登记」等于没写：审计按缺项算，不许用一句免责话术把自己洗成合规。
 _NEG = re.compile(r"未登记|待补充|待确认|TODO|未配置|未知")
+
+
+def _label_of(row: str) -> str:
+    m = _LABEL.match(str(row or ""))
+    return m.group(1).strip() if m else ""
+
+
+def _is_elem_row(row: str, key: str) -> bool:
+    lab = _label_of(row)
+    return bool(lab) and any(w in lab for w in _LABEL_WORDS.get(key, ()))
 
 
 def _missing(pre: str) -> list[str]:
     rows = [r for r in str(pre or "").splitlines() if r.strip()]
     miss = []
     for key, pat in _ELEMS.items():
-        hit = [r for r in rows if pat.search(r)]
+        named = [r for r in rows if _is_elem_row(r, key)]
+        # 有明确标签行就只认标签行；没有标签（自由格式）才退回关键词全文搜
+        hit = named or [r for r in rows if pat.search(r)]
         if not hit or all(_NEG.search(r) for r in hit):
             miss.append(key)
     return miss
@@ -152,22 +174,71 @@ def _missing(pre: str) -> list[str]:
 def ensure(pre: str, module: str, menu: str = "") -> str:
     """把已有前置修正到四要素齐全；齐全的原样返回（不覆盖模型写的具体信息）。
 
-    - 缺 2 项以上：整体换成标准四行（原句已经没信息量了）；
-    - 缺 1 项：只追加缺的那一行，其余保留——模型写对了的账号/数据不能丢。
+    **逐项自愈，不整段重写**：缺哪项补哪项，模型写对了的账号/数据行一个字不动。
+
+    「缺」有两种形态，必须分开处理：
+    - **整项没有** → 追加一行；
+    - **有这一项但写着「未登记」** → **就地换掉那一行**。早先两种都走追加，结果是
+      同一个格子里既有「1. 账号与角色：未登记」又有「补充：账号与角色：user_001」，
+      读者看到的是自相矛盾，而审计因为「有一行不带负向词」把它判成合规（实测
+      66 条里 29 条中招，D 维从该有的 1 分变成 2 分）。
     """
     old = str(pre or "").strip()
     if not old:
         return build(module, menu)
     miss = _missing(old)
     if not miss:
-        return old
-    fresh = build(module, menu)
-    if len(miss) >= 2:
-        return fresh
-    idx = list(_ELEMS).index(miss[0])
-    line = fresh.splitlines()[idx] if idx < len(fresh.splitlines()) else ""
-    line = re.sub(r"^\d+[、.]\s*", "", line).strip()
-    return f"{old}\n补充：{line}" if line else old
+        return _drop_dup_supp(old)
+    fresh = build(module, menu).splitlines()
+    rows = old.splitlines()
+    touched = False
+    for key in miss:
+        idx = list(_ELEMS).index(key)
+        if idx >= len(fresh):
+            continue
+        body = re.sub(r"^\d+[、.]\s*", "", fresh[idx]).strip()
+        if not body:
+            continue
+        done = False
+        for i, r in enumerate(rows):
+            if _is_elem_row(r, key):
+                num = re.match(r"^\s*(\d+[、.])", r)
+                rows[i] = (f"{num.group(1)} " if num else "") + body
+                done = True
+                break
+        if done:
+            # 历史遗留：早先版本把这一项追加成「补充：账号与角色：…」，和本行重复。
+            # 就地替换后必须把那句删掉，否则同一个格子里两套账号（读者照样看懵）。
+            rows = [r for r in rows
+                    if not (str(r).lstrip().startswith("补充") and _is_elem_row(r, key))]
+        if not done:
+            nums = [int(m.group(1)) for r in rows
+                    if (m := re.match(r"^\s*(\d+)[、.]", r))]
+            rows.append(f"{(max(nums) + 1) if nums else len(rows) + 1}. {body}")
+        touched = True
+    return _drop_dup_supp("\n".join(rows)) if touched else _drop_dup_supp(old)
+
+
+def _drop_dup_supp(pre: str) -> str:
+    """删掉与编号行重复的「补充：…」。
+
+    早先版本把缺项追加成「补充：账号与角色：…」，下一次自愈又会把编号行也改成
+    同一个值 —— 一个格子里两套一样的账号，读者照样看懵。按「编号行已覆盖该要素」
+    判重：只有该要素**没有**编号行时，补充句才有存在价值。
+    """
+    rows = [r for r in str(pre or "").splitlines() if r.strip()]
+    numbered = [r for r in rows if not r.lstrip().startswith("补充")]
+    keep = []
+    for r in rows:
+        if not r.lstrip().startswith("补充"):
+            keep.append(r)
+            continue
+        body = r.lstrip()[len("补充"):].lstrip("：: ")
+        if any(_is_elem_row(body, key)
+               and any(_is_elem_row(n, key) for n in numbered) for key in _ELEMS):
+            continue
+        keep.append(r)
+    return "\n".join(keep)
 
 
 def enrich(cases: list[dict]) -> int:

@@ -1,0 +1,28 @@
+{
+ "project": "商用大数据",
+ "created": "2026-11-05 19:30:52",
+ "git": {
+  "commit": "e7a2aee",
+  "subject": "按评审视角重算用例质量：自检页 4 处不自洽修掉、入口菜单名补上核对（1825 passed）",
+  "dirty": true
+ },
+ "runtime": {
+  "python": "3.11.17",
+  "platform": "win32"
+ },
+ "inputs": {
+  "cases": "data/projects/商用大数据/cases/ui/【商用大数据】-UI测试用例-20261105-5.xlsx",
+  "requirement": "data/tmp/req_dual.md"
+ },
+ "verdict": {
+  "audit8": "conditional",
+  "summary": "结论：有条件交付｜13/16｜A 可溯源"
+ },
+ "files": {
+  "商用大数据-20261105-1105c/quality.json": "5305dc6e486ee20d",
+  "商用大数据-20261105-1105c/quality.txt": "4fb43c52f75c7c35",
+  "商用大数据-20261105-1105c/audit8.json": "4566aa9eaa0d122e",
+  "商用大数据-20261105-1105c/audit8.txt": "f4c1b7afdc9bde49",
+  "商用大数据-20261105-1105c/generality.json": "936af6a01cf29ef8"
+ }
+}
