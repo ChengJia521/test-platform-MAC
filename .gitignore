@@ -25,3 +25,14 @@ data/ui_env.json
 data/projects/
 data/kb/
 docs/archive/
+
+# 密钥/证书/凭据：任何形式都不入库
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa*
+credentials*
+secrets*
+.env.*
+!.env.example
