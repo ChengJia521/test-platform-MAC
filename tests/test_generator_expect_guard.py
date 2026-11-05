@@ -112,3 +112,43 @@ def test_no_business_words_in_module():
     src = inspect.getsource(g)
     for word in ("车牌", "订单号", "商品", "航班", "轨迹", "车辆"):
         assert word not in src, f"守卫里混进了业务词：{word}"
+
+
+# E8 空壳预期：按**整条用例**判，不按单句判（首句空壳是常态，真值在后面）。
+@pytest.mark.parametrize("text", [
+    "页面进入「甲页面」，「乙区域」可见。",
+    "「乙区域」区域可见以下 3 项：甲、乙、丙。",
+    "页面展示以下 2 项：甲、乙。",
+])
+def test_is_shell_true(text):
+    assert g.is_shell(text) is True
+
+
+@pytest.mark.parametrize("text", [
+    "「乙区域」区域可见以下 3 项：甲、乙、丙，且顺序与需求一致。",  # 一致性判断
+    "列表显示 5 行数据。",                                   # 条数
+    "「乙区域」置灰不可点击。",                                # 状态变化
+    "结果区不展示任何数据行。",                                # 否定
+])
+def test_is_shell_false_when_truth_present(text):
+    assert g.is_shell(text) is False
+
+
+def test_scan_shell_only_reports_fully_shell_cases():
+    cases = [
+        {"用例标题": "【正向】全空壳",
+         "预期结果": "1、页面进入「甲」，「乙」可见。\n2、「乙」区域可见以下 3 项：甲、乙、丙。"},
+        {"用例标题": "【正向】首句空壳但有真值",
+         "预期结果": "1、页面进入「甲」，「乙」可见。\n2、列表显示 5 行数据。"},
+        {"用例标题": "T-01 待确认：口径未定", "预期结果": "1、待产品确认。"},
+    ]
+    res = g.scan_shell(cases)
+    assert res["count"] == 1, res
+    assert res["cases"][0]["title"].startswith("【正向】全空壳")
+    assert res["lines"] and "空壳预期 1 条" in res["lines"][0]
+
+
+def test_scan_shell_clean_batch_is_empty():
+    cases = [{"用例标题": "【异常】甲", "预期结果": "1、提示「格式不正确」。\n2、列表仍为 0 行。"}]
+    res = g.scan_shell(cases)
+    assert res["count"] == 0 and res["lines"] == []

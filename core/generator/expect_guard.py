@@ -111,6 +111,67 @@ def judge(text: str) -> tuple[str, str]:
     return "", ""
 
 
+# ④ 空壳预期（E8）：整条用例的每一句都只声明「区域在 / 字段清单在」，不含值、状态、条数。
+# 与 E4-E7 不同——它**按整条用例判**，不按单句判。理由：正常用例的首句常常就是
+# 「进入页面，X 区域可见」，真值在后面；单句判会把好用例全打成缺陷（宁少报不误报）。
+
+# 空壳句的三种写法：都是「只声明东西在」，没有值/状态/条数。
+_SHELL = (
+    re.compile(r"^页面进入「[^」]+」[，,]\s*「[^」]+」?(?:区域)?(?:可见|展示|显示)"),
+    re.compile(r"「[^」]+」?(?:区域)?(?:可见|展示|显示)(?:以下\s*\d+\s*项)?[：:]"),
+    re.compile(r"^(?:页面|区域)(?:展示|显示)(?:以下\s*\d+\s*项)?[：:]"),
+)
+# 去掉「可见以下 N 项」里的 N 再判数字：那个 N 是清单长度，不是页面结果值。
+_LIST_LEN = re.compile(r"(?:可见|展示|显示)?(?:以下|如下)\s*\d+\s*(?:项|个|条)")
+# 出现这些就不是空壳：否定、状态变化、一致性判断（都是可断真值）。
+_SHELL_NEG = re.compile(r"不|未|置灰|禁用|报错|失败|刷新|新增|删除|变化|一致|排序|勾选")
+
+
+def is_shell(text: str) -> bool:
+    """单句是否空壳：只声明「区域在 / 字段清单在」，抽不出值、状态或条数。"""
+    src = str(text or "").strip()
+    if not src:
+        return True
+    if not any(p.search(src) for p in _SHELL):
+        return False
+    body = _LIST_LEN.sub("", src)
+    if re.search(r"\d", body) or _SHELL_NEG.search(body):
+        return False
+    return True
+
+
+def scan_shell(cases: list[dict]) -> dict:
+    """整批扫空壳用例。返回 {count, total, cases, lines}。
+
+    **只收「每一条预期句都是空壳」的用例**——它们能抓到的只有「区域整块消失 /
+    字段名被改字 / 字段缺项」，抓不到值错、顺序错、状态错、联动错；而且现行的
+    有效性核（V1-V9）会判它们「成立」，模块覆盖数是虚高的。有一条真值句的用例
+    不进这里（那只是首句空壳，剩下的句子照常判）。
+    """
+    from core.ui.assertion_tokens import split_expect
+
+    hits: list[dict] = []
+    for case in cases or []:
+        if not isinstance(case, dict):
+            continue
+        title = str(case.get("用例标题", "") or "")
+        if re.match(r"^T-\d+", title):
+            continue                       # 待澄清占位行：预期本就不是终稿
+        lines = [x for x in split_expect(case.get("预期结果", "")) if str(x).strip()]
+        if not lines or not all(is_shell(x) for x in lines):
+            continue
+        hits.append({"title": title[:40], "line": len(lines),
+                     "text": str(lines[-1])[:48]})
+    total = len(cases or [])
+    lines = []
+    if hits:
+        lines.append(f"空壳预期 {len(hits)} 条（只验区域/字段清单在，不验值、状态、条数）："
+                     f"缺陷捕获只剩「区域消失/字段改名」，建议补一条真值句或标「仅验呈现」")
+        for it in hits[:5]:
+            lines.append(f"  · {it['title']}「{it['text']}」")
+    return {"count": len(hits), "total": total, "cases": hits[:10], "lines": lines}
+
+
 def scan(cases: list[dict]) -> dict:
     """整批扫一遍。返回 {ok, total, hit, by_code, items, hints}。
 
