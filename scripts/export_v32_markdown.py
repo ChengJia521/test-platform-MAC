@@ -3,11 +3,11 @@
 
 只搬格式、不改一个字用例内容。校验器只读 Markdown，所以章节名按 §4 写死。
 
-有一处必要的载体适配：人读编号 `RT-001` 里的 `T-001` 会被校验器
-`CASE_ID_PATTERN=[FLDCUXVPNRT ]-\d{2,}` 误当成 V3.2 码，评审表 128 行一旦
-写人读码就会判「编号重复」P0。故**评审表编号列**把连字符写成 HTML 实体
-`&#45;`（渲染后仍是 `RT-001`，可见内容不变），末列 V3.2 码保持原样。
-xlsx 交付稿里两列都是原样，列序按用户 15:27 定稿。
+2026-11-06 16:35 mac 判 `c54664e` §2 选 (a)：**评审表编号列用 V3.2 码**
+（取 xlsx 评审表最后一列，与检查点 H4 标题同号），人读编号只进 xlsx 第一列；
+双列对应在「详细功能点测试」每条检查点的内容表里留一行，方便 join。
+不再做任何实体转义——上一版 `&#45;` 是绕过校验器误报，不是载体适配，
+P0=0 那一刻起就不自证编号唯一性了。校验器是 V3.2 自带的，交付物优先。
 
 用法：
     env -u PYTHONPATH .venv/Scripts/python.exe scripts/export_v32_markdown.py
@@ -26,7 +26,6 @@ sys.path.insert(0, str(BASE))
 SRC = BASE / "docs/collab/samples/cases-商用大数据-20261106-v32.xlsx"
 OUT = BASE / "docs/collab/samples/v32-delivery-商用大数据-20261106.md"
 
-HUMAN = re.compile(r"\b([A-Z]{2,5})-(\d{3})\b")
 BOUNDARY = re.compile(r"边界|上限|下限|临界|超长|最小值|最大值")
 
 
@@ -60,9 +59,9 @@ def _table(head: list[str], rows: list[list[str]]) -> list[str]:
 def main() -> int:
     wb = openpyxl.load_workbook(SRC, data_only=True)
     L = ["# 商用大数据 测试用例（skills V3.2 交付稿）", "",
-         "> 双列编号：第一列人读编号「模块码-三位序号」，最后一列 V3.2 码。"
-         "本 Markdown 为校验器载体，评审表编号列的连字符用 `&#45;` 转义，"
-         "渲染后与 xlsx 一致；xlsx 稿两列均为原样。", ""]
+         "> 双列编号在 xlsx 交付稿里：第一列人读编号「模块码-三位序号」，"
+         "最后一列 V3.2 码。本 Markdown 是校验器载体，评审表编号列用 V3.2 码"
+         "（与检查点标题同号），人读编号只出现在每条检查点的内容表里，供双向反查。", ""]
 
     # §1 文档信息（检索摘要行单独成节）
     doc = _rows(wb, "文档信息")
@@ -123,14 +122,14 @@ def main() -> int:
     L += _table(["检查点编号", "边界取值"], boundary)
     L.append("")
 
-    # §4.6 用例评审表：6 列，人读码在第一列（转义）、V3.2 码在最后一列
+    # §4.6 用例评审表：编号列取 xlsx 末列的 V3.2 码（mac 16:35 §2 选 (a)）。
+    # 编号列不写字读码，P0=0 才是在「校验器读得到的真编号」上跑出来的。
     L += ["## 用例评审表", ""]
     review = []
     for r in _rows(wb, "用例评审表"):
         r = (r + [""] * 6)[:6]
-        first = HUMAN.sub(lambda m: f"{m.group(1)}&#45;{m.group(2)}", r[0])
-        review.append([first] + r[1:])
-    L += _table(["编号", "名称", "优先级", "类型", "标签", "V3.2码"], review)
+        review.append([r[5]] + r[1:5])
+    L += _table(["编号", "名称", "优先级", "类型", "标签"], review)
     L.append("")
 
     # §4.7 矩阵自检

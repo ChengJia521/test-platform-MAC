@@ -137,11 +137,30 @@ def link_pending(rows: list[dict], src_wb, cfg: dict):
     return out, links
 
 
+def _flow_links(rows: list[dict], src_wb) -> int:
+    """关联流程只认核心流程页「所属模块」列，不臆造流程分段。
+
+    主流程用例挂自己的 F-xx；其余正向检查点挂该模块首个流程号；
+    边界/权限/口径类与无核心流程的模块写「—」（独立校验）。
+    """
+    mod2fid: dict[str, str] = {}
+    for fid, _name, module, _tree in _read_table(src_wb, "核心流程"):
+        mod2fid.setdefault(module.strip(), fid.strip())
+    for r in rows:
+        if r["V3.2码"].startswith("F-"):
+            r["关联流程"] = r["V3.2码"]
+        elif r["类型"] == "functional" and r["模块"] in mod2fid:
+            r["关联流程"] = mod2fid[r["模块"]]
+        else:
+            r["关联流程"] = "—"
+    return sum(r["关联流程"] != "—" for r in rows)
+
+
 def _detail_rows(rows: list[dict], links: dict[str, list[str]]) -> list[list]:
     out = []
     for row in rows:
         tids = [t for t, ids in links.items() if row["用例编号"] in ids]
-        row["关联待澄清"] = "、".join(tids)
+        row["关联待澄清"] = "、".join(tids) or "—"
         m = re.search(r"平台编号：(UI-\d{3})", str(row.get("备注") or ""))
         row["_ui"] = m.group(1) if m else ""
         out.append([row.get(c, "") for c in DETAIL_COLS])
@@ -222,6 +241,12 @@ def _doc_rows(src_wb, cfg: dict, n_pending: int) -> list[list]:
          "v32-delivery-map-*.json；侧栏菜单名仍缺出处的走 T-24~T-27", cfg["requirement"]],
         ["关联用例口径", "待澄清清单「关联用例」列用人读编号；维度级/方法级缺口"
          "没有单一对应检查点时，落受影响模块的代表用例", "页间追溯自检第 3 条"],
+        ["关联流程口径", "核心流程页只定义 10 条端到端主流程：主流程检查点挂精确 F-xx，"
+         "其余正向检查点按该页「所属模块」列挂本模块首个流程号；边界/权限/口径类"
+         "与无核心流程的模块写「—」（独立校验，不挂流程），不以模块名臆造流程分段",
+         "核心流程页 所属模块列"],
+        ["关联待澄清口径", "有产品待答项写 T-xx（多个用顿号），与待澄清清单「关联用例」"
+         "双向闭合；无待答项写「—」，空着和「不适用」是两回事", "页间追溯自检第 3、9 条"],
     ]
     for kind, summary, source in _read_table(src_wb, "知识库检索摘要"):
         out.append([f"检索摘要·{kind}", summary, source])
@@ -233,6 +258,7 @@ def convert(src_wb, cfg: dict):
     rows = read_detail(src_wb, cfg)
     by_module = assign_human_ids(rows, cfg)
     pending_rows, links = link_pending(rows, src_wb, cfg)
+    _flow_links(rows, src_wb)
     detail = _detail_rows(rows, links)
     review = _review_rows(rows, cfg)
     trace = _trace_rows(rows, src_wb, cfg)

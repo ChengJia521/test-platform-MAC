@@ -1,15 +1,20 @@
 # -*- coding: utf-8 -*-
 """V3.2 七页交付稿的页间追溯自检（只读，不改稿）。
 
-mac 15:25 评审 §3 要的 5 条硬校验，外加列序 / 编号 / 汇总一致性 3 条。
-每条打印 PASS/FAIL + 可复核数字，任一 FAIL 退出码 1。
+mac 15:25 §3 要的 5 条硬校验 + 4 条附加。每条打印 PASS/FAIL + 可复核数字，
+任一 FAIL 退出码 1。
 
-用法：
-    env -u PYTHONPATH .venv/Scripts/python.exe scripts/check_sheet_traceability.py
-    env -u PYTHONPATH .venv/Scripts/python.exe scripts/check_sheet_traceability.py <xlsx> <map.json>
+2026-11-06 16:35 mac §5：脚本必须能**离开仓库原位**独立复现。因此只依赖
+openpyxl + json + 标准库，不 import 仓库内任何模块；路径不写死在机器上：
+
+    python3 check_sheet_traceability.py <xlsx> <map.json>
+    REPO_ROOT=/path/to/repo python3 check_sheet_traceability.py
+    （无参数时从 $REPO_ROOT 或当前目录的 docs/collab/samples/ 按名字找）
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import sys
 from collections import defaultdict
@@ -17,16 +22,27 @@ from pathlib import Path
 
 import openpyxl
 
-BASE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(BASE))
-
-from core.agents.case_agent import delivery_slim as slim  # noqa: E402
-
-XLSX = BASE / "docs/collab/samples/cases-商用大数据-20261106-v32.xlsx"
-MAP = BASE / "docs/collab/samples/v32-delivery-map-商用大数据-20261106.json"
+SHEET_NAMES = ("文档信息", "用例明细", "核心流程", "需求追溯表",
+               "用例评审表", "待澄清清单", "通用覆盖矩阵自检")
+NA = "—"
 V32 = re.compile(r"[FLDCUXVPNRT ]-\d{2,}")
-TID = re.compile(r"T-\d{2}")
 SPLIT = re.compile(r"[、,，;；\s]+")
+
+
+def _find(root: Path, pattern: str) -> Path:
+    hits = sorted((root / "docs/collab/samples").glob(pattern))
+    if not hits:
+        raise SystemExit(
+            f"找不到 {pattern}；当前 REPO_ROOT={root}。"
+            "请直接传两个绝对路径，或设 REPO_ROOT 指向仓库根。")
+    return hits[0]
+
+
+def _paths() -> tuple[Path, Path]:
+    if len(sys.argv) >= 3:
+        return Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    root = Path(os.environ.get("REPO_ROOT", ".")).resolve()
+    return _find(root, "*v32.xlsx"), _find(root, "v32-delivery-map*.json")
 
 
 def _rows(wb, name: str) -> list[list[str]]:
@@ -44,12 +60,13 @@ def _col(wb, name: str, key: str) -> list[str]:
 
 
 def _parts(text: str) -> list[str]:
-    return [x for x in SPLIT.split(text.strip()) if x]
+    """拆 join 键；「—」表示不适用，不参与集合判断。"""
+    return [x for x in SPLIT.split(text.strip()) if x and x != NA]
 
 
 def main() -> int:
-    xlsx = Path(sys.argv[1]) if len(sys.argv) > 1 else XLSX
-    cfg = slim.load_map(Path(sys.argv[2]) if len(sys.argv) > 2 else MAP)
+    xlsx, map_json = _paths()
+    cfg = json.loads(map_json.read_text(encoding="utf-8"))
     wb = openpyxl.load_workbook(xlsx, data_only=True)
     codes = sorted({v["code"] for v in cfg["modules"].values()},
                    key=len, reverse=True)
@@ -75,7 +92,7 @@ def main() -> int:
 
     # 2. 关联流程 ⊆ 核心流程，且每条流程至少被引用一次
     flows = _col(wb, "核心流程", "流程编号")
-    linked = [x for x in _col(wb, "用例明细", "关联流程") if x]
+    linked = [x for x in _col(wb, "用例明细", "关联流程") if x and x != NA]
     ghost = sorted(set(linked) - set(flows))
     unused = [f for f in flows if f not in set(linked)]
     check(2, "关联流程↔核心流程（无幽灵流程）",
@@ -147,7 +164,7 @@ def main() -> int:
     # 6. 页集合 / 双列编号 / 机器码
     vids = _col(wb, "用例明细", "V3.2码")
     rvids = _col(wb, "用例评审表", "V3.2码")
-    ok6 = (set(wb.sheetnames) == set(slim.SHEET_NAMES)
+    ok6 = (set(wb.sheetnames) == set(SHEET_NAMES)
            and len(wb.sheetnames) == 7
            and head[0] == "用例编号" and head[-1] == "V3.2码"
            and len(vids) == sum(bool(V32.fullmatch(x)) for x in vids)
@@ -159,8 +176,9 @@ def main() -> int:
           f"与评审表末列同集合 {set(vids) == set(rvids)}")
 
     # 7. 文档信息待澄清汇总 == 清单行数
-    summary = next((r[1] for r in _rows(wb, "文档信息")
-                    if r[0].strip() == "待澄清汇总"), "")
+    doc = _rows(wb, "文档信息")
+    doc_keys = [r[0].strip() for r in doc]
+    summary = next((r[1] for r in doc if r[0].strip() == "待澄清汇总"), "")
     n = re.search(r"(\d+)\s*问", summary)
     check(7, "文档信息待澄清汇总 == 清单行数",
           bool(n) and int(n.group(1)) == len(tids),
@@ -175,8 +193,21 @@ def main() -> int:
           f"明细 {len(paths)} 行 + 评审表 {len(names)} 行；不合规 {len(bad_path)} 行 "
           f"{bad_path[:2]}")
 
+    # 9. 两列关联不留空白格（空着 ≠ 不适用）
+    flow_col = _col(wb, "用例明细", "关联流程")
+    tid_col = _col(wb, "用例明细", "关联待澄清")
+    blanks = [i + 2 for i, v in enumerate(flow_col + tid_col) if not v.strip()]
+    has_note = "关联流程口径" in doc_keys and "关联待澄清口径" in doc_keys
+    check(9, "关联两列无空白且有口径说明", not blanks and has_note,
+          f"关联流程 已挂 {sum(x != NA for x in flow_col)} 条 / 「—」 "
+          f"{sum(x == NA for x in flow_col)} 条；关联待澄清 已挂 "
+          f"{sum(x != NA for x in tid_col)} 条 / 「—」 "
+          f"{sum(x == NA for x in tid_col)} 条；空白单元格 {blanks[:5]}；"
+          f"两行口径说明 {'在' if has_note else '缺'}")
+
     width = max(len(x[0]) for x in results)
-    print(f"[trace] {xlsx.name}  ·  {len(detail)} 条用例 / {len(wb.sheetnames)} 页")
+    print(f"[trace] {xlsx}  ·  {map_json.name}  ·  "
+          f"{len(detail)} 条用例 / {len(wb.sheetnames)} 页")
     for name, ok, msg in results:
         print(f"{name.ljust(width)}  {'PASS' if ok else 'FAIL'}  {msg}")
     good = sum(ok for _, ok, _ in results)

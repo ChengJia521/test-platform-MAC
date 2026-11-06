@@ -95,7 +95,11 @@ def test_traceability_links_are_bidirectional():
         for tid in (t for t in raw.split("、") if t):
             assert tid in links and cid in links[tid]
     assert wb["用例明细"].cell(2, 10).value == "F-01"
-    assert wb["用例明细"].cell(3, 10).value in (None, "")
+    # 非主流程的正向用例按核心流程页「所属模块」挂本模块首个流程号，不留空白。
+    assert wb["用例明细"].cell(3, 10).value == "F-01"
+    for r in range(2, wb["用例明细"].max_row + 1):
+        for c in (10, 11):
+            assert str(wb["用例明细"].cell(r, c).value or "").strip()
 
 
 def test_paths_are_three_level_and_have_no_placeholder():
@@ -129,7 +133,7 @@ def test_read_workbook_takes_module_from_column_not_sheet_name(tmp_path):
                                               "MB-001", "MB-002"]
 
 
-def test_check_script_reaches_eight_pass_on_synthetic_book(tmp_path):
+def test_check_script_runs_standalone_with_nine_pass(tmp_path):
     wb, _, _, _ = slim.convert(_src(), CFG)
     xlsx = tmp_path / "slim.xlsx"
     cfg = tmp_path / "map.json"
@@ -141,4 +145,12 @@ def test_check_script_reaches_eight_pass_on_synthetic_book(tmp_path):
          str(xlsx), str(cfg)],
         cwd=str(BASE), capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "8/8 PASS" in out.stdout and "硬校验 1~5 = 5/5" in out.stdout
+    assert "9/9 PASS" in out.stdout and "硬校验 1~5 = 5/5" in out.stdout
+    # 脚本必须能在仓库外独立跑：把 cwd 换到临时目录，仍传两个绝对路径。
+    out2 = subprocess.run(
+        [sys.executable, str(BASE / "scripts/check_sheet_traceability.py"),
+         str(xlsx), str(cfg)],
+        cwd=str(tmp_path), capture_output=True, text=True, check=False,
+        env={**__import__("os").environ, "PYTHONPATH": ""})
+    assert out2.returncode == 0, out2.stdout + out2.stderr
+    assert "9/9 PASS" in out2.stdout
