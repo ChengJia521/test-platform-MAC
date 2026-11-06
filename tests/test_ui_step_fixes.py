@@ -115,9 +115,13 @@ def test_transient_state_batch_waits_for_feedback_dialog():
 
 
 def test_batch_result_feedback_waits_long_enough():
-    """100 车串行查询 >30s：结果反馈断言必须放宽到 180s。"""
+    """100 车串行查询 >30s：结果反馈断言必须放宽到 180s。
+
+    断言从「等某句页面文案」改成「等结果区/弹层有反馈」——那句话是需求原话，
+    换项目就找不到（通用性红线）。等待时长才是这条测试真正要锁的东西。
+    """
     code, kind, _ = am.one("6、展示查询结果反馈列表，统计批量查询10条")
-    assert kind == "weak" and "查询结果反馈" in code and "180000" in code
+    assert kind == "weak" and "_expect_query_ok" in code and "180000" in code
 
 
 def test_tab_selected_asserts_aria_selected():

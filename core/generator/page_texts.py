@@ -110,6 +110,41 @@ def _render(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def placeholders(project: str) -> dict[str, str]:
+    """页面上**只作为输入框占位提示**出现的文案 → 它所属控件的名字。
+
+    为什么单列（2026-11-06）：`known_texts` 是探针 diff 到的字符串一锅端，里面
+    混着 placeholder。于是模型写「页面提示「请输入××」」时，证据库说"有出处"
+    就放行了——可页面上永远不会**提示**这句话，它只是输入框空着时显示的那行灰字。
+    真机跑 `to_contain_text` 必假失败，而用例看着还挺合理。
+
+    判据：文案在映射表里当过 `placeholder`，且没在任何**非输入类**控件上当过
+    name（那就是真文本了）。只认项目事实，不认业务词。
+    """
+    proj = sf.safe_project(project)
+    if not proj:
+        return {}
+    try:
+        from core.ui import selector_map as sm
+        table, _metas = sm.load_project(proj)
+    except Exception:                        # noqa: BLE001  无映射表不影响主流程
+        return {}
+    ph: dict[str, str] = {}
+    real_text: set[str] = set()
+    for key, raw in sm.entries_of(table).items():
+        ent = sm.clean_entry(raw) if isinstance(raw, dict) else {}
+        tag = str(ent.get("tag") or "").lower()
+        box = str(ent.get("placeholder") or "").strip()
+        if box:
+            ph.setdefault(box, str(key))
+        # 「真文本」按条目的 name 判（key 是去重后的键名，可能被加了后缀），
+        # 非输入类控件说明这串字在页面上是**显示出来的**，不只是灰字提示。
+        nm = str(ent.get("name") or key or "").strip()
+        if nm and tag not in ("input", "textarea", "select"):
+            real_text.add(nm)
+    return {k: v for k, v in ph.items() if k not in real_text}
+
+
 def known_texts(project: str) -> list[str]:
     """探针实测过的文案全集（已去背景噪声）。
 

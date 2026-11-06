@@ -141,11 +141,27 @@ def judge(cases: list[dict], prd: str, project: str) -> dict:
                if all(trio[c["模块"]].get(k, 0) > 0 for k in ("正向", "异常", "边界"))}
     all_four = (all_ids - bad_ids) & set(grounded) & trio_ok & (all_ids - shell_ids)
 
+    # ③ 的第二档口径（2026-11-06）：双文档输入里**基线章节只作背景**，规范原文是
+    # 「不要为它全量设计用例」。对它也要求正/异/边界三类齐，等于逼着要么为基线
+    # 全量补用例（违反规范、徒增噪音），要么永远不达标。所以另算一档：
+    # 变更段模块三类齐 + 基线模块至少一条正向回归。
+    # **两档都打出来**，不做替换——用哪档取决于产品对基线的要求，不能自己挑好看的那个。
+    from core.generator import sections as _sec
+    scope = _sec.change_scope(prd) if prd else ""
+    in_scope = {m for m in trio if m and m in scope}
+    trio_ok_doc = {cid_of[c["用例标题"][:40]] for c in cases
+                   if (all(trio[c["模块"]].get(k, 0) > 0
+                           for k in ("正向", "异常", "边界"))
+                       if c["模块"] in in_scope
+                       else trio[c["模块"]].get("正向", 0) > 0)}
+    all_four_doc = (all_ids - bad_ids) & set(grounded) & trio_ok_doc & (all_ids - shell_ids)
+
     return {"cases": len(cases), "lines": total_line,
             "kinds": dict(kinds), "trio": {k: dict(v) for k, v in trio.items()},
             "refs": ref, "shell": shell, "bad_lit": dict(bad_lit),
             "snap_miss": dict(snap_miss),
             "all_four": sorted(all_four), "trio_ok": sorted(trio_ok),
+            "all_four_doc": sorted(all_four_doc), "in_scope": sorted(in_scope),
             "same": {"can_judge_old": len(not_todo), "can_judge_grounded": len(grounded),
                      "miss_literals": sum(len(v) for v in bad_lit.values()),
                      "miss_cases": len(bad_lit),
@@ -180,6 +196,10 @@ def report(res: dict, meta: dict) -> str:
     out.append(f"③ 不漏测：{len(lack)}/{len(res['trio'])} 个模块三类不齐")
     for line in lack:
         out.append(f"   - {line}")
+    if res.get("in_scope") is not None:
+        base = [m for m in res["trio"] if m not in set(res["in_scope"])]
+        out.append(f"   变更段模块 {len(res['in_scope'])} 个 / 基线模块 {len(base)} 个"
+                   f"（双文档规范：基线只作背景，不为它全量设计用例）")
     r = res["refs"]
     out.append(f"④ 不编造：{r['summary']}")
     out.append(f"   E8 空壳：整条 {res['shell']['count']}/{n}")
@@ -192,6 +212,11 @@ def report(res: dict, meta: dict) -> str:
                f"（{len(res['all_four']) * 100 // n}%）"
                f"｜逐条交集：引用名有出处 ∩ 有据断言 ∩ 模块三类齐 ∩ 非空壳")
     out.append("   过四条的用例：" + ("、".join(res["all_four"]) or "无"))
+    if res.get("all_four_doc") is not None:
+        out.append(f"合计（双文档口径：变更段三类齐 + 基线至少一条正向）："
+                   f"{len(res['all_four_doc'])}/{n}"
+                   f"（{len(res['all_four_doc']) * 100 // n}%）—— 两档都列，"
+                   f"不替换上一行；基线要不要全量设计由产品定")
     return "\n".join(out)
 
 

@@ -25,7 +25,8 @@ _LOC_NAME = re.compile(r"(?:页面|弹窗|列表|区域|栏|面板|页签|详情
 
 # 步骤里「这个引号是被填进去的值」的信号。降级只该动**页面应该显示的字**，
 # 不该动**我们自己填进去的数据**（2026-11-06 修正：见 `_is_io_value`）。
-_IO_VERB = re.compile(r"(?:输入|填入|填写|键入|录入|粘贴|设置为|设为|改为|选为)\s*$")
+_IO_VERB = re.compile(r"(?:输入|填入|填写|键入|录入|粘贴|设置为|设为|改为|选为"
+                      r"|上传|导入|选择|选中|附件)\s*(?:[「『][^」』]{1,20}[」』])?\s*$")
 _IO_PREP = re.compile(r"(?:输入框|下拉框|文本框|选择器|字段|条件|取值)\s*(?:中|内|里)?\s*$")
 
 # 引号后面紧跟控件类型词 → 它是**控件名**，不是页面文案（2026-11-06）。
@@ -55,7 +56,7 @@ def _is_io_value(q: str, case: dict) -> bool:
     steps = str(case.get("测试步骤") or "")
     for m in re.finditer("「" + re.escape(s) + "」", steps):
         head = steps[:m.start()]
-        if _IO_VERB.search(head[-14:]) or _IO_PREP.search(head[-14:]):
+        if _IO_VERB.search(head[-20:]) or _IO_PREP.search(head[-20:]):
             return True
     if not re.search(r"[\u4e00-\u9fff]", s):
         return True                      # 纯 ASCII/数字/符号：不可能是页面中文文案
@@ -197,3 +198,85 @@ def drop_ungrounded(cases: list[dict], requirement: str,
         stats["details"].append(str(case.get("用例标题") or "")[:30])
     return cases, stats
 
+
+
+# 「页面提示「X」，…」——X 若只是输入框的 placeholder，这句话在真机上不成立。
+_PH_PROMPT = re.compile(
+    r"(?:页面|弹窗|界面)?\s*(?:提示|报错)\s*[「『]([^」』]{2,40})[」』]\s*[，,；;]?")
+# 同一条用例里已经用正确说法说过一遍：占位提示「X」/ placeholder「X」。
+_PH_SAID = re.compile(r"(?:占位提示|占位符|placeholder)\s*(?:显示|为|是)?\s*[「『]([^」』]{2,40})[」』]", re.I)
+_PH_LINE_NUM = re.compile(r"^(\s*)(\d+)\s*[、.．)）]\s*(.*)$")
+
+
+def _ph_clean(line: str) -> bool:
+    """这一行去掉编号与标点后是不是什么都没剩。"""
+    m = _PH_LINE_NUM.match(line or "")
+    body = (m.group(3) if m else line) or ""
+    return not re.sub(r"[\s，,。；;、：:（）()]", "", body)
+
+
+def fix_placeholder_prompt(cases: list[dict], project: str = "") -> tuple[list[dict], dict]:
+    """把「页面提示「X」」纠正成占位提示（X 只是输入框的 placeholder，2026-11-06）。
+
+    为什么必须改：placeholder 不进 `textContent`，`to_contain_text` 断它 **100%
+    假失败**；可它长得像一句正经的校验提示，评审看不出来。实测一条用例写着
+
+        2、「某字段」输入框为空，占位提示显示「请输入某值」
+        3、页面提示「请输入某值」，结果区不展示目标数据
+
+    第 2 句是真话，第 3 句把同一件事说成了"页面弹出提示"——两句话自相矛盾，
+    而第 3 句那句断言注定红。判据只用项目事实（`page_texts.placeholders`），
+    不认业务词。
+
+    两种落法：
+    - 同一条用例已有「占位提示显示「X」」→ 删掉这个重复的错误分句（整行只剩
+      编号时连行一起删，并重排编号，否则读起来像漏了一项）；
+    - 没有 → 就地改写成「输入框显示占位提示「X」」，至少断言是能跑绿的。
+    """
+    from core.generator import page_texts
+
+    stats = {"rewritten": 0, "removed": 0, "details": []}
+    try:
+        ph = page_texts.placeholders(project) if project else {}
+    except Exception:                      # noqa: BLE001  无映射表就别动
+        ph = {}
+    if not ph:
+        return cases or [], stats
+    for case in cases or []:
+        expect = str(case.get("预期结果") or "")
+        if not expect or "「" not in expect:
+            continue
+        said = set(_PH_SAID.findall(expect))
+        hit = {"rewritten": 0, "removed": 0}
+
+        def _sub(m: re.Match) -> str:
+            q = m.group(1)
+            if q not in ph:
+                return m.group(0)
+            if q in said:
+                hit["removed"] += 1
+                return ""
+            hit["rewritten"] += 1
+            tail = "，" if m.group(0)[-1] in "，," else ""
+            return f"输入框显示占位提示「{q}」{tail}"
+
+        lines = [_PH_PROMPT.sub(_sub, ln) for ln in expect.splitlines()]
+        if not (hit["rewritten"] or hit["removed"]):
+            continue
+        kept, n = [], 0
+        for ln in lines:
+            if _ph_clean(ln):
+                continue
+            m = _PH_LINE_NUM.match(ln)
+            if m:
+                n += 1
+                ln = f"{m.group(1)}{n}、{m.group(3).strip()}"
+            kept.append(ln)
+        case["预期结果"] = "\n".join(kept)
+        note = str(case.get("备注") or "").strip()
+        extra = "「页面提示」实为输入框占位提示，已按 placeholder 改写"
+        case["备注"] = (note + "；" if note else "") + extra
+        stats["rewritten"] += hit["rewritten"]
+        stats["removed"] += hit["removed"]
+        stats["details"].append(str(case.get("用例标题") or "")[:30])
+    return cases, stats

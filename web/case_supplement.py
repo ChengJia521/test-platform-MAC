@@ -78,6 +78,27 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         _append_steps(jid, [f"[文案占位降级] {dm_stat['demoted']} 条预期的"
                             "【待确认】文案改为「以实测为准」，文案进备注："
                             + "、".join(dm_stat["details"][:5])])
+    # 「页面提示「X」」里的 X 若只是输入框 placeholder，这句在真机上必红（placeholder
+    # 不进正文文本）。**必须排在 `drop_ungrounded` 之前**：后者见文案在证据库里就
+    # 放行，而 placeholder 恰恰在库里，那句"提示"会一路活到交付物里（2026-11-06）。
+    merged, ph_stat = fact_fill.fix_placeholder_prompt(
+        merged, str((meta or {}).get("project") or ""))
+    if ph_stat["rewritten"] or ph_stat["removed"]:
+        _append_steps(jid, [f"[占位提示纠正] {ph_stat['rewritten'] + ph_stat['removed']} 处"
+                            "「页面提示「X」」实为输入框占位提示（placeholder 不进正文，"
+                            "断言必假失败），已改写为「占位提示显示」或删除重复分句："
+                            + "、".join(ph_stat["details"][:5])])
+    # 「（文案以实测为准）」里的值位，其实在配对步骤里就有：上传的模板文件名、
+    # 输入框里填的取值。借回来就多一句能跑的 to_contain_text；不借执行人只能猜
+    # （模型实测写了 6 次「已上传文件名（文案以实测为准）」）。
+    if merged:
+        from core.generator import expect_value
+        merged, ev_stat = expect_value.fill(merged)
+        if ev_stat["filled"]:
+            _append_steps(jid, [f"[取值回填] {expect_value.summary(ev_stat)}："
+                                + "、".join(ev_stat["details"][:5])])
+    else:
+        ev_stat = {"filled": 0}
     # 查无出处的提示文案（模型写得很像真的，需求与实测库里都没有）：这类比
     # 【待确认】更危险——长得像断言，评审不怀疑，真机跑起来才发现页面没这句。
     merged, ug_stat = fact_fill.drop_ungrounded(

@@ -23,7 +23,7 @@ import re
 
 from core.generator import page_texts as pt
 from core.generator.fact_demote import (  # noqa: F401  对外接口不变
-    _is_io_value, demote_unref, drop_ungrounded)
+    _is_io_value, demote_unref, drop_ungrounded, fix_placeholder_prompt)
 
 # 场景 → 探针动作里必须出现的词（触发条件对得上，才谈得上同一类反馈）
 _SCENES = (

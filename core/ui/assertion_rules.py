@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 
 from core.ui.assertion_tokens import (
-    _DETAIL_RE, _LOGIN_RE, _NEG_RE, _NOISE, _STATUS_RE, _clean, tokens,
+    _DETAIL_RE, _LOGIN_OK_RE, _LOGIN_RE, _NEG_RE, _NOISE, _STATUS_RE, _clean, tokens,
 )
 from core.ui.assertion_rules_value import value_branch  # noqa: F401  分支组1
 from core.ui.assertion_rules_weak import weak_branch    # noqa: F401  分支组2
@@ -32,6 +32,20 @@ def _field_from_step(step: str) -> str:
     """从配对步骤里取控件名；取不到返回空串（由调用方决定留 TODO）。"""
     m = _STEP_FIELD_RE.search(str(step or ""))
     return _clean(m.group(1)) if m else ""
+
+
+# 「「X」输入框占位提示显示「Y」」→ 断 placeholder 属性，不断正文文本。
+# placeholder 不进 textContent，用 `to_contain_text` 断它 100% 假失败。
+_PLACEHOLDER_RE = re.compile(
+    r"[「『]([^」』]{1,16})[」』]\s*(?:输入框|文本框|搜索框|字段)?\s*"
+    r"(?:的)?\s*(?:占位提示|占位符|placeholder)\s*(?:显示|为|是)?\s*[为]?\s*"
+    r"[「『]([^」』]{1,40})[」』]", re.I)
+
+# 「页面提示「X」，结果区不展示 Y」：正向提示在前、否定结论在后。
+_PROMPT_THEN_NEG = re.compile(
+    r"(?:页面|弹窗|界面)?(?:提示|报错|弹出提示|显示提示)\s*[「『]([^」』]{2,40})[」』]")
+# 后半句的否定落点（没有它就只是一句普通提示，交给后面的提示分支）
+_PROMPT_NEG_TAIL = re.compile(r"不展示|不出现|未出现|不显示|不进入|不发起|无结果|被拒绝")
 
 
 def _tab_evidence(name: str) -> bool:
@@ -170,6 +184,29 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
     if _LOGIN_RE.search(src):
         return ('expect(page).to_have_url(re.compile("login", re.I))', "url",
                 "预期要求跳转登录页 → URL 含 login")
+    if _LOGIN_OK_RE.search(src):
+        # 「登录成功，进入首页」是**权限/越权用例的前置证明**：没登进去，后面
+        # 「能看到/不能看到某入口」全无意义。真值只有一个可靠落点——URL 已离开
+        # 登录页；不断具体首页路径（项目里没有登记首页路由，断死就是编造）。
+        return ('expect(page).not_to_have_url(re.compile("login", re.I))', "url",
+                "预期要求登录成功 → URL 已离开登录页（首页路由未登记，不断具体路径）")
+    m_ph = _PLACEHOLDER_RE.search(src)
+    if m_ph:
+        # 「「X」输入框占位提示显示「提示语」」→ 断 placeholder 属性。
+        # 不能断 body 文本：placeholder 不进 textContent，`to_contain_text`
+        # 100% 假失败。这条句式是本轮唯一能证明「占位提示写得对」的断言。
+        ph = m_ph.group(2)
+        return (f'expect(page.get_by_placeholder("{ph}")).to_be_visible()', "value",
+                f"占位提示「{ph}」→ 该 placeholder 的输入框可见（placeholder 不进正文文本）")
+    m_pn = _PROMPT_THEN_NEG.search(src)
+    if m_pn and _PROMPT_NEG_TAIL.search(src) and not re.search(
+            r"[不未无没]", src[max(0, m_pn.start() - 8):m_pn.start()]):
+        # 「页面提示「X」，结果区不展示 Y」：一句里两个落点。取**正向提示**——
+        # 它有字面量、能判真假；后半句「不展示 Y」是提示成立后的必然结果
+        # （校验拦住就不出结果）。旧链从「不展示」开始取 token，前半句的正向
+        # 真值被整句吞掉，落 TODO（实测 3 条）。
+        return (f'expect(page.locator("body")).to_contain_text("{m_pn.group(1)}")',
+                "text", f"提示文案「{m_pn.group(1)}」出现 → 校验已拦截，结果区不出数据")
     if toks:
         # 确定性抽到的字面量也要过证据闸：引号里可能就是菜单名/构件名，
         # 断死它跨上下文必假失败。
