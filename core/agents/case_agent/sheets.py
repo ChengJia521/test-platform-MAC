@@ -86,9 +86,10 @@ _SCOPE_MARK = "口径待澄清"
 
 
 def _scope_of(case: dict) -> str:
-    """备注里那句口径缺口；没有返回空串。"""
+    """备注里那句口径缺口；剥掉平台编号尾缀，否则同一口径因尾缀不同合并不了。"""
     for line in str(case.get("备注") or "").splitlines():
         if _SCOPE_MARK in line:
+            line = re.sub(r"；?平台编号：[A-Za-z]+-\d+", "", line)
             return line.split(_SCOPE_MARK, 1)[1].strip(" 　：:，,")
     return ""
 

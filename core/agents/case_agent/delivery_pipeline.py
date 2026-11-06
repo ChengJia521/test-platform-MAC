@@ -123,6 +123,8 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
         project: str, prd_text: str = "", product: str = "", version: str = "",
         model: str = "", source_doc: str = "", env_note: str = "",
         patches: list[dict] | None = None, gaps: list[dict] | None = None,
+        add_cases: list[dict] | None = None,
+        pending_extra: list[dict] | None = None,
         md_path: str | Path | None = None, map_path: str | Path | None = None,
         do_md: bool = True, do_check: bool = True,
         do_validator: bool = True, keep_mid: bool = False) -> dict:
@@ -143,8 +145,14 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     py = sys.executable
     evidence: list[str] = []
 
-    # 1) 写 v32 中间稿：编号、附加页、前置四要素都走生产链路同一套代码
+    # 1) 输入稿就地修复：补丁/整条新增/脱敏按输入稿的 UI 编号匹配，必须在
+    #    写中间稿（编号换 V32 码）之前做，否则补丁匹配不到、静默落空（实测踩过）
     cases0 = spec_io.read_workbook(str(src))
+    evidence += fixes.add_cases(cases0, list(
+        add_cases if add_cases is not None else cfg.get("add_cases") or []))
+    evidence += fixes.redact_env_secrets(cases0)
+    evidence += fixes.fix_general_wording(cases0)
+    evidence += fixes.apply_patches(cases0, patches)
     meta = {"id_style": "v32", "project": project,
             "product": product or cfg.get("product") or project,
             "requirement": prd_text, "source_doc": source_doc or src.name,
@@ -154,26 +162,13 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     wb = openpyxl.load_workbook(mid)
     cases = spec_io.read_workbook(str(mid))
     idx = _cell_index(wb)
-
-    # 1b) 配置里带整条新增用例时（漏测对标等离线整改产出）：追加到模块末尾，
-    #     既有编号保持稳定；新行登记进 idx 让后续修复照常回写
-    evidence += fixes.add_cases(
-        cases, list(cfg.get("add_cases") or []), wb,
-        register=lambda c, ws, r: idx.update(
-            {c["用例编号"]: [(ws.cell(r, i + 1), h)
-                             for i, h in enumerate(_STD_COLS)]}))
-
-    # 2) 通用正文修复（顺序有讲究：前置四要素由写盘补，必须在写盘之后清）
-    evidence += fixes.redact_env_secrets(cases)
-    evidence += fixes.fix_general_wording(cases)
     evidence += fixes.fix_empty_template(cases, _flow_text(wb))
     evidence += fixes.fix_preconditions(cases, env_note or DEFAULT_ENV)
-    evidence += fixes.apply_patches(cases, patches)
 
     # 3) 待澄清：文案追问 + 缺输入登记 + 三类确定性缺口，合并重复后回写备注
     placeholders = [c for c in cases
                     if "以实测为准" in str(c.get("备注") or "")
-                    or fixes.PROMPT_RE.search(str(c.get("预期结果") or ""))]
+                    or fixes.has_open_prompt(str(c.get("预期结果") or ""))]
     extra: list[dict] = []
     if placeholders:
         extra.append({"question": PROMPT_QUESTION,
@@ -213,7 +208,8 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     # 4b) 配置里的口径类待澄清（离线整改产出）：必须在菜单占位之后注册，
     #     否则会把既有占位编号顶得后移；清单补行 + 落点用例备注回写
     evidence += fixes.register_clarifications(
-        cases, list(cfg.get("pending_extra") or []), pending, wb,
+        cases, list(pending_extra if pending_extra is not None
+                    else cfg.get("pending_extra") or []), pending, wb,
         sync=lambda c: _write_back(wb, [c], idx))
 
     # 5) 输入缺失如实登记后的收尾：删伪流程、矩阵按实际用例覆盖重算、换双列号

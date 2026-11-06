@@ -93,6 +93,8 @@ def main(argv=None) -> int:
         source_doc=pick(a.source_doc, "source_doc"),
         env_note=pick(a.env_note, "env_note"),
         patches=list(conf.get("patches") or []), gaps=gaps,
+        add_cases=list(conf.get("add_cases") or []) or None,
+        pending_extra=list(conf.get("pending_extra") or []) or None,
         md_path=md, map_path=mapf, do_md=not a.no_md,
         do_check=not a.no_check, do_validator=not a.no_validator,
         keep_mid=a.keep_mid)

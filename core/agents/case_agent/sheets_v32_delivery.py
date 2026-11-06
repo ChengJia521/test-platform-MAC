@@ -140,7 +140,10 @@ def apply_ids_to_workbook(wb, ids: dict[str, str]) -> int:
             if note_col:
                 note = str(ws.cell(r, note_col).value or "")
                 tag = f"平台编号：{old}"
-                if tag not in note:
+                # 输入稿的 UI 平台编号已在中间稿写出时挂过；再挂 V32 码尾缀
+                # 只会重复污染备注，反查锚点以 UI 编号为准
+                if (tag not in note
+                        and not re.search(r"平台编号：UI-\d{3}", note)):
                     ws.cell(r, note_col).value = (note + "；" if note else "") + tag
             n += 1
     return n

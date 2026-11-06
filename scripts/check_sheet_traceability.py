@@ -227,12 +227,16 @@ def main() -> int:
     question_text = next((r[1] for r in pend if "提示文案" in r[1]), "")
     text_tid = next((r[0] for r in pend if "提示文案" in r[1]), "")
     prompt = re.compile(r"提示|弹出|toast|浮窗", re.I)
+    # 与 delivery_fixes.has_open_prompt 同口径：否定式提示（无报错提示等）
+    # 是自洽判据，不需要产品给文案，不计入缺文案
+    neg = re.compile(r"(?:无|未|不|没有)[^，。；\n]{0,10}?提示")
+    open_prompt = lambda t: bool(prompt.search(neg.sub("", str(t))))
     no_ref = [row[idx["用例编号"]] for row in detail
-              if prompt.search(row[idx["预期结果"]])
+              if open_prompt(row[idx["预期结果"]])
               and text_tid not in row[idx["关联待澄清"]]]
     check(12, "§5③ 含提示断言必挂文案追问", bool(text_tid) and not no_ref,
-          f"文案追问 {text_tid}（{question_text[:24]}…）/ 预期含提示类词 "
-          f"{sum(bool(prompt.search(r[idx['预期结果']])) for r in detail)} 条 / "
+          f"文案追问 {text_tid}（{question_text[:24]}…）/ 预期含待定文案断言 "
+          f"{sum(bool(open_prompt(r[idx['预期结果']])) for r in detail)} 条 / "
           f"未挂 {len(no_ref)} 条 {no_ref[:5]}")
 
     dup_q = [q for q, n in Counter(r[1].strip() for r in pend).items()

@@ -4,36 +4,33 @@
 规则：环境真值脱敏；「未登记」清占位；拼接重复/模板词取回原文；结果导向
 异常用例的状态句搬进前置条件保 1:1；步骤↔预期 N:1 只合并原文不新增断言；
 备注占位换待澄清编号；清单按问题文本合并重复（删了不补号、不复用）。
-项目专有单条补丁走 `apply_patches`（词全在数据文件里）；整条新增用例走
-`add_cases`；口径类待澄清注册走 `register_clarifications`。
+项目专有单条补丁走 `apply_patches`；整条新增用例走 `add_cases`；
+口径类待澄清注册走 `register_clarifications`。
 """
 from __future__ import annotations
 
 import re
 
 PROMPT_RE = re.compile(r"提示|弹出|toast|浮窗", re.I)
+# 「无报错提示/未出现…提示」是自洽否定判据，不需要产品给文案，不算缺文案
+_NEG_PROMPT = re.compile(r"(?:无|未|不|没有)[^，。；\n]{0,10}?提示")
 _UNREG = re.compile(r"^(\d+)\.\s*([^：:\n]{2,12})：未登记[，,]?\s*([^\n]*)$", re.M)
 _TREF = re.compile(r"T-\d{2,}")
 _TPL = re.compile(r"以(「[^」]+」)的形式")
 _EMPTY_TPL = "以的形式"
-_INTRANET = re.compile(
-    r"https?://(?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168)\."
-    r"\d{1,3}\.\d{1,3}(?::\d+)?/?[^\s，。；）」]*")
+_INTRANET = re.compile(r"https?://(?:10|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}(?::\d+)?/?[^\s，。；）」]*")
 _ACCOUNT = re.compile(r"(账号\s*)[A-Za-z][A-Za-z0-9_]{3,}")
 _TEXT_COLS = ("用例标题", "前置条件", "测试步骤", "预期结果", "备注")
 _DUP_CTRL = re.compile(r"(输入框)输入框")
 _STATE_SENT = re.compile(
-    r"^\d+、(?:页面默认选中|「[^」]+」table为选中态|「[^」]+」输入框取值为|"
-    r"「[^」]+」取值为|页面展示「[^」]+」条件配置区|页面进入「[^」]+」并默认选中)")
+    r"^\d+、(?:页面默认选中|「[^」]+」table为选中态|「[^」]+」输入框取值为|「[^」]+」取值为"
+    r"|页面展示「[^」]+」条件配置区|页面进入「[^」]+」并默认选中)")
 # 结果导向异常用例：页面根本走不到配置区，开头状态句不是逐步骤断言。
 _RESULT_ONLY = ("会话过期", "接口超时", "接口报错")
 
 
 def redact_env_secrets(cases: list[dict]) -> list[str]:
-    """跑批稿里模型把环境档案的内网地址/账号名写进了正文，交付稿要推公开仓库。
-
-    只脱敏这两类标识，不动任何断言、数值或页面文案；执行端按环境档案取真值。
-    """
+    """模型把环境档案的内网地址/账号名写进正文，交付前脱敏；不动断言与文案。"""
     out: list[str] = []
     for c in cases:
         for col in _TEXT_COLS:
@@ -48,7 +45,12 @@ def redact_env_secrets(cases: list[dict]) -> list[str]:
 
 def prompt_cases(cases: list[dict]) -> list[dict]:
     """预期里写了提示类断言的用例：文案要有落点，否则这句今天没法判定。"""
-    return [c for c in cases if PROMPT_RE.search(str(c.get("预期结果") or ""))]
+    return [c for c in cases if has_open_prompt(str(c.get("预期结果") or ""))]
+
+
+def has_open_prompt(text: str) -> bool:
+    """剔除否定式提示后仍命中提示词，才算待产品给文案的缺口。"""
+    return bool(PROMPT_RE.search(_NEG_PROMPT.sub("", str(text))))
 
 
 def fix_preconditions(cases: list[dict], env_text: str) -> list[str]:
@@ -67,8 +69,8 @@ def fix_preconditions(cases: list[dict], env_text: str) -> list[str]:
 
         fixed = _UNREG.sub(_repl, pre)
         c["前置条件"] = fixed
-        out.append(f"{c.get('用例编号')} 前置条件「未登记」→ "
-                   f"{'脱敏环境口径' if env_text in fixed else '保留有效权限要求'}")
+        tail = '脱敏环境口径' if env_text in fixed else '保留有效权限要求'
+        out.append(f"{c.get('用例编号')} 前置条件「未登记」→ {tail}")
     return out
 
 
@@ -97,8 +99,7 @@ def rewrite_notes(cases: list[dict], text_tid: str) -> int:
                                 f"提示文案见 {text_tid}")
             note = note.replace("，以实测为准", f"，见 {text_tid}").replace(
                 "以实测为准", f"见 {text_tid}")
-        if (text_tid and text_tid not in note
-                and PROMPT_RE.search(str(c.get("预期结果") or ""))):
+        if text_tid and text_tid not in note and has_open_prompt(str(c.get("预期结果") or "")):
             note = (note + "；" if note else "") + f"提示文案见 {text_tid}"
             n += 1
         c["备注"] = note
@@ -107,9 +108,7 @@ def rewrite_notes(cases: list[dict], text_tid: str) -> int:
 
 def merge_duplicate_pending(pending: list[dict], cases: list[dict]):
     """按问题文本合并同一问，关联用例取并集，返回 (清单, 旧号→保留号, 合并对)。
-
-    引用号刻意不重编：清单编号是引用号，删了不补号、不复用；重编会让全稿
-    百余处引用一起改号，引入新错的风险远大于跳号这点形式瑕疵。
+    引用号刻意不重编（删了不补号不复用，重编会让百余处引用一起改号）。
     """
     seen: dict[str, dict] = {}
     keep: list[dict] = []
@@ -214,6 +213,7 @@ def apply_patches(cases: list[dict], patches: list[dict]) -> list[str]:
         no, field = str(p.get("case_id") or ""), str(p.get("field") or "")
         old, new = str(p.get("from") or ""), str(p.get("to") or "")
         if not (no and field) or (not old and not p.get("set")):
+            out.append(f"{no or '?'} 补丁跳过：缺编号/字段，或空 from 未标 set:true")
             continue
         for c in cases:
             if str(c.get("用例编号") or "") != no:
