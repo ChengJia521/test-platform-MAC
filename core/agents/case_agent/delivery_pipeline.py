@@ -164,6 +164,9 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     idx = _cell_index(wb)
     evidence += fixes.fix_empty_template(cases, _flow_text(wb))
     evidence += fixes.fix_preconditions(cases, env_note or DEFAULT_ENV)
+    # 终局脱敏：前置四要素/补丁注入的环境口径可能在首道脱敏之后才写进正文
+    # （env_note 自带内网地址时实测漏 126 处），所有注入完成后必须再过一遍
+    evidence += fixes.redact_env_secrets(cases)
 
     # 3) 待澄清：文案追问 + 缺输入登记 + 三类确定性缺口，合并重复后回写备注
     placeholders = [c for c in cases
