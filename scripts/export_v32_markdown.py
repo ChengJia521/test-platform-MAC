@@ -1,19 +1,20 @@
 # -*- coding: utf-8 -*-
 """把 V3.2 七页交付 xlsx 导成可喂 `step6_validator.py` 的 Markdown 稿。
 
-只搬格式、不改一个字用例内容。校验器只读 Markdown，所以章节名按 §4 写死。
+只搬格式、不改一个字用例内容。校验器只读 Markdown，所以章节名按 §4 写死；
+项目名、输入/输出路径、标题全部参数化，任何项目共用同一份导出逻辑。
 
-2026-11-06 16:35 mac 判 `c54664e` §2 选 (a)：**评审表编号列用 V3.2 码**
-（取 xlsx 评审表最后一列，与检查点 H4 标题同号），人读编号只进 xlsx 第一列；
-双列对应在「详细功能点测试」每条检查点的内容表里留一行，方便 join。
-不再做任何实体转义——上一版 `&#45;` 是绕过校验器误报，不是载体适配，
-P0=0 那一刻起就不自证编号唯一性了。校验器是 V3.2 自带的，交付物优先。
+编号口径（mac 16:35 §2 选 (a)）：评审表编号列取 xlsx 末列的 V3.2 码，与检查点
+H4 同号；人读编号只进每条检查点的内容表。全稿不做任何实体转义，P0=0 必须
+是在校验器读得到的真编号上跑出来的。
 
 用法：
     env -u PYTHONPATH .venv/Scripts/python.exe scripts/export_v32_markdown.py
+    ... scripts/export_v32_markdown.py --src <xlsx> --out <md> [--title <项目名>]
 """
 from __future__ import annotations
 
+import argparse
 import re
 import sys
 from pathlib import Path
@@ -23,8 +24,12 @@ import openpyxl
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE))
 
-SRC = BASE / "docs/collab/samples/cases-商用大数据-20261106-v32.xlsx"
-OUT = BASE / "docs/collab/samples/v32-delivery-商用大数据-20261106.md"
+# 默认路径也用通配找，脚本里不出现任何项目名；换项目请直接传 --src/--out。
+_SAMPLES = BASE / "docs/collab/samples"
+SRC = next(iter(sorted(_SAMPLES.glob("cases-*-v32.xlsx"))),
+           _SAMPLES / "cases-v32.xlsx")
+OUT = next(iter(sorted(_SAMPLES.glob("v32-delivery-*.md"))),
+           _SAMPLES / "v32-delivery.md")
 
 BOUNDARY = re.compile(r"边界|上限|下限|临界|超长|最小值|最大值")
 
@@ -56,9 +61,21 @@ def _table(head: list[str], rows: list[list[str]]) -> list[str]:
     return out
 
 
-def main() -> int:
-    wb = openpyxl.load_workbook(SRC, data_only=True)
-    L = ["# 商用大数据 测试用例（skills V3.2 交付稿）", "",
+def project_of(wb) -> str:
+    """项目名只从文档信息「依据需求」行取，取不到退回文件名，不猜。"""
+    ws = wb["文档信息"]
+    for r in range(2, ws.max_row + 1):
+        m = re.search(r"项目：([^）)]+)", str(ws.cell(r, 2).value or ""))
+        if m:
+            return m.group(1).strip()
+    return ""
+
+
+def export(src: str | Path, out: str | Path, title: str = "") -> int:
+    src, out = Path(src), Path(out)
+    wb = openpyxl.load_workbook(src, data_only=True)
+    name = title or project_of(wb) or src.stem
+    L = [f"# {name} 测试用例（skills V3.2 交付稿）", "",
          "> 双列编号在 xlsx 交付稿里：第一列人读编号「模块码-三位序号」，"
          "最后一列 V3.2 码。本 Markdown 是校验器载体，评审表编号列用 V3.2 码"
          "（与检查点标题同号），人读编号只出现在每条检查点的内容表里，供双向反查。", ""]
@@ -82,8 +99,8 @@ def main() -> int:
     # §4.4 核心流程
     L += ["## 核心流程测试", ""]
     flows = _rows(wb, "核心流程")
-    for i, (fid, name, _mod, tree) in enumerate(flows, 1):
-        L += [f"### 流程{i}：{name}（{fid}）", ""]
+    for i, (fid, fname, _mod, tree) in enumerate(flows, 1):
+        L += [f"### 流程{i}：{fname}（{fid}）", ""]
         steps = [s for s in tree.split("<br>") if s.strip()]
         L += _table(["序号", "操作 → 预期"],
                     [[str(j), s] for j, s in enumerate(steps, 1)])
@@ -110,11 +127,10 @@ def main() -> int:
         L += _table(["项", "内容"], pairs)
         L.append("")
 
-    # 边界值拆分：只列本批真有的阈值两侧检查点
+    # 边界值拆分：只列本批真有的阈值两侧检查点，举例从本批标题派生，不写死项目数值
     L += ["## 边界值拆分", ""]
     L.append("本批阈值按 min-1 / min / min+1 与 max-1 / max / max+1 两侧拆分，"
-             "即 N-1 / N / N+1 形态（如 4/5/6 位、4/5/10000/10001 分钟、"
-             "100/101 行、72/73 小时、6/7 个月）；对应检查点见下列各行。")
+             "即 N-1 / N / N+1 形态；对应检查点见下列各行（数值均取自本批用例标题）。")
     L.append("")
     boundary = [[r.get("V3.2码", ""), r.get("用例标题", "")] for r in detail
                 if re.search(r"\d", r.get("用例标题", "")) and
@@ -122,8 +138,7 @@ def main() -> int:
     L += _table(["检查点编号", "边界取值"], boundary)
     L.append("")
 
-    # §4.6 用例评审表：编号列取 xlsx 末列的 V3.2 码（mac 16:35 §2 选 (a)）。
-    # 编号列不写字读码，P0=0 才是在「校验器读得到的真编号」上跑出来的。
+    # §4.6 用例评审表：编号列取 xlsx 末列的 V3.2 码（mac 16:35 §2 选 (a)）
     L += ["## 用例评审表", ""]
     review = []
     for r in _rows(wb, "用例评审表"):
@@ -143,12 +158,22 @@ def main() -> int:
     L += _table(["编号", "待确认问题", "关联用例"], _rows(wb, "待澄清清单"))
     L.append("")
 
-    OUT.write_text("\n".join(L), encoding="utf-8")
-    print(f"[md] {SRC.name} → {OUT.name}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(L), encoding="utf-8")
+    print(f"[md] {src.name} → {out.name}")
     print(f"[md] {len(L)} 行 / 检查点 {len(detail)} 条 / 流程 {len(flows)} 条 / "
           f"追溯 {len(trace)} 行 / 评审 {len(review)} 行 / "
           f"待澄清 {wb['待澄清清单'].max_row - 1} 问 / 边界 {len(boundary)} 行")
     return 0
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="V3.2 七页稿 → Markdown")
+    ap.add_argument("--src", default=str(SRC), help="输入 xlsx")
+    ap.add_argument("--out", default=str(OUT), help="输出 md")
+    ap.add_argument("--title", default="", help="文档标题里的项目名（缺省从文档信息取）")
+    a = ap.parse_args(argv)
+    return export(a.src, a.out, a.title)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@ from web.ui_agent_jobs import _AGENT_LOCK, _AGENT_WAIT, create_ui_agent  # noqa:
 # 确定性补充层拆在 case_supplement（那里只算规则，不碰任务调度）；
 # 按老名字转出，测试与既有调用 `case_jobs._supplement_matrix` 不变。
 from web.case_supplement import supplement_matrix as _supplement_matrix  # noqa: F401
+from web.delivery_hook import maybe as _maybe_deliver_v32  # 可选交付模式，默认关闭
 
 # 分批生成并发度：块之间彼此独立（各自落自己的临时文件），并发跑能把总时长从
 # 「各块之和」压到「最慢那块附近」。默认 3 —— 再高容易触发中转端点限流（实测
@@ -177,6 +178,9 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
             quality = check_batch(out.get("cases") or []) or quality
         except Exception:  # noqa: BLE001  自检是附加信息，不该拖垮生成
             pass
+        # 交付模式是**可选开关**：默认不打开时，上面所有行为一字不变。
+        # 打开后只多产一份 V3.2 七页稿，不回写原始用例稿、不改返回结构。
+        _maybe_deliver_v32(jid, out, project, requirement, doc, ver, model)
         _finish(jid, status="done", cases=out.get("cases") or [],
                 count=out.get("count", 0), quality=quality,
                 end_reason=out.get("end_reason", ""),

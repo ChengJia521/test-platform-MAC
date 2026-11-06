@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 """交付稿正文修复：只认语言模式，不含任何项目词。
 
-从 `scripts/build_v32_delivery.py` 拆出来的原因：正文修复规则会持续增加，
-和编排放一起会顶破单文件 300 行红线。每条修复都返回留痕，便于逐条举证。
+从单项目重建脚本里收上来的通用规则，任何项目都能直接调用。每条修复都返回
+留痕，便于逐条举证。项目专有的单条补丁走 `apply_patches`，词全在数据文件里。
 
-四类修复：
-- 前置条件的「未登记」：有下文的删占位留有效信息，没下文的换成有出处的口径；
-- 预期里被吃掉的模板词：从流程页原文取回，不自己造词；
+规则清单：
+- 环境真值脱敏：内网地址 / 账号标识 → 指向项目环境档案；
+- 「未登记」：有下文的删占位留有效信息，没下文的换成有出处的口径；
+- 拼接重复控件名、预期里被吃掉的模板词（从流程页原文取回，不造词）；
+- 结果导向异常用例：开头的操作前状态句连同对应步骤搬进前置条件，保 1:1；
+- 步骤↔预期 N:1：只合并原文，不新增断言；
 - 备注引用：占位句换成待澄清编号，含提示类断言的用例补挂同一编号；
 - 待澄清清单按问题文本合并重复项，引用号不重编（删了不补号、不复用）。
 """
@@ -24,6 +27,12 @@ _INTRANET = re.compile(
     r"\d{1,3}\.\d{1,3}(?::\d+)?/?[^\s，。；）」]*")
 _ACCOUNT = re.compile(r"(账号\s*)[A-Za-z][A-Za-z0-9_]{3,}")
 _TEXT_COLS = ("用例标题", "前置条件", "测试步骤", "预期结果", "备注")
+_DUP_CTRL = re.compile(r"(输入框)输入框")
+_STATE_SENT = re.compile(
+    r"^\d+、(?:页面默认选中|「[^」]+」table为选中态|「[^」]+」输入框取值为|"
+    r"「[^」]+」取值为|页面展示「[^」]+」条件配置区|页面进入「[^」]+」并默认选中)")
+# 结果导向异常用例：页面根本走不到配置区，开头状态句不是逐步骤断言。
+_RESULT_ONLY = ("会话过期", "接口超时", "接口报错")
 
 
 def redact_env_secrets(cases: list[dict]) -> list[str]:
@@ -128,7 +137,7 @@ def merge_duplicate_pending(pending: list[dict], cases: list[dict]):
             keep.append(it)
     if dup:
         for c in cases:
-            for col in ("用例标题", "前置条件", "测试步骤", "预期结果", "备注"):
+            for col in _TEXT_COLS:
                 v = str(c.get(col) or "")
                 if _TREF.search(v):
                     c[col] = _TREF.sub(
@@ -136,6 +145,92 @@ def merge_duplicate_pending(pending: list[dict], cases: list[dict]):
     return keep, dup, pairs
 
 
+def _split_numbered(text: str) -> list[str]:
+    out = []
+    for ln in str(text or "").split("\n"):
+        s = ln.strip()
+        if not s:
+            continue
+        m = re.match(r"^\d+、(.*)$", s)
+        out.append(m.group(1) if m else s)
+    return out
+
+
+def _join_numbered(items: list[str]) -> str:
+    return "\n".join(f"{i}、{s}" for i, s in enumerate(items, 1))
+
+
+def _leading_states(expect: str) -> int:
+    k = 0
+    for ln in str(expect or "").split("\n"):
+        s = ln.strip()
+        if not s:
+            continue
+        if _STATE_SENT.match(s):
+            k += 1
+        else:
+            break
+    return k
+
+
+def _move_setup(case: dict, k: int) -> str | None:
+    steps = _split_numbered(case.get("测试步骤"))
+    exps = _split_numbered(case.get("预期结果"))
+    if not (0 < k < len(steps) and k < len(exps) and len(steps) == len(exps)):
+        return None
+    pre = str(case.get("前置条件") or "").rstrip()
+    nums = [int(x) for x in re.findall(r"^\s*(\d+)[.、]", pre, re.M)] or [0]
+    setup = "；".join(steps[:k])
+    case["前置条件"] = pre + f"\n{max(nums) + 1}. 已按以下操作进入待测状态：{setup}"
+    case["测试步骤"] = _join_numbered(steps[k:])
+    case["预期结果"] = _join_numbered(exps[k:])
+    return f"前置状态 {k} 组移入前置条件：{setup[:60]}"
+
+
+def fix_general_wording(cases: list[dict]) -> list[str]:
+    """三类通用正文硬伤：拼接重复 / 前置状态错位 / 步骤预期 N:1。"""
+    out: list[str] = []
+    for c in cases:
+        no = str(c.get("用例编号") or "")
+        for col in _TEXT_COLS:
+            raw = str(c.get(col) or "")
+            if _DUP_CTRL.search(raw):
+                fixed = _DUP_CTRL.sub(r"\1", raw)
+                c[col] = fixed
+                out.append(f"{no} 拼接重复：{col} {raw[:40]} → {fixed[:40]}")
+        title = str(c.get("用例标题") or "")
+        if any(m in title for m in _RESULT_ONLY):
+            k = _leading_states(c.get("预期结果"))
+            if k:
+                msg = _move_setup(c, k)
+                if msg:
+                    out.append(f"{no} @{title[:22]}：{msg}")
+        steps = _split_numbered(c.get("测试步骤"))
+        exps = _split_numbered(c.get("预期结果"))
+        if len(exps) == 1 and len(steps) > 1:
+            c["测试步骤"] = _join_numbered(["；".join(steps)])
+            out.append(f"{no} 步骤↔预期 {len(steps)}:1 → 1:1（原文合并，不新增断言）")
+    return out
+
+
+def apply_patches(cases: list[dict], patches: list[dict]) -> list[str]:
+    """项目适配补丁：按「用例编号 + 字段 + 原文→新文」执行，代码零项目词。"""
+    out: list[str] = []
+    for p in patches or []:
+        no, field = str(p.get("case_id") or ""), str(p.get("field") or "")
+        old, new = str(p.get("from") or ""), str(p.get("to") or "")
+        if not (no and field and old):
+            continue
+        for c in cases:
+            if str(c.get("用例编号") or "") != no:
+                continue
+            cur = str(c.get(field) or "")
+            if old in cur:
+                c[field] = cur.replace(old, new)
+                out.append(f"{no} 项目适配补丁：{field} {old} → {new}")
+    return out
+
+
 __all__ = ["prompt_cases", "fix_preconditions", "fix_empty_template",
            "rewrite_notes", "merge_duplicate_pending", "redact_env_secrets",
-           "PROMPT_RE"]
+           "fix_general_wording", "apply_patches", "PROMPT_RE"]

@@ -1,0 +1,31 @@
+# 交付链换域验收（2026-11-06 17:5x）
+# 两个域跑同一条通用管线：真实存量项目（无 PRD/无流程）+ 现场合成新项目（带 PRD 页名）
+# 命令：env -u PYTHONPATH .venv/Scripts/python.exe scripts/verify_delivery_generality.py
+# --- stdout ---
+[generality] 产物目录 C:\Users\hoperun\AppData\Local\Temp\v32-generality-bum4m7w_
+
+=== 域 多式联运可视化项目 ===
+[cli] exit=0 / [deliver] 交付 多式联运可视化项目-v32.xlsx：92 条 / 2 组 / 待澄清 11 问
+  PASS  通用入口跑通  exit=0
+  PASS  7 页形态  ['文档信息', '用例明细', '核心流程', '需求追溯表', '用例评审表', '待澄清清单', '通用覆盖矩阵自检']
+  PASS  双列编号合法且唯一  92 条 / 匹配 92 / 唯一 92
+  PASS  页间追溯 15/15 + 硬校验 5/5  [trace] SUMMARY 15/15 PASS；硬校验 1~5 = 5/5
+  PASS  §5 四个数全 0  ①F-码非functional=0 ②未登记=0 ③含提示未挂=0 ④重复问=0
+  PASS  step6 P0 = 0  P0=0 / exit=2
+  PASS  无跨域项目词污染  检查 演示项目乙、商用大数据
+  PASS  缺输入如实登记（页面/PRD）  清单 11 问
+
+=== 域 演示项目乙 ===
+[cli] exit=0 / [deliver] 交付 演示项目乙-v32.xlsx：15 条 / 3 组 / 待澄清 4 问
+  PASS  通用入口跑通  exit=0
+  PASS  7 页形态  ['文档信息', '用例明细', '核心流程', '需求追溯表', '用例评审表', '待澄清清单', '通用覆盖矩阵自检']
+  PASS  双列编号合法且唯一  15 条 / 匹配 15 / 唯一 15
+  PASS  页间追溯 15/15 + 硬校验 5/5  [trace] SUMMARY 15/15 PASS；硬校验 1~5 = 5/5
+  PASS  §5 四个数全 0  ①F-码非functional=0 ②未登记=0 ③含提示未挂=0 ④重复问=0
+  PASS  step6 P0 = 0  P0=0 / exit=2
+  PASS  无跨域项目词污染  检查 多式联运可视化项目、商用大数据
+  PASS  每个模块取自己的 PRD 页名  模块丙→模块丙页面、模块乙→模块乙页面、模块甲→模块甲页面
+
+[generality] SUMMARY 16/16 PASS；域数 2；失败 []
+# --- echo $? ---
+0

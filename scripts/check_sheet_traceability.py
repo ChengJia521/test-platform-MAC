@@ -136,7 +136,9 @@ def main() -> int:
     spans = _col(wb, "需求追溯表", "用例编号范围")
     found: dict[str, tuple[str, str]] = {}
     for s in spans:
-        m = re.match(r"([A-Z]+)-(\d{3})(?:~([A-Z]+)-(\d{3}))?$", s.strip())
+        # 模块码允许含数字（自动派生时可能出现），判据本身不认具体项目码表。
+        m = re.match(r"([A-Z][A-Z0-9]*)-(\d{3})"
+                     r"(?:~([A-Z][A-Z0-9]*)-(\d{3}))?$", s.strip())
         if m:
             found[m.group(1)] = (f"{m.group(1)}-{m.group(2)}",
                                 f"{m.group(1)}-{m.group(4) or m.group(2)}")

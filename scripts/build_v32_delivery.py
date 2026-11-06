@@ -1,21 +1,18 @@
 # -*- coding: utf-8 -*-
-"""按 mac 判 `fd6ceba` 的 8 项整改，在已定版跑批稿上重建 V3.2 交付稿。
+"""已交付项目的**适配层**：项目参数与存量补丁全在配置 json，本文件零业务词。
 
-确定性、不调模型：以 `cases-商用大数据-20261106-main.xlsx` 为唯一基线。
-① 清正文硬伤（逐条留痕） ② 缺文案归成一条 T-xx 追问并回写正文引用
-③ 编号换 §2 前缀体系、备注留平台号 ④ 用生成链路同一套代码重建全部附加页。
-用例正文不重写，避免把模型噪声当整改。
-
-「前置状态堆进预期」只治**结果导向的异常用例**（会话过期/接口超时/接口报错）：
-把开头那段状态句与它对应的步骤一起搬进前置条件，步骤与预期同步截短并重新
-连编——保住「步骤↔预期一一对应」。正向/边界用例里同形态的句子是逐步骤断言，
-不是前置状态，一律不动（否则把能判定的断言删没了）。
+通用入口是 `scripts/deliver_v32.py`——新项目只换参数，不复制脚本改路径。
+本文件保留「针对某一稿做过的存量硬伤修复」的调用顺序，属于项目针对性优化；
+按 2026-11-06 定下的原则隔离在适配层，不回流污染通用链路。
 
 用法：
     env -u PYTHONPATH .venv/Scripts/python.exe scripts/build_v32_delivery.py
+    ... scripts/build_v32_delivery.py --out .tmp/rebuild.xlsx  # 不覆盖已交付稿
 """
 from __future__ import annotations
 
+import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -29,15 +26,27 @@ from core.agents.case_agent import (delivery_fixes as fixes,  # noqa: E402
                                    delivery_slim as slim, sheets,
                                    sheets_v32_delivery as dv, spec_io)
 
-SRC = BASE / "docs/collab/samples/cases-商用大数据-20261106-main.xlsx"
-OUT = BASE / "docs/collab/samples/cases-商用大数据-20261106-v32.xlsx"
-REQ = BASE / "data/tmp/req_dual.md"
-MAP = BASE / "docs/collab/samples/v32-delivery-map-商用大数据-20261106.json"
-# 环境档案含内网入口地址与明文口令、且 data/ 被 gitignore 不入库；交付稿要推
-# 公开仓库，不能写真值，也不编一个不存在的环境名/版本号。只写有出处的口径。
-ENV_TEXT = ("测试环境（入口地址与执行账号见项目环境档案 "
-            "config/env_profile.json，不随交付稿公开）；"
-            "需求版本 1106-main2（依据 req_dual.md）")
+# 项目差异只落在数据文件里；通配查找，代码里不出现项目名。
+_CFG_HITS = sorted((BASE / "docs/collab/samples").glob("v32-project-config-*.json"))
+if not _CFG_HITS:
+    raise SystemExit("缺少项目适配配置 v32-project-config-*.json")
+_CONF = json.loads(_CFG_HITS[0].read_text(encoding="utf-8"))
+
+
+def _path(key: str) -> Path:
+    p = Path(_CONF[key])
+    return p if p.is_absolute() else BASE / p
+
+
+SRC, OUT, REQ, MAP = (_path(k) for k in ("input", "out", "prd", "map"))
+ENV_TEXT = str(_CONF.get("env_note") or "")
+PROJECT = str(_CONF.get("project") or "")
+PRODUCT = str(_CONF.get("product") or "")
+VERSION = str(_CONF.get("version") or "")
+MODEL = str(_CONF.get("model") or "")
+KB = list(_CONF.get("kb_summary") or [])
+PATCHES = list(_CONF.get("patches") or [])
+RAG = int(_CONF.get("rag_hits") or 0)
 
 # 开头连续出现的「操作前状态」句：页面默认选中 / tab 选中态 / 字段取值。
 # 只认语言句式，控件名用通配，业务词不进正则。
@@ -99,7 +108,14 @@ def _move_setup(case: dict, k: int) -> str | None:
     return f"前置状态 {k} 组移入前置条件：{setup[:60]}"
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    global OUT
+    ap = argparse.ArgumentParser(description="项目适配层：重建 V3.2 交付稿")
+    ap.add_argument("--out", default="", help="输出路径（缺省用配置里的值）")
+    a = ap.parse_args(argv)
+    if a.out:
+        p = Path(a.out)
+        OUT = p if p.is_absolute() else BASE / p
     req = REQ.read_text(encoding="utf-8")
     wb = openpyxl.load_workbook(SRC)
     cell_of: dict[str, dict[str, object]] = {}
@@ -135,13 +151,7 @@ def main() -> int:
                 msg = _move_setup(c, k)
                 if msg:
                     evidence.append(f"{no} @{title[:24]}：{msg}")
-        # 2c 模块串台：落在历史轨迹 sheet，标题却写「未登录访问车辆查询」
-        if no == "UI-027" and c.get("模块") != "车辆查询":
-            old = str(c.get("用例标题") or "")
-            fixed = old.replace("未登录访问车辆查询", "未登录访问车辆历史轨迹查询")
-            if fixed != old:
-                c["用例标题"] = fixed
-                evidence.append(f"UI-027 模块串台：{old} → {fixed}")
+        # 2c 项目专有的单条补丁由配置数据提供（循环后统一执行），代码不认项目词
         # 2d 步骤↔预期：只有 1 句预期却写了 N 步时，把 N 步合成 1 步。
         # 只拼接原文、不加任何断言，避免为了对齐而编一句 PRD 没写的预期。
         steps = _split_numbered(c.get("测试步骤"))
@@ -149,6 +159,8 @@ def main() -> int:
         if len(exps) == 1 and len(steps) > 1:
             c["测试步骤"] = _join_numbered(["；".join(steps)])
             evidence.append(f"{no} 步骤↔预期 {len(steps)}:1 → 1:1（原文合并，不新增断言）")
+
+    evidence += fixes.apply_patches(list(by_no.values()), PATCHES)
 
     # 2e 预期里被吃掉的模板词：从核心流程页同一步的原文取回，不自己造词。
     # main 基线稿就缺这一句，不是 7 页转换/ Markdown 导出环节丢的（见 win-side）。
@@ -196,8 +208,7 @@ def main() -> int:
                     cell[2].value = c.get(k) or ""
 
     # --- 5. 编号注册：F-xx 按流程配置认领同名用例，T-xx 只给待澄清清单 ---
-    project = "商用大数据"
-    ids = dv.assign_v32_ids(cases, project)
+    ids = dv.assign_v32_ids(cases, PROJECT)
 
     # --- 6. 删旧附加页，用同一套生成链路代码重建（内部会链到 build_all） ---
     for name in list(wb.sheetnames):
@@ -209,17 +220,11 @@ def main() -> int:
         groups.setdefault(c["模块"], []).append(c)
         module_ids.setdefault(c["模块"], []).append(str(c.get("V32_ID") or ""))
     meta = {
-        "id_style": "v32", "project": project, "product": "车船物流可视化查询平台",
+        "id_style": "v32", "project": PROJECT, "product": PRODUCT,
         "requirement": req, "source_doc": REQ.name,
-        "version": "1106-main2 / V3.2 交付整改", "model": "ygxnhzy:deepseek-chat",
-        "rag_hits": 6, "module_ids": module_ids,
-        "kb_summary": [
-            {"kind": "用例库", "title": "命中 6 条全绿用例做写法参考（最高相关度 0.435）",
-             "source": "项目用例库"},
-            {"kind": "环境档案", "title": "1 个角色 / 0 项数据 / 0 个依赖",
-             "source": "config/env_profile.json"},
-        ],
-        "pending_items": extra,
+        "version": VERSION, "model": MODEL,
+        "rag_hits": RAG, "module_ids": module_ids,
+        "kb_summary": KB, "pending_items": extra,
     }
     sheets.write_extra_sheets(wb, groups, cases, meta, pending)
 

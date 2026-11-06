@@ -1,0 +1,236 @@
+# -*- coding: utf-8 -*-
+"""V3.2 七页交付的通用管线：任何项目走同一条链，不在代码里认项目。
+
+输入只要两样：一份标准 10 列用例稿 + 一段 PRD 原文（可空，空则如实登记缺输入）。
+流程：写 v32 中间稿 → 通用正文修复 → 重建附加页 → 双列编号 → 7 页转换 →
+Markdown 稿 → 页间追溯自检 → Step 6 校验。项目差异全在 cfg / 参数 / 适配补丁里。
+
+不编造原则：PRD 没有页面名就用用例稿模块名（有出处）并登记 T-xx；没有核心
+流程清单就删掉占位行、登记 T-xx，绝不按模块名臆造流程分段。
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import openpyxl
+
+BASE = Path(__file__).resolve().parents[3]
+PROMPT_QUESTION = (
+    "【待确认】以下检查点涉及的页面提示文案 PRD 未定义、页面侦察快照未采集到，"
+    "请逐条给出可判定的文案原文（含成功/失败/无数据/校验拦截四类）")
+DEFAULT_ENV = ("测试环境（入口地址与执行账号见项目环境档案，不随交付稿公开）；"
+               "需求版本见文档信息")
+
+
+def _cell_index(wb) -> dict[str, list[tuple[object, str]]]:
+    """按用例编号建立 cell 映射，正文修完同步回工作簿（编号列不动）。"""
+    out: dict[str, list[tuple[object, str]]] = {}
+    for ws in wb.worksheets:
+        if str(ws.cell(1, 1).value or "").strip() != "用例编号":
+            continue
+        head = [str(ws.cell(1, c).value or "").strip()
+                for c in range(1, ws.max_column + 1)]
+        for r in range(2, ws.max_row + 1):
+            no = str(ws.cell(r, 1).value or "")
+            if no:
+                out[no] = [(ws.cell(r, i + 1), h) for i, h in enumerate(head)]
+    return out
+
+
+def _write_back(wb, cases, idx) -> int:
+    n = 0
+    for c in cases:
+        for cell, h in idx.get(str(c.get("用例编号") or ""), []):
+            if h != "用例编号" and h in c:
+                cell.value = c.get(h) or ""
+                n += 1
+    return n
+
+
+def _flow_text(wb) -> str:
+    if "核心流程" not in wb.sheetnames:
+        return ""
+    ws = wb["核心流程"]
+    return "\n".join(str(ws.cell(r, 4).value or "")
+                     for r in range(2, ws.max_row + 1))
+
+
+def _drop_placeholder_flow(wb) -> int:
+    """没配流程清单时，删掉那行「—」占位（留着会让自检判幽灵流程）。"""
+    if "核心流程" not in wb.sheetnames:
+        return 0
+    ws = wb["核心流程"]
+    n = 0
+    for r in range(ws.max_row, 1, -1):
+        if str(ws.cell(r, 1).value or "").strip() == "—":
+            ws.delete_rows(r)
+            n += 1
+    return n
+
+
+def _matrix_by_cases(wb, cases) -> int:
+    """矩阵状态按「本批到底有没有检查点」判，不依赖 PRD 关键词是否命中。
+
+    原来 PRD 未提及但有检查点会写成「不触发」——对没传 PRD 的项目会把真实
+    覆盖抹掉。这里把这类行改回「已覆盖」，备注由 7 页转换器按人读编号重算。
+    """
+    from core.agents.case_agent import sheets_v32 as v32
+    if "通用覆盖矩阵" not in wb.sheetnames:
+        return 0
+    ws, n = wb["通用覆盖矩阵"], 0
+    dims = {code: kws for code, _name, kws in v32._MATRIX_DIMS}
+    for r in range(2, ws.max_row + 1):
+        letter = str(ws.cell(r, 1).value or "").split()[0]
+        if str(ws.cell(r, 3).value or "").startswith("已覆盖"):
+            continue
+        kws = dims.get(letter)
+        if letter == "I":
+            kws = v32._NFR_KWS
+        if not kws or not any(v32._hit(v32._blob(c), kws) for c in cases):
+            continue
+        ws.cell(r, 2, "是")
+        ws.cell(r, 3, "已覆盖")
+        ws.cell(r, 4, "依据：本批检查点（按实际用例覆盖重算）")
+        n += 1
+    return n
+
+
+def _title_of(out_xlsx: Path, project: str) -> str:
+    wb = openpyxl.load_workbook(out_xlsx, data_only=True)
+    ws = wb["文档信息"]
+    for r in range(2, ws.max_row + 1):
+        m = re.search(r"项目：([^）)]+)", str(ws.cell(r, 2).value or ""))
+        if m:
+            return m.group(1).strip()
+    return project
+
+
+def _call(py: str, args: list[str], root: Path) -> tuple[int, str]:
+    p = subprocess.run([py] + [str(a) for a in args], capture_output=True,
+                       text=True, cwd=str(root), encoding="utf-8",
+                       errors="replace")
+    return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+
+def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
+        project: str, prd_text: str = "", product: str = "", version: str = "",
+        model: str = "", source_doc: str = "", env_note: str = "",
+        patches: list[dict] | None = None, gaps: list[dict] | None = None,
+        md_path: str | Path | None = None, map_path: str | Path | None = None,
+        do_md: bool = True, do_check: bool = True,
+        do_validator: bool = True, keep_mid: bool = False) -> dict:
+    """跑完整条交付链，返回可复算报告。失败不静默：异常直接抛给调用方。"""
+    from core.agents.case_agent import (delivery_fixes as fixes,
+                                        delivery_map as dmap,
+                                        delivery_slim as slim, sheets,
+                                        sheets_v32_delivery as dv, spec_io)
+    src, out = Path(input_path).resolve(), Path(out_path).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    md = Path(md_path).resolve() if md_path else out.with_suffix(".md")
+    mapf = Path(map_path).resolve() if map_path else out.with_name(
+        out.stem.replace("-v32", "") + "-map.json")
+    dmap.save(cfg, mapf)
+    root = BASE
+    tmp = Path(tempfile.mkdtemp(prefix="v32-mid-"))
+    mid = tmp / (src.stem + "-mid.xlsx")
+    py = sys.executable
+    evidence: list[str] = []
+
+    # 1) 写 v32 中间稿：编号、附加页、前置四要素都走生产链路同一套代码
+    cases0 = spec_io.read_workbook(str(src))
+    meta = {"id_style": "v32", "project": project,
+            "product": product or cfg.get("product") or project,
+            "requirement": prd_text, "source_doc": source_doc or src.name,
+            "version": version or "未标注", "model": model or "未登记",
+            "rag_hits": 0}
+    spec_io.write_workbook(cases0, str(mid), "ui", meta=meta)
+    wb = openpyxl.load_workbook(mid)
+    cases = spec_io.read_workbook(str(mid))
+    idx = _cell_index(wb)
+
+    # 2) 通用正文修复（顺序有讲究：前置四要素由写盘补，必须在写盘之后清）
+    evidence += fixes.redact_env_secrets(cases)
+    evidence += fixes.fix_general_wording(cases)
+    evidence += fixes.fix_empty_template(cases, _flow_text(wb))
+    evidence += fixes.fix_preconditions(cases, env_note or DEFAULT_ENV)
+    evidence += fixes.apply_patches(cases, patches)
+
+    # 3) 待澄清：文案追问 + 缺输入登记 + 三类确定性缺口，合并重复后回写备注
+    placeholders = [c for c in cases
+                    if "以实测为准" in str(c.get("备注") or "")
+                    or fixes.PROMPT_RE.search(str(c.get("预期结果") or ""))]
+    extra: list[dict] = []
+    if placeholders:
+        extra.append({"question": PROMPT_QUESTION,
+                      "ref": "、".join(str(c.get("用例编号") or "")
+                                      for c in placeholders)})
+    extra += list(gaps or [])
+    for fn in (spec_io._dim_pending, spec_io._fact_pending,
+               spec_io._method_pending):
+        try:
+            extra += fn(cases, prd_text) or []
+        except Exception as e:  # noqa: BLE001  无 PRD 时该层可跳过，但要留痕
+            evidence.append(f"{fn.__name__} 跳过：{type(e).__name__}: {e}")
+    pending = sheets.collect_pending(cases, extra)
+    pending, _dup, pairs = fixes.merge_duplicate_pending(pending, cases)
+    text_tid = next((str(it.get("id") or "") for it in pending
+                     if "提示文案" in str(it.get("question") or "")), "")
+    added = fixes.rewrite_notes(cases, text_tid)
+    evidence.append(f"文案追问 {text_tid}：备注补挂 {added} 条；重复问合并 "
+                    + "、".join(f"{a}→{b}" for a, b in pairs))
+    _write_back(wb, cases, idx)
+
+    # 4) 用同一套生成链路重建附加页（清单/矩阵/菜单/文档信息引用同一批 T-xx）
+    groups: dict[str, list[dict]] = {}
+    module_ids: dict[str, list[str]] = {}
+    ids = dv.assign_v32_ids(cases, project)
+    for c in cases:
+        m = str(c.get("模块") or "")
+        groups.setdefault(m, []).append(c)
+        module_ids.setdefault(m, []).append(str(c.get("V32_ID") or ""))
+    meta.update({"module_ids": module_ids, "pending_items": extra,
+                 "kb_summary": []})
+    for name in list(wb.sheetnames):
+        if name in sheets.EXTRA_SHEETS:
+            del wb[name]
+    sheets.write_extra_sheets(wb, groups, cases, meta, pending)
+
+    # 5) 输入缺失如实登记后的收尾：删伪流程、矩阵按实际用例覆盖重算、换双列号
+    flows = dv.flow_list(project)
+    if not flows:
+        evidence.append(f"核心流程清单未提供：删除占位行 {_drop_placeholder_flow(wb)} 行")
+    evidence.append(f"矩阵按实际用例覆盖重算 {_matrix_by_cases(wb, cases)} 行")
+    dv.apply_ids_to_workbook(wb, ids)
+
+    # 6) 7 页稿 + Markdown + 两份可复算校验
+    wb7, rows, _links, bymod = slim.convert(wb, cfg)
+    wb7.save(out)
+    rc: dict[str, object] = {}
+    if do_md:
+        code, text = _call(py, [root / "scripts/export_v32_markdown.py",
+                                "--src", out, "--out", md,
+                                "--title", _title_of(out, project)], root)
+        rc["export"] = code
+        rc["export_tail"] = text.strip().splitlines()[-2:]
+    if do_check:
+        code, text = _call(py, [root / "scripts/check_sheet_traceability.py",
+                                out, mapf], root)
+        rc["trace"] = code
+        rc["trace_tail"] = [x for x in text.strip().splitlines()
+                            if "SUMMARY" in x or "四个数" in x]
+    if do_validator and md.exists():
+        code, text = _call(py, [root / "data/standards/v32_export/scripts"
+                                "/step6_validator.py", md], root)
+        rc["validator"] = code
+        rc["validator_tail"] = text.strip().splitlines()[-6:]
+    if not keep_mid:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return {"out": str(out), "md": str(md), "map": str(mapf),
+            "cases": len(rows), "modules": {k: len(v) for k, v in bymod.items()},
+            "pending": wb7["待澄清清单"].max_row - 1,
+            "evidence": evidence, "checks": rc, "mid": str(mid)}
