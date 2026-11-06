@@ -25,11 +25,13 @@ import openpyxl
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE))
 
-from core.agents.case_agent import sheets, sheets_v32_delivery as dv, spec_io  # noqa: E402
+from core.agents.case_agent import (delivery_slim as slim, sheets,  # noqa: E402
+                                   sheets_v32_delivery as dv, spec_io)
 
 SRC = BASE / "docs/collab/samples/cases-商用大数据-20261106-main.xlsx"
 OUT = BASE / "docs/collab/samples/cases-商用大数据-20261106-v32.xlsx"
 REQ = BASE / "data/tmp/req_dual.md"
+MAP = BASE / "docs/collab/samples/v32-delivery-map-商用大数据-20261106.json"
 
 # 开头连续出现的「操作前状态」句：页面默认选中 / tab 选中态 / 字段取值。
 # 只认语言句式，控件名用通配，业务词不进正则。
@@ -217,22 +219,30 @@ def main() -> int:
             ref["前置条件"][2].value = c["前置条件"]
         evidence.append(f"{old} 前置条件菜单名占位 → 见 {tid}")
 
-    # --- 7. 模块 sheet 第 1 列换 V3.2 号，备注留平台号 ---
+    # --- 7. 中间稿第 1 列换 V3.2 号，备注留平台号（convert 要读这一列） ---
     changed = dv.apply_ids_to_workbook(wb, ids)
-    wb.save(OUT)
 
-    # --- 8. 打证据 ---
+    # --- 8. 压成 7 页交付稿：人读编号第一列 / V3.2 码最后一列 ---
+    cfg = slim.load_map(MAP)
+    out_wb, srows, links, by_module = slim.convert(wb, cfg)
+    out_wb.save(OUT)
+
+    # --- 9. 打证据 ---
     pat = re.compile(r"[FLDCUXVPNRT ]-\d{2,}")
-    all_ids = [str(wb[s].cell(r, 1).value or "") for s in wb.sheetnames
-               if str(wb[s].cell(1, 1).value or "").strip() == "用例编号"
-               for r in range(2, wb[s].max_row + 1)]
-    hit = sum(bool(pat.fullmatch(x)) for x in all_ids)
-    flow_ids = [str(wb["核心流程"].cell(r, 1).value or "")
-                for r in range(2, wb["核心流程"].max_row + 1)]
+    wd = out_wb["用例明细"]
+    head = [str(wd.cell(1, c).value or "") for c in range(1, wd.max_column + 1)]
+    human = [str(wd.cell(r, 1).value or "") for r in range(2, wd.max_row + 1)]
+    vids = [str(wd.cell(r, head.index("V3.2码") + 1).value or "")
+            for r in range(2, wd.max_row + 1)]
+    hit = sum(bool(pat.fullmatch(x)) for x in vids)
+    flow_ids = [str(out_wb["核心流程"].cell(r, 1).value or "")
+                for r in range(2, out_wb["核心流程"].max_row + 1)]
     print(f"[build] 基线 {SRC.name} → {OUT.name}")
-    print(f"[build] 用例 {len(cases)} 条 / {len(groups)} 模块 / sheet {len(wb.sheetnames)} 个")
-    print(f"[build] sheet: {wb.sheetnames}")
-    print(f"[build] 编号换号 {changed} 行；CASE_ID_PATTERN 全量匹配 {hit}/{len(all_ids)}")
+    print(f"[build] 用例 {len(srows)} 条 / {len(by_module)} 模块 / sheet {len(out_wb.sheetnames)} 个")
+    print(f"[build] sheet: {out_wb.sheetnames}")
+    print(f"[build] 中间稿换号 {changed} 行；末列 V3.2 码 CASE_ID_PATTERN 匹配 {hit}/{len(vids)}")
+    print(f"[build] 人读编号首末 {human[0]} … {human[-1]}；模块码 "
+          + "、".join(f"{m}:{v[0].rsplit('-',1)[0]}" for m, v in by_module.items()))
     print(f"[build] 核心流程 F-xx: {flow_ids}")
     print(f"[build] 待澄清清单 {len(pending)} 问；缺文案合并成 1 问 {text_tid}，覆盖 {len(placeholders)} 条用例")
     print(f"[build] 正文硬伤修复 {len(evidence)} 处：")

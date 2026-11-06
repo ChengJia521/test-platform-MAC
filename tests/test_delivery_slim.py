@@ -1,0 +1,144 @@
+# -*- coding: utf-8 -*-
+"""七页交付稿转换器的契约单测：双列编号 / 7 页 / 页间追溯闭合。
+
+全部用合成数据，不依赖 samples 里的交付稿；业务词不进代码。
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import openpyxl
+import pytest
+
+from core.agents.case_agent import delivery_slim as slim
+
+BASE = Path(__file__).resolve().parents[1]
+COLS = ("用例编号", "用例标题", "前置条件", "测试步骤", "预期结果",
+        "优先级", "备注", "页面菜单", "测试结果", "截图")
+CFG = {
+    "product": "产品",
+    "requirement": "req.md",
+    "modules": {
+        "模块甲": {"code": "MA", "page": "页面甲"},
+        "模块乙": {"code": "MB", "page": "页面乙"},
+    },
+    "无独立章节的模块": {
+        "模块乙": {"label": "改动段 · 页乙", "note": "PRD 未给独立章节号"},
+    },
+}
+
+
+def _sheet(wb, name, head, rows):
+    ws = wb.create_sheet(name)
+    for c, h in enumerate(head, 1):
+        ws.cell(1, c, h)
+    for r, row in enumerate(rows, 2):
+        for c, v in enumerate(row, 1):
+            ws.cell(r, c, v)
+    return ws
+
+
+def _src() -> openpyxl.Workbook:
+    """平台侧 20 页稿的最小切片：2 个模块 sheet + 6 张附加页。"""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for mod, ids in (("模块甲", ("F-01", "L-01")),
+                     ("模块乙", ("F-02", "L-02"))):
+        rows = []
+        for i, vid in enumerate(ids, 1):
+            rows.append([vid, f"【正向】查询条件组合{i}", "1. 已登录", "1、点击查询",
+                         "1、列表展示结果", "P1", f"见 T-01；平台编号：UI-00{i}",
+                         mod, "", ""])
+        _sheet(wb, mod, COLS, rows)
+    _sheet(wb, "核心流程",
+           ("流程编号", "名称", "所属模块", "步骤树（操作 → 预期）"),
+           [["F-01", "主流程甲", "模块甲", "1. 进入 → 展示列表"],
+            ["F-02", "主流程乙", "模块乙", "1. 进入 → 展示列表"]])
+    _sheet(wb, "需求追溯表", ("需求段落/标题", "用例编号范围", "覆盖说明"),
+           [["3.1 模块甲", "F-01 ~ L-01（2 条）",
+             "映射到模块「模块甲」，2 条检查点"]])
+    _sheet(wb, "待澄清清单", ("编号", "待确认问题", "关联用例"),
+           [["T-01", "【口径】组合条件是与还是或", "UI-001、UI-002"],
+            ["T-02", "【待确认】页面名缺出处", "页面菜单层级 · 模块乙"]])
+    _sheet(wb, "通用覆盖矩阵", ("维度", "本技能是否触发", "已覆盖/待澄清", "备注"),
+           [["B 列表与查询", "是", "已覆盖", "依据：本批检查点 F-01 等 2 条"],
+            ["H 接口契约", "否", "不触发", "依据：未提供 OpenAPI 定义"]])
+    _sheet(wb, "文档信息", ("项目", "内容"),
+           [["结构说明", "旧口径"], ["待澄清汇总", "2 问"], ["生成版本", "旧版本"]])
+    _sheet(wb, "知识库检索摘要", ("类型", "摘要", "来源"),
+           [["用例库", "命中 0 条", "项目用例库"]])
+    return wb
+
+
+def test_convert_yields_seven_sheets_with_two_id_columns():
+    wb, rows, links, by_mod = slim.convert(_src(), CFG)
+    assert set(wb.sheetnames) == set(slim.SHEET_NAMES)
+    assert len(wb.sheetnames) == 7
+    head = [wb["用例明细"].cell(1, c).value for c in range(1, 16)]
+    assert head[0] == "用例编号" and head[-1] == "V3.2码"
+    assert [r["用例编号"] for r in rows] == ["MA-001", "MA-002",
+                                             "MB-001", "MB-002"]
+    assert [r["V3.2码"] for r in rows] == ["F-01", "L-01", "F-02", "L-02"]
+    assert set(links) == {"T-01", "T-02"}
+    assert set(by_mod) == {"模块甲", "模块乙"}
+
+
+def test_traceability_links_are_bidirectional():
+    wb, rows, links, _ = slim.convert(_src(), CFG)
+    ids = {r["用例编号"] for r in rows}
+    detail = {r[0]: r[10] for r in slim._read_table(wb, "用例明细")}
+    pend = slim._read_table(wb, "待澄清清单")
+    assert all(x in ids for t, _q, ref in pend for x in ref.split("、"))
+    for cid, raw in detail.items():
+        for tid in (t for t in raw.split("、") if t):
+            assert tid in links and cid in links[tid]
+    assert wb["用例明细"].cell(2, 10).value == "F-01"
+    assert wb["用例明细"].cell(3, 10).value in (None, "")
+
+
+def test_paths_are_three_level_and_have_no_placeholder():
+    wb, _, _, _ = slim.convert(_src(), CFG)
+    for row in slim._read_table(wb, "用例明细"):
+        assert row[3].count(" > ") == 2
+        assert "待补" not in row[3] and "待澄清" not in row[3]
+    for row in slim._read_table(wb, "用例评审表"):
+        assert row[1].count(" > ") == 2
+    assert len(slim._read_table(wb, "用例评审表")) == 4
+
+
+def test_missing_module_code_fails_loudly():
+    cfg = dict(CFG)
+    cfg["modules"] = {"模块甲": {"code": "MA", "page": "页面甲"},
+                      "模块乙": {"page": "页面乙"}}   # 页面路径在、模块码缺
+    with pytest.raises(ValueError, match="模块码"):
+        slim.convert(_src(), cfg)
+
+
+def test_read_workbook_takes_module_from_column_not_sheet_name(tmp_path):
+    from core.agents.case_agent import spec_io
+
+    wb, _, _, _ = slim.convert(_src(), CFG)
+    xlsx = tmp_path / "slim.xlsx"
+    wb.save(xlsx)
+    cases = spec_io.read_workbook(str(xlsx))
+    assert len(cases) == 4
+    assert [c["模块"] for c in cases] == ["模块甲", "模块甲", "模块乙", "模块乙"]
+    assert [c["用例编号"] for c in cases] == ["MA-001", "MA-002",
+                                              "MB-001", "MB-002"]
+
+
+def test_check_script_reaches_eight_pass_on_synthetic_book(tmp_path):
+    wb, _, _, _ = slim.convert(_src(), CFG)
+    xlsx = tmp_path / "slim.xlsx"
+    cfg = tmp_path / "map.json"
+    wb.save(xlsx)
+    cfg.write_text(__import__("json").dumps(CFG, ensure_ascii=False),
+                   encoding="utf-8")
+    out = subprocess.run(
+        [sys.executable, "scripts/check_sheet_traceability.py",
+         str(xlsx), str(cfg)],
+        cwd=str(BASE), capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert "8/8 PASS" in out.stdout and "硬校验 1~5 = 5/5" in out.stdout

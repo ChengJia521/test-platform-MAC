@@ -1,0 +1,189 @@
+# -*- coding: utf-8 -*-
+"""V3.2 七页交付稿的页间追溯自检（只读，不改稿）。
+
+mac 15:25 评审 §3 要的 5 条硬校验，外加列序 / 编号 / 汇总一致性 3 条。
+每条打印 PASS/FAIL + 可复核数字，任一 FAIL 退出码 1。
+
+用法：
+    env -u PYTHONPATH .venv/Scripts/python.exe scripts/check_sheet_traceability.py
+    env -u PYTHONPATH .venv/Scripts/python.exe scripts/check_sheet_traceability.py <xlsx> <map.json>
+"""
+from __future__ import annotations
+
+import re
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+import openpyxl
+
+BASE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BASE))
+
+from core.agents.case_agent import delivery_slim as slim  # noqa: E402
+
+XLSX = BASE / "docs/collab/samples/cases-商用大数据-20261106-v32.xlsx"
+MAP = BASE / "docs/collab/samples/v32-delivery-map-商用大数据-20261106.json"
+V32 = re.compile(r"[FLDCUXVPNRT ]-\d{2,}")
+TID = re.compile(r"T-\d{2}")
+SPLIT = re.compile(r"[、,，;；\s]+")
+
+
+def _rows(wb, name: str) -> list[list[str]]:
+    ws = wb[name]
+    return [[str(ws.cell(r, c).value or "") for c in range(1, ws.max_column + 1)]
+            for r in range(2, ws.max_row + 1)]
+
+
+def _col(wb, name: str, key: str) -> list[str]:
+    ws = wb[name]
+    head = [str(ws.cell(1, c).value or "").strip()
+            for c in range(1, ws.max_column + 1)]
+    j = head.index(key) + 1
+    return [str(ws.cell(r, j).value or "") for r in range(2, ws.max_row + 1)]
+
+
+def _parts(text: str) -> list[str]:
+    return [x for x in SPLIT.split(text.strip()) if x]
+
+
+def main() -> int:
+    xlsx = Path(sys.argv[1]) if len(sys.argv) > 1 else XLSX
+    cfg = slim.load_map(Path(sys.argv[2]) if len(sys.argv) > 2 else MAP)
+    wb = openpyxl.load_workbook(xlsx, data_only=True)
+    codes = sorted({v["code"] for v in cfg["modules"].values()},
+                   key=len, reverse=True)
+    human = re.compile(r"\b(" + "|".join(codes) + r")-\d{3}\b")
+    detail = _rows(wb, "用例明细")
+    head = [str(wb["用例明细"].cell(1, c).value or "").strip()
+            for c in range(1, wb["用例明细"].max_column + 1)]
+    idx = {h: i for i, h in enumerate(head)}
+    ids = [r[0] for r in detail]
+    idset = set(ids)
+    results: list[tuple[str, bool, str]] = []
+
+    def check(no: int, name: str, ok: bool, msg: str) -> None:
+        results.append((f"[{no}] {name}", ok, msg))
+
+    # 1. 明细编号集合 == 评审表编号集合
+    review_ids = _col(wb, "用例评审表", "编号")
+    a, b = idset - set(review_ids), set(review_ids) - idset
+    check(1, "明细↔评审表编号集合",
+          len(ids) == len(set(ids)) == len(review_ids) and not a and not b,
+          f"明细 {len(ids)} 条（唯一 {len(set(ids))}）/ 评审表 {len(review_ids)} 条；"
+          f"差集 明细-评审={sorted(a)[:3]} 评审-明细={sorted(b)[:3]}")
+
+    # 2. 关联流程 ⊆ 核心流程，且每条流程至少被引用一次
+    flows = _col(wb, "核心流程", "流程编号")
+    linked = [x for x in _col(wb, "用例明细", "关联流程") if x]
+    ghost = sorted(set(linked) - set(flows))
+    unused = [f for f in flows if f not in set(linked)]
+    check(2, "关联流程↔核心流程（无幽灵流程）",
+          not ghost and not unused,
+          f"流程 {len(flows)} 条 / 引用 {len(linked)} 次 / "
+          f"越界 {ghost} / 未被引用 {unused}")
+
+    # 3. 关联待澄清双向闭合
+    tids = _col(wb, "待澄清清单", "编号")
+    case_t = [t for x in _col(wb, "用例明细", "关联待澄清") for t in _parts(x)]
+    bad_t = sorted(set(case_t) - set(tids))
+    pend = _rows(wb, "待澄清清单")
+    back, empty = [], []
+    for tid, _q, ref in pend:
+        refs = _parts(ref)
+        if not refs:
+            empty.append(tid)
+        back += [x for x in refs if x not in idset]
+    check(3, "关联待澄清↔清单（双向闭合）",
+          not bad_t and not back and not empty,
+          f"清单 {len(tids)} 问 / 明细引用 {len(case_t)} 次 / "
+          f"明细引用了不存在的 T {bad_t} / 清单关联不到用例 {sorted(set(back))[:5]} / "
+          f"清单无关联 {empty}")
+
+    # 4. 模块码连续区间 ↔ 需求追溯表编号范围
+    by_mod: dict[str, list[str]] = defaultdict(list)
+    for row in detail:
+        by_mod[row[idx["模块"]]].append(row[0])
+    expect: dict[str, tuple[str, str]] = {}
+    cont_bad: list[str] = []
+    for m, group in by_mod.items():
+        code = cfg["modules"][m]["code"]
+        want = [f"{code}-{i:03d}" for i in range(1, len(group) + 1)]
+        expect[code] = (want[0], want[-1])
+        if group != want:
+            cont_bad.append(code)
+    spans = _col(wb, "需求追溯表", "用例编号范围")
+    found: dict[str, tuple[str, str]] = {}
+    for s in spans:
+        m = re.match(r"([A-Z]+)-(\d{3})(?:~([A-Z]+)-(\d{3}))?$", s.strip())
+        if m:
+            found[m.group(1)] = (f"{m.group(1)}-{m.group(2)}",
+                                f"{m.group(1)}-{m.group(4) or m.group(2)}")
+    diff = {k: (v, found.get(k)) for k, v in expect.items()
+            if found.get(k) != v}
+    check(4, "模块码区间↔追溯表编号范围",
+          len(found) == len(expect) and not diff and not cont_bad,
+          f"模块 {len(expect)} 组 / 追溯表范围 {len(found)} 组 / 不一致 {diff} / "
+          f"区间不连续 {cont_bad}")
+
+    # 5. 矩阵「已覆盖」行备注含真实用例编号
+    mat = _rows(wb, "通用覆盖矩阵自检")
+    bad_rows, covered = [], 0
+    for dim, _trig, status, note in mat:
+        if "已覆盖" not in status:
+            continue
+        covered += 1
+        hits = [m.group(0) for m in human.finditer(note)]
+        fake = sorted(set(hits) - idset)
+        if not hits or fake:
+            bad_rows.append((dim, len(hits), fake[:3]))
+    check(5, "矩阵「已覆盖」行有真实用例编号",
+          covered > 0 and not bad_rows,
+          f"已覆盖行 {covered}/{len(mat)}；每行备注命中真实编号数 "
+          + str([(d, len([m for m in human.finditer(n) if m.group(0) in idset]))
+                 for d, t, s, n in mat if "已覆盖" in s])
+          + f"；异常行 {bad_rows}")
+
+    # 6. 页集合 / 双列编号 / 机器码
+    vids = _col(wb, "用例明细", "V3.2码")
+    rvids = _col(wb, "用例评审表", "V3.2码")
+    ok6 = (set(wb.sheetnames) == set(slim.SHEET_NAMES)
+           and len(wb.sheetnames) == 7
+           and head[0] == "用例编号" and head[-1] == "V3.2码"
+           and len(vids) == sum(bool(V32.fullmatch(x)) for x in vids)
+           and len(set(vids)) == len(vids) and set(vids) == set(rvids))
+    check(6, "7 页 + 双列编号 + 机器码唯一", ok6,
+          f"sheet {wb.sheetnames}；列首={head[0]} 列尾={head[-1]}；"
+          f"V3.2码 {len(vids)} 个 / CASE_ID_PATTERN "
+          f"{sum(bool(V32.fullmatch(x)) for x in vids)} / 唯一 {len(set(vids))}；"
+          f"与评审表末列同集合 {set(vids) == set(rvids)}")
+
+    # 7. 文档信息待澄清汇总 == 清单行数
+    summary = next((r[1] for r in _rows(wb, "文档信息")
+                    if r[0].strip() == "待澄清汇总"), "")
+    n = re.search(r"(\d+)\s*问", summary)
+    check(7, "文档信息待澄清汇总 == 清单行数",
+          bool(n) and int(n.group(1)) == len(tids),
+          f"文档信息写 {n.group(1) if n else '?'} 问 / 清单 {len(tids)} 行")
+
+    # 8. 页面路径三级、无占位
+    paths = _col(wb, "用例明细", "页面菜单")
+    names = _col(wb, "用例评审表", "名称")
+    bad_path = [p for p in paths + names
+                if p.count(" > ") != 2 or "待补" in p or "页面名待澄清" in p]
+    check(8, "页面路径三级且不留占位", not bad_path,
+          f"明细 {len(paths)} 行 + 评审表 {len(names)} 行；不合规 {len(bad_path)} 行 "
+          f"{bad_path[:2]}")
+
+    width = max(len(x[0]) for x in results)
+    print(f"[trace] {xlsx.name}  ·  {len(detail)} 条用例 / {len(wb.sheetnames)} 页")
+    for name, ok, msg in results:
+        print(f"{name.ljust(width)}  {'PASS' if ok else 'FAIL'}  {msg}")
+    good = sum(ok for _, ok, _ in results)
+    print(f"[trace] SUMMARY {good}/{len(results)} PASS；"
+          f"硬校验 1~5 = {sum(ok for _, ok, _ in results[:5])}/5")
+    return 0 if good == len(results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

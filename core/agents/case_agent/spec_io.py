@@ -228,8 +228,8 @@ def write_workbook(cases: list[dict], path: str,
 def read_workbook(path: str) -> list[dict]:
     """把标准用例工作簿读回 list[dict]（含「模块」），供「并入主文件」使用。
 
-    与 write_workbook 互为逆操作：sheet 名回填到「模块」，用例编号丢弃
-    （它是系统列，重新写出时会按模块重编号）。
+    与 write_workbook 互为逆操作：有「模块」列读列、否则 sheet 名回填；
+    用例编号丢弃（它是系统列，重新写出时会按模块重编号）。
     """
     wb = openpyxl.load_workbook(path, data_only=True)
     cases: list[dict] = []
@@ -243,7 +243,7 @@ def read_workbook(path: str) -> list[dict]:
         idx = {h: i for i, h in enumerate(head) if h}
         for r in range(2, ws.max_row + 1):
             row: dict = {}
-            for col in STANDARD_COLS:
+            for col in (*STANDARD_COLS, MODULE_KEY):
                 j = idx.get(col)
                 v = ws.cell(r, j + 1).value if j is not None else ""
                 row[col] = "" if v is None else str(v)
@@ -252,7 +252,7 @@ def read_workbook(path: str) -> list[dict]:
             if "req_id" in idx:
                 v = ws.cell(r, idx["req_id"] + 1).value
                 row["req_id"] = "" if v is None else str(v)
-            row[MODULE_KEY] = ws.title
+            row[MODULE_KEY] = row.get(MODULE_KEY) or ws.title
             cases.append(row)
     return cases
 
