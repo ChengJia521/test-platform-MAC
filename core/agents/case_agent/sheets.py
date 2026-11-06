@@ -34,7 +34,12 @@ from core.agents.case_agent.sheets_selfcheck import (  # noqa: F401
 # 附加 sheet 名（读取侧跳过用；也是「不是用例表」的白名单）。
 # 「结构映射」（2026-11-06，V3.2 Step 3）：需求章节树 → 模块/用例编号的对应页，
 # 需求原文没登记（meta 无 requirement）时不产出。
-EXTRA_SHEETS = ("待澄清清单", "说明与覆盖自检", "结构映射")
+# 后 5 个为 V3.2 交付骨架补全（2026-11-06）：核心流程 / 通用覆盖矩阵 A~I /
+# 用例评审表 / 需求追溯表 / 页面菜单层级——全是结构/交付页，读取侧一律跳过，
+# 不会被当成用例统计。
+EXTRA_SHEETS = ("待澄清清单", "说明与覆盖自检", "结构映射",
+                "核心流程", "通用覆盖矩阵", "用例评审表",
+                "需求追溯表", "页面菜单层级")
 
 PENDING_COLS = ("编号", "待确认问题", "关联用例")
 SELFCHECK_COLS = ("条目", "内容")
@@ -264,4 +269,14 @@ def write_extra_sheets(wb, groups: dict[str, list[dict]], cases: list[dict],
             for i, v in enumerate(row, 1):
                 ws3.cell(r, i, v)
         _style(ws3, structure_map.COLS)
+    # V3.2 交付骨架补全（2026-11-06）：在末尾追加 5 个结构性 sheet
+    # （核心流程 / 通用覆盖矩阵 A~I / 用例评审表 / 需求追溯表 / 页面菜单层级）。
+    # 全部按本次生成结果动态填充，读取侧按 EXTRA_SHEETS 跳过，不污染用例统计。
+    try:
+        from core.agents.case_agent import sheets_v32
+        sheets_v32.build_all(wb, groups, cases, meta)
+    except Exception as e:  # noqa: BLE001  结构页不应阻断用例文件写出
+        import sys as _sys
+        print(f"[sheets_v32] 结构页生成跳过：{type(e).__name__}: {e}",
+              file=_sys.stderr)
     return {"pending": n}

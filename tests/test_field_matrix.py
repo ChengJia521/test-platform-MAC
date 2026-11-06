@@ -145,7 +145,12 @@ def test_workbook_has_modules_plus_selfcheck_sheet(tmp_path):
                                                        "chapters": "5.1"})
     assert ret == {"台账": 2, "状态维护": 1}
     wb = openpyxl.load_workbook(path)
-    assert wb.sheetnames == ["台账", "状态维护", sheets.EXTRA_SHEETS[1]]
+    # 用例 sheet 在前；其余全部是附加 sheet（EXTRA_SHEETS 白名单），
+    # 且「说明与覆盖自检」必在（2026-11-04 起待澄清清单不再随文件输出）。
+    names = wb.sheetnames
+    assert names[:2] == ["台账", "状态维护"]
+    assert set(names[2:]).issubset(set(sheets.EXTRA_SHEETS))
+    assert sheets.EXTRA_SHEETS[1] in names
     ws = wb[sheets.EXTRA_SHEETS[1]]
     assert ws.max_row >= 2 and ws.cell(2, 1).value and ws.cell(2, 2).value
 

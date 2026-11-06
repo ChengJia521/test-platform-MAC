@@ -15,6 +15,7 @@ import openpyxl
 import pytest
 
 from core.agents.case_agent import spec
+from core.agents.case_agent import sheets as _sheets
 from core.generator import (action_plan, fact_audit, fact_guard, field_matrix,
                             pending_confirm)
 
@@ -125,7 +126,7 @@ def test_case_ids_are_unique_across_sheets(tmp_path):
     wb = openpyxl.load_workbook(path)
     nos = []
     for ws in wb.worksheets:
-        if ws.title in ("待澄清清单", "说明与覆盖自检"):
+        if ws.title in _sheets.EXTRA_SHEETS:
             continue
         nos += [ws.cell(r, 1).value for r in range(2, ws.max_row + 1)]
     assert len(nos) == len(set(nos)) == 6
