@@ -129,7 +129,8 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
         do_md: bool = True, do_check: bool = True,
         do_validator: bool = True, keep_mid: bool = False) -> dict:
     """跑完整条交付链，返回可复算报告。失败不静默：异常直接抛给调用方。"""
-    from core.agents.case_agent import (delivery_fixes as fixes,
+    from core.agents.case_agent import (delivery_answers as ans,
+                                        delivery_fixes as fixes,
                                         delivery_map as dmap,
                                         delivery_slim as slim, sheets,
                                         sheets_v32_delivery as dv, spec_io)
@@ -191,6 +192,14 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     added = fixes.rewrite_notes(cases, text_tid)
     evidence.append(f"文案追问 {text_tid}：备注补挂 {added} 条；重复问合并 "
                     + "、".join(f"{a}→{b}" for a, b in pairs))
+
+    # 3b) 已回答问题的答复：销号 + 挂进用例备注（答了什么就记什么，不改断言）
+    pending, ev_ans = ans.apply(cases, pending, project, text_tid)
+    evidence += ev_ans
+    try:  # 并入项目追问台账：同一个问题跨项目内多次交付只问一次
+        evidence.append(f"台账并入 {ans.register(project, pending)} 条新问题")
+    except Exception as e:  # noqa: BLE001  台账不可用不该挡住交付
+        evidence.append(f"台账并入跳过：{type(e).__name__}: {e}")
     _write_back(wb, cases, idx)
 
     # 4) 用同一套生成链路重建附加页（清单/矩阵/菜单/文档信息引用同一批 T-xx）

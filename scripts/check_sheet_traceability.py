@@ -231,11 +231,15 @@ def main() -> int:
     # 是自洽判据，不需要产品给文案，不计入缺文案
     neg = re.compile(r"(?:无|未|不|没有)[^，。；\n]{0,10}?提示")
     open_prompt = lambda t: bool(prompt.search(neg.sub("", str(t))))
-    no_ref = [row[idx["用例编号"]] for row in detail
-              if open_prompt(row[idx["预期结果"]])
-              and text_tid not in row[idx["关联待澄清"]]]
-    check(12, "§5③ 含提示断言必挂文案追问", bool(text_tid) and not no_ref,
-          f"文案追问 {text_tid}（{question_text[:24]}…）/ 预期含待定文案断言 "
+    note_col = idx.get("备注")
+    # 产品答复也算出处：追问销号后文案落在备注里（答复原文可追溯），
+    # 此时清单不再有该问，不能因此判「未挂」（2026-11-07 答复闭环）
+    answered = lambda row: note_col is not None and "产品答复" in str(row[note_col])
+    open_rows = [row for row in detail if open_prompt(row[idx["预期结果"]])]
+    no_ref = [row[idx["用例编号"]] for row in open_rows
+              if text_tid not in row[idx["关联待澄清"]] and not answered(row)]
+    check(12, "§5③ 含提示断言必挂文案追问", not no_ref,
+          f"文案追问 {text_tid or '（已由产品答复销号）'}（{question_text[:24]}…）/ 预期含待定文案断言 "
           f"{sum(bool(open_prompt(r[idx['预期结果']])) for r in detail)} 条 / "
           f"未挂 {len(no_ref)} 条 {no_ref[:5]}")
 

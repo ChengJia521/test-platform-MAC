@@ -21,6 +21,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE))
 
+from core.agents.case_agent import delivery_answers as dans  # noqa: E402
 from core.agents.case_agent import delivery_map as dmap  # noqa: E402
 from core.agents.case_agent import delivery_pipeline as pipe  # noqa: E402
 from core.agents.case_agent import spec_io  # noqa: E402
@@ -52,6 +53,10 @@ def main(argv=None) -> int:
     ap.add_argument("--no-check", action="store_true", help="不跑页间追溯自检")
     ap.add_argument("--no-validator", action="store_true", help="不跑 Step 6")
     ap.add_argument("--keep-mid", action="store_true", help="保留中间稿便于排查")
+    ap.add_argument("--questions-import", default="",
+                    help="导入填好的追问文档（产品答复）后重新交付")
+    ap.add_argument("--questions-export", default="",
+                    help="交付后导出追问文档供需求方填写")
     a = ap.parse_args(argv)
 
     conf: dict = {}
@@ -86,6 +91,11 @@ def main(argv=None) -> int:
         cfg["doc_notes"] = {**(cfg.get("doc_notes") or {}), **notes}
     dmap.save(cfg, mapf)
 
+    if a.questions_import:  # 先落答复：台账闭环 + answers 落盘，交付时直接销号
+        st = dans.import_answers(project, _p(a.questions_import, BASE))
+        print(f"[questions] 导入答复：已给口径 {st['closed']} 条 / 不适用 "
+              f"{st['na']} 条 / 新增记录 {st['new']} 条 / 仍待答 {st['still_open']} 条")
+
     rep = pipe.run(
         src, out, cfg, project=project, prd_text=prd_text,
         product=pick(a.product, "product"), version=pick(a.version, "version"),
@@ -111,6 +121,9 @@ def main(argv=None) -> int:
             print(f"[deliver] {k} exit={rep['checks'][k]}")
             for line in rep["checks"].get(k + "_tail") or []:
                 print("   ", str(line)[:150])
+    if a.questions_export:
+        total, open_n = dans.export_doc(project, _p(a.questions_export, BASE))
+        print(f"[questions] 追问文档已导出：{total} 条（未闭环 {open_n} 条）")
     bad = [k for k in ("trace", "export") if rep["checks"].get(k)]
     if rep["checks"].get("validator") == 1:  # step6 的 exit 1 = P0 阻塞
         bad.append("validator P0")
