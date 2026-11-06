@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -146,8 +147,10 @@ def apply_ids_to_workbook(wb, ids: dict[str, str]) -> int:
 
 
 def new_pending(pending: list[dict], question: str, ref: str) -> str:
-    """续编一个 T-xx 并登记进同一本清单，保证编号唯一且清单里真有这一问。"""
-    tid = f"T-{len(pending) + 1:02d}"
+    """按现有最大编号续编：清单合并过、编号跳号时也不能撞上已有的 T-xx。"""
+    nums = [int(m.group(1)) for it in pending
+            if (m := re.match(r"T-(\d+)", str(it.get("id") or "")))]
+    tid = f"T-{(max(nums) + 1 if nums else 1):02d}"
     pending.append({"id": tid, "question": question, "ref": ref})
     return tid
 

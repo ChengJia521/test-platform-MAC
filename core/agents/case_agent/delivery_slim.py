@@ -75,7 +75,7 @@ def read_detail(src_wb, cfg: dict) -> list[dict]:
             row["模块"] = ws.title
             row["V3.2码"] = row["用例编号"]   # 平台稿已在末步换成 §2 前缀号
             row["页面菜单"] = page_path(ws.title, cfg)
-            row["类型"] = _v32._classify(row)
+            row["类型"] = _v32.classify_v32(row)
             row["关联流程"] = row["V3.2码"] if row["V3.2码"].startswith("F-") else ""
             rows.append(row)
     return rows

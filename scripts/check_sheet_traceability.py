@@ -10,6 +10,10 @@ openpyxl + json + 标准库，不 import 仓库内任何模块；路径不写死
     python3 check_sheet_traceability.py <xlsx> <map.json>
     REPO_ROOT=/path/to/repo python3 check_sheet_traceability.py
     （无参数时从 $REPO_ROOT 或当前目录的 docs/collab/samples/ 按名字找）
+
+注意：脚本不 import 仓库内模块，但**依赖旁路文件 v32-delivery-map-*.json**
+（模块码表与页面路径表）。拷到仓库外运行时，第二个参数必须给到它；
+无参数模式则要求它和 xlsx 同在 docs/collab/samples/ 下。只拷脚本会报找不到。
 """
 from __future__ import annotations
 
@@ -17,7 +21,7 @@ import json
 import os
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import openpyxl
@@ -205,12 +209,55 @@ def main() -> int:
           f"{sum(x == NA for x in tid_col)} 条；空白单元格 {blanks[:5]}；"
           f"两行口径说明 {'在' if has_note else '缺'}")
 
+    # 10~14. mac 17:20 §5 的四个验收数 + 空模板词，逐项可复算
+    f_bad = [row[idx["用例编号"]] for row in detail
+             if row[idx["V3.2码"]].startswith("F-")
+             and row[idx["类型"]] != "functional"]
+    check(10, "§5① F-码 ⇒ functional", not f_bad,
+          f"F- 码 {sum(r[idx['V3.2码']].startswith('F-') for r in detail)} 条 / "
+          f"类型不为 functional {len(f_bad)} 条 {f_bad[:5]}")
+
+    unreg = [row[idx["用例编号"]] for row in detail
+             if "未登记" in row[idx["前置条件"]]]
+    check(11, "§5② 前置条件无「未登记」", not unreg,
+          f"含「未登记」{len(unreg)} 条 {unreg[:5]}")
+
+    question_text = next((r[1] for r in pend if "提示文案" in r[1]), "")
+    text_tid = next((r[0] for r in pend if "提示文案" in r[1]), "")
+    prompt = re.compile(r"提示|弹出|toast|浮窗", re.I)
+    no_ref = [row[idx["用例编号"]] for row in detail
+              if prompt.search(row[idx["预期结果"]])
+              and text_tid not in row[idx["关联待澄清"]]]
+    check(12, "§5③ 含提示断言必挂文案追问", bool(text_tid) and not no_ref,
+          f"文案追问 {text_tid}（{question_text[:24]}…）/ 预期含提示类词 "
+          f"{sum(bool(prompt.search(r[idx['预期结果']])) for r in detail)} 条 / "
+          f"未挂 {len(no_ref)} 条 {no_ref[:5]}")
+
+    dup_q = [q for q, n in Counter(r[1].strip() for r in pend).items()
+             if n > 1]
+    check(13, "§5④ 待澄清无重复问", not dup_q,
+          f"清单 {len(pend)} 问 / 重复问题 {len(dup_q)} 组 "
+          f"{[q[:24] for q in dup_q[:3]]}")
+
+    empty_tpl = [row[idx["用例编号"]] for row in detail
+                 if "以的形式" in row[idx["预期结果"]]]
+    check(14, "预期无空模板词", not empty_tpl,
+          f"「以的形式」残留 {len(empty_tpl)} 条 {empty_tpl[:5]}")
+
+    tid_dup = [t for t, n in Counter(tids).items() if n > 1]
+    check(15, "清单编号唯一（合并/续编不撞号）", not tid_dup,
+          f"清单 {len(tids)} 问 / 重复编号 {len(tid_dup)} 个 {tid_dup[:5]} / "
+          f"编号 {tids[:3]}…{tids[-3:]}")
+
     width = max(len(x[0]) for x in results)
     print(f"[trace] {xlsx}  ·  {map_json.name}  ·  "
           f"{len(detail)} 条用例 / {len(wb.sheetnames)} 页")
     for name, ok, msg in results:
         print(f"{name.ljust(width)}  {'PASS' if ok else 'FAIL'}  {msg}")
     good = sum(ok for _, ok, _ in results)
+    print(f"[trace] §5 四个数：①F-码非functional={len(f_bad)} "
+          f"②未登记={len(unreg)} ③含提示未挂={len(no_ref)} "
+          f"④重复问={len(dup_q)}（全 0 才过）；空模板词={len(empty_tpl)}")
     print(f"[trace] SUMMARY {good}/{len(results)} PASS；"
           f"硬校验 1~5 = {sum(ok for _, ok, _ in results[:5])}/5")
     return 0 if good == len(results) else 1

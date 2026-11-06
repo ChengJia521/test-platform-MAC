@@ -60,7 +60,7 @@ def _src() -> openpyxl.Workbook:
            [["3.1 模块甲", "F-01 ~ L-01（2 条）",
              "映射到模块「模块甲」，2 条检查点"]])
     _sheet(wb, "待澄清清单", ("编号", "待确认问题", "关联用例"),
-           [["T-01", "【口径】组合条件是与还是或", "UI-001、UI-002"],
+           [["T-01", "【待确认】提示文案未定义，请给出可判定原文", "UI-001、UI-002"],
             ["T-02", "【待确认】页面名缺出处", "页面菜单层级 · 模块乙"]])
     _sheet(wb, "通用覆盖矩阵", ("维度", "本技能是否触发", "已覆盖/待澄清", "备注"),
            [["B 列表与查询", "是", "已覆盖", "依据：本批检查点 F-01 等 2 条"],
@@ -133,7 +133,7 @@ def test_read_workbook_takes_module_from_column_not_sheet_name(tmp_path):
                                               "MB-001", "MB-002"]
 
 
-def test_check_script_runs_standalone_with_nine_pass(tmp_path):
+def test_check_script_runs_standalone_with_all_pass(tmp_path):
     wb, _, _, _ = slim.convert(_src(), CFG)
     xlsx = tmp_path / "slim.xlsx"
     cfg = tmp_path / "map.json"
@@ -145,7 +145,7 @@ def test_check_script_runs_standalone_with_nine_pass(tmp_path):
          str(xlsx), str(cfg)],
         cwd=str(BASE), capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stdout + out.stderr
-    assert "9/9 PASS" in out.stdout and "硬校验 1~5 = 5/5" in out.stdout
+    assert "15/15 PASS" in out.stdout and "硬校验 1~5 = 5/5" in out.stdout
     # 脚本必须能在仓库外独立跑：把 cwd 换到临时目录，仍传两个绝对路径。
     out2 = subprocess.run(
         [sys.executable, str(BASE / "scripts/check_sheet_traceability.py"),
@@ -153,4 +153,50 @@ def test_check_script_runs_standalone_with_nine_pass(tmp_path):
         cwd=str(tmp_path), capture_output=True, text=True, check=False,
         env={**__import__("os").environ, "PYTHONPATH": ""})
     assert out2.returncode == 0, out2.stdout + out2.stderr
-    assert "9/9 PASS" in out2.stdout
+    assert "15/15 PASS" in out2.stdout
+
+
+def test_delivery_fixes_clear_placeholders_and_merge_duplicates():
+    from core.agents.case_agent import delivery_fixes as fx
+
+    cases = [{
+        "用例编号": "UI-001", "用例标题": "【正向】查询",
+        "前置条件": "1. 已登录。\n2. 账号与角色：未登记，需具备「甲」的访问权限。\n"
+                    "3. 环境与版本：未登记。",
+        "预期结果": "1、方向以的形式显示",
+        "备注": "提示文案需求未写，以实测为准",
+    }]
+    assert len(fx.fix_preconditions(cases, "测试环境（见环境档案）；需求版本 X")) == 1
+    pre = cases[0]["前置条件"]
+    assert "未登记" not in pre and "需具备「甲」的访问权限" in pre
+    assert "需求版本 X" in pre
+    assert len(fx.fix_empty_template(
+        cases, "8. 查看 → 方向以「方位 + 角度」的形式显示")) == 1
+    assert "以「方位 + 角度」的形式" in cases[0]["预期结果"]
+
+    pending = [{"id": "T-01", "question": "同一问", "ref": "UI-001"},
+               {"id": "T-02", "question": "另一问", "ref": "UI-002"},
+               {"id": "T-03", "question": "同一问", "ref": "UI-003"}]
+    cases[0]["备注"] = "见 T-03"
+    keep, dup, pairs = fx.merge_duplicate_pending(pending, cases)
+    assert len(keep) == 2 and dup == {"T-03": "T-01"}
+    assert pairs == [("T-03", "T-01")]
+    assert "T-01" in cases[0]["备注"] and "T-03" not in cases[0]["备注"]
+    assert keep[0]["ref"] == "UI-001、UI-003"
+    assert fx.rewrite_notes(cases, "T-01") == 0   # 已有引用，不重复补挂
+
+    cases[0]["前置条件"] += ("\n5. 已知环境地址 http://10.0.0.1:8080/"
+                             "\n6. 账号test_user_001具备查询权限")
+    assert len(fx.redact_env_secrets(cases)) >= 1  # 按「列」留痕，两处同列算 1 条
+    assert "10.0.0.1" not in cases[0]["前置条件"]
+    assert "test_user_001" not in cases[0]["前置条件"]
+
+
+def test_new_pending_continues_from_max_id_after_merge():
+    """合并让编号跳号后，续编必须按最大号 +1，不能按 len(pending)+1 撞号。"""
+    from core.agents.case_agent import sheets_v32_delivery as dv
+
+    pending = [{"id": "T-01"}, {"id": "T-05"}, {"id": "T-23"}]
+    assert dv.new_pending(pending, "q", "r") == "T-24"
+    assert dv.new_pending(pending, "q2", "r2") == "T-25"
+    assert len({it["id"] for it in pending}) == len(pending)

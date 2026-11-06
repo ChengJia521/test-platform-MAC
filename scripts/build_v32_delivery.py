@@ -25,13 +25,19 @@ import openpyxl
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE))
 
-from core.agents.case_agent import (delivery_slim as slim, sheets,  # noqa: E402
+from core.agents.case_agent import (delivery_fixes as fixes,  # noqa: E402
+                                   delivery_slim as slim, sheets,
                                    sheets_v32_delivery as dv, spec_io)
 
 SRC = BASE / "docs/collab/samples/cases-商用大数据-20261106-main.xlsx"
 OUT = BASE / "docs/collab/samples/cases-商用大数据-20261106-v32.xlsx"
 REQ = BASE / "data/tmp/req_dual.md"
 MAP = BASE / "docs/collab/samples/v32-delivery-map-商用大数据-20261106.json"
+# 环境档案含内网入口地址与明文口令、且 data/ 被 gitignore 不入库；交付稿要推
+# 公开仓库，不能写真值，也不编一个不存在的环境名/版本号。只写有出处的口径。
+ENV_TEXT = ("测试环境（入口地址与执行账号见项目环境档案 "
+            "config/env_profile.json，不随交付稿公开）；"
+            "需求版本 1106-main2（依据 req_dual.md）")
 
 # 开头连续出现的「操作前状态」句：页面默认选中 / tab 选中态 / 字段取值。
 # 只认语言句式，控件名用通配，业务词不进正则。
@@ -144,9 +150,27 @@ def main() -> int:
             c["测试步骤"] = _join_numbered(["；".join(steps)])
             evidence.append(f"{no} 步骤↔预期 {len(steps)}:1 → 1:1（原文合并，不新增断言）")
 
+    # 2e 预期里被吃掉的模板词：从核心流程页同一步的原文取回，不自己造词。
+    # main 基线稿就缺这一句，不是 7 页转换/ Markdown 导出环节丢的（见 win-side）。
+    flow_text = "\n".join(str(wb["核心流程"].cell(r, 4).value or "")
+                         for r in range(2, wb["核心流程"].max_row + 1))
+    evidence += fixes.fix_empty_template(cases, flow_text)
+    # 2f 前置条件「未登记」清零：环境项按脱敏口径、账号项保留有效权限要求。
+    pre_fix = fixes.fix_preconditions(cases, ENV_TEXT)
+    evidence.append(f"前置条件「未登记」清零 {len(pre_fix)} 条"
+                    "（环境项写有出处的脱敏口径，账号项删占位留权限要求）")
+    # 2g 跑批基线稿自带的内网地址/账号名：交付稿要推公开仓库，逐处脱敏。
+    secret_fix = fixes.redact_env_secrets(cases)
+    evidence.append(f"存量环境真值脱敏 {len(secret_fix)} 处"
+                    "（内网入口地址 / 账号标识，执行端按环境档案取真值）")
+
     # --- 3. 缺文案收敛成一条 T-xx 追问（同类问题产品只答一次），
     #        维度/事实/设计方法三类确定性缺口照旧逐条进清单 ---
-    placeholders = [c for c in cases if "以实测为准" in str(c.get("备注") or "")]
+    # 文案待澄清覆盖两类：备注里写「以实测为准」的，以及预期里写了提示类
+    # 断言却没有文案出处的（mac 17:20 §3 P1-3 的 32/34 条）。
+    placeholders = [c for c in cases
+                    if "以实测为准" in str(c.get("备注") or "")
+                    or fixes.PROMPT_RE.search(str(c.get("预期结果") or ""))]
     extra: list[dict] = []
     if placeholders:
         refs = "、".join(str(c.get("用例编号") or "") for c in placeholders)
@@ -154,15 +178,14 @@ def main() -> int:
     extra += spec_io._dim_pending(cases, req) + spec_io._fact_pending(cases, req) \
         + spec_io._method_pending(cases, req)
     pending = sheets.collect_pending(cases, extra)
+    # 3a 同一问合并（4 对逐字相同），引用号不重编，旧号回写到保留号。
+    pending, dup, pairs = fixes.merge_duplicate_pending(pending, cases)
     text_tid = next((str(it.get("id") or "") for it in pending
                      if str(it.get("question") or "").startswith(_TEXT_Q[:12])), "")
-    for c in cases:
-        note = str(c.get("备注") or "")
-        if "以实测为准" in note and text_tid:
-            note = note.replace("提示文案需求未写，以实测为准", f"提示文案见 {text_tid}")
-            note = note.replace("，以实测为准", f"，见 {text_tid}").replace(
-                "以实测为准", f"见 {text_tid}")
-            c["备注"] = note
+    # 3b 备注统一指向同一编号；含提示类断言但没写占位的也补挂。
+    added = fixes.rewrite_notes(cases, text_tid)
+    evidence.append(f"提示类断言补挂 {text_tid}：{added} 条")
+    evidence.append("待澄清重复合并：" + "、".join(f"{a}→{b}" for a, b in pairs))
 
     # --- 4. 正文改动同步回工作簿（编号列暂不动，最后一步统一换号） ---
     for c in cases:
@@ -244,7 +267,12 @@ def main() -> int:
     print(f"[build] 人读编号首末 {human[0]} … {human[-1]}；模块码 "
           + "、".join(f"{m}:{v[0].rsplit('-',1)[0]}" for m, v in by_module.items()))
     print(f"[build] 核心流程 F-xx: {flow_ids}")
-    print(f"[build] 待澄清清单 {len(pending)} 问；缺文案合并成 1 问 {text_tid}，覆盖 {len(placeholders)} 条用例")
+    print(f"[build] 待澄清清单 {len(pending)} 问（合并 {len(pairs)} 对重复）；"
+          f"文案追问 {text_tid} 覆盖 {len(placeholders)} 条用例")
+    print(f"[build] §5 四个数：F-码非 functional "
+          f"{sum(r['V3.2码'].startswith('F-') and r['类型'] != 'functional' for r in srows)} / "
+          f"前置条件残留未登记 {sum('未登记' in str(r.get('前置条件') or '') for r in srows)} / "
+          f"前置条件空模板词 {sum('以的形式' in str(r.get('预期结果') or '') for r in srows)}")
     print(f"[build] 正文硬伤修复 {len(evidence)} 处：")
     for e in evidence:
         print("   ", e)

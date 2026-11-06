@@ -13,6 +13,8 @@
 """
 from __future__ import annotations
 
+import re
+
 from core.agents.case_agent import sheets_v32_delivery as _dv
 from core.agents.case_agent import sheets_v32_pages as _pages
 
@@ -133,6 +135,21 @@ def _classify(case: dict) -> str:
     return "functional"
 
 
+def classify_v32(case: dict) -> str:
+    """交付稿类型：F-xx 主流程钉 functional，标题标签优先于正文关键词。
+
+    编号看「标题+备注」、类型看「四字段全量」是两条不同源的判定线，
+    主流程预期里出现权限/边界词就会被判成 security/boundary，
+    同一行里「F 码 + 非正向类型」自相矛盾。这里以标签为第一判据。
+    """
+    if str(case.get("V3.2码") or "").startswith("F-"):
+        return "functional"
+    m = re.match(r"^【(正向|边界)】", str(case.get("用例标题") or ""))
+    if m:
+        return "functional" if m.group(1) == "正向" else "boundary"
+    return _classify(case)
+
+
 def _sheet_review(wb, cases: list[dict], meta: dict,
                   menu_tids: dict[str, str]) -> None:
     """§4.2 五列；编号列填 §2 前缀号，名称列补 §4.2.1 全程路径。
@@ -192,4 +209,4 @@ def build_all(wb, groups: dict, cases: list[dict], meta: dict | None = None,
     return ids
 
 
-__all__ = ["build_all", "prepare_pending"]
+__all__ = ["build_all", "prepare_pending", "classify_v32"]

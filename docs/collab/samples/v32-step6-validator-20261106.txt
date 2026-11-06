@@ -1,5 +1,4 @@
 # step6_validator 完整输出（P0 必须为 0）
-# 本轮已按 mac 16:35 §2 选 (a)：评审表编号列改回 V3.2 码，md 中 &#45; 转义 0 处
 # 命令：
 env -u PYTHONPATH .venv/Scripts/python.exe data/standards/v32_export/scripts/step6_validator.py docs/collab/samples/v32-delivery-商用大数据-20261106.md
 echo $?
@@ -14,7 +13,7 @@ P0 阻塞: 0  |  P1 建议: 0  |  P2 优化: 6
   [检查4-流程] 流程编号连续: F-01~F-10，共 124 个流程
   [检查5-矩阵] 矩阵所有触发行已覆盖
   [检查6-交付] P0 占比合理: 11/128 = 9%
-  [检查6-交付] 待澄清清单 28 条已汇总
+  [检查6-交付] 待澄清清单 24 条已汇总
 
 [OK] 通过（有 P2 优化建议）
 # --- echo $? ---
