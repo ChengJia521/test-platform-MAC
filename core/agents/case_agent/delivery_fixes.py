@@ -1,17 +1,11 @@
 # -*- coding: utf-8 -*-
-"""交付稿正文修复：只认语言模式，不含任何项目词。
+"""交付稿正文修复：只认语言模式，不含任何项目词；每条修复返回留痕举证。
 
-从单项目重建脚本里收上来的通用规则，任何项目都能直接调用。每条修复都返回
-留痕，便于逐条举证。项目专有的单条补丁走 `apply_patches`，词全在数据文件里。
-
-规则清单：
-- 环境真值脱敏：内网地址 / 账号标识 → 指向项目环境档案；
-- 「未登记」：有下文的删占位留有效信息，没下文的换成有出处的口径；
-- 拼接重复控件名、预期里被吃掉的模板词（从流程页原文取回，不造词）；
-- 结果导向异常用例：开头的操作前状态句连同对应步骤搬进前置条件，保 1:1；
-- 步骤↔预期 N:1：只合并原文，不新增断言；
-- 备注引用：占位句换成待澄清编号，含提示类断言的用例补挂同一编号；
-- 待澄清清单按问题文本合并重复项，引用号不重编（删了不补号、不复用）。
+规则：环境真值脱敏；「未登记」清占位；拼接重复/模板词取回原文；结果导向
+异常用例的状态句搬进前置条件保 1:1；步骤↔预期 N:1 只合并原文不新增断言；
+备注占位换待澄清编号；清单按问题文本合并重复（删了不补号、不复用）。
+项目专有单条补丁走 `apply_patches`（词全在数据文件里）；整条新增用例走
+`add_cases`；口径类待澄清注册走 `register_clarifications`。
 """
 from __future__ import annotations
 
@@ -214,23 +208,93 @@ def fix_general_wording(cases: list[dict]) -> list[str]:
 
 
 def apply_patches(cases: list[dict], patches: list[dict]) -> list[str]:
-    """项目适配补丁：按「用例编号 + 字段 + 原文→新文」执行，代码零项目词。"""
+    """项目适配补丁：「用例编号+字段+原文→新文」，零项目词；set:true 整字段改写。"""
     out: list[str] = []
     for p in patches or []:
         no, field = str(p.get("case_id") or ""), str(p.get("field") or "")
         old, new = str(p.get("from") or ""), str(p.get("to") or "")
-        if not (no and field and old):
+        if not (no and field) or (not old and not p.get("set")):
             continue
         for c in cases:
             if str(c.get("用例编号") or "") != no:
                 continue
             cur = str(c.get(field) or "")
-            if old in cur:
+            if p.get("set"):
+                if cur != new:
+                    c[field] = new
+                    out.append(f"{no} 项目适配补丁：{field} 整字段改写")
+            elif old in cur:
                 c[field] = cur.replace(old, new)
                 out.append(f"{no} 项目适配补丁：{field} {old} → {new}")
     return out
 
 
+def _max_platform_no(cases: list[dict], wb) -> int:
+    """全稿最大平台号（以工作簿为准，cases 与 wb 不同步也不撞号）。"""
+    nums = [int(m.group(1)) for c in cases
+            if (m := re.match(r"UI-(\d+)$", str(c.get("用例编号") or "")))]
+    for ws in getattr(wb, "worksheets", ()) or []:
+        if str(ws.cell(1, 1).value or "").strip() == "用例编号":
+            nums += [int(m.group(1)) for r in range(2, ws.max_row + 1)
+                     if (m := re.match(r"UI-(\d+)$",
+                                       str(ws.cell(r, 1).value or "")))]
+    return max(nums or [0])
+
+
+def add_cases(cases: list[dict], additions: list[dict],
+              wb=None, register=None) -> list[str]:
+    """按配置整条追加新用例（内容在数据文件里）：落到模块 sheet 末尾，既有
+    人读编号/平台号全部保持稳定，新平台号取全稿最大号续编；register 提供时
+    登记新行 cell，让后续正文修复照常回写工作簿。
+    """
+    from core.agents.case_agent.spec_def import STANDARD_COLS
+    out: list[str] = []
+    for add in additions or []:
+        module = str(add.get("module") or "")
+        case = {k: v for k, v in dict(add.get("case") or {}).items()
+                if k in STANDARD_COLS}
+        if not module or not str(case.get("用例标题") or ""):
+            continue
+        case["用例编号"] = f"UI-{_max_platform_no(cases, wb) + 1:03d}"
+        case["模块"] = module
+        cases.append(case)
+        if wb is not None and module in wb.sheetnames:
+            ws = wb[module]
+            ws.append([case.get(c) or "" for c in STANDARD_COLS])
+            if register:
+                register(case, ws, ws.max_row)
+        out.append(f"{case['用例编号']} 新增用例（{module}）：{case['用例标题']}")
+    return out
+
+
+def register_clarifications(cases: list[dict], items: list[dict],
+                            pending: list[dict], wb, sync=None) -> list[str]:
+    """离线整改产出的口径类待澄清：必须在附加页写盘（菜单占位已按最大号
+    续编）之后调用，否则会顶走既有占位编号。new_pending 续编 + 清单补行 +
+    按标题片段把「口径见 T-xx」回写落点用例备注（sync 同步工作簿）。
+    """
+    from core.agents.case_agent import sheets_v32_delivery as _dv
+    out: list[str] = []
+    ws = wb["待澄清清单"] if "待澄清清单" in wb.sheetnames else None
+    for it in items or []:
+        frag = str(it.get("ref_title") or "")
+        hits = [c for c in cases if frag and frag in str(c.get("用例标题") or "")]
+        refs = "、".join(str(c.get("用例编号") or "") for c in hits)
+        tid = _dv.new_pending(pending, str(it.get("question") or ""), refs)
+        if ws is not None:
+            ws.append((tid, str(it.get("question") or ""), refs))
+        for c in hits:
+            note = str(c.get("备注") or "")
+            lead = str(it.get("note") or "")
+            c["备注"] = (note + "；" if note else "") + f"{lead}口径见 {tid}"
+            if sync:
+                sync(c)
+        out.append(f"{tid} 口径待澄清（{len(hits)} 条落点）："
+                   f"{str(it.get('question') or '')[:40]}…")
+    return out
+
+
 __all__ = ["prompt_cases", "fix_preconditions", "fix_empty_template",
            "rewrite_notes", "merge_duplicate_pending", "redact_env_secrets",
-           "fix_general_wording", "apply_patches", "PROMPT_RE"]
+           "fix_general_wording", "apply_patches", "add_cases",
+           "register_clarifications", "PROMPT_RE"]

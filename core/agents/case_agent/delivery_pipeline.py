@@ -19,6 +19,8 @@ from pathlib import Path
 
 import openpyxl
 
+from core.agents.case_agent.spec_def import STANDARD_COLS as _STD_COLS
+
 BASE = Path(__file__).resolve().parents[3]
 PROMPT_QUESTION = (
     "【待确认】以下检查点涉及的页面提示文案 PRD 未定义、页面侦察快照未采集到，"
@@ -153,6 +155,14 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     cases = spec_io.read_workbook(str(mid))
     idx = _cell_index(wb)
 
+    # 1b) 配置里带整条新增用例时（漏测对标等离线整改产出）：追加到模块末尾，
+    #     既有编号保持稳定；新行登记进 idx 让后续修复照常回写
+    evidence += fixes.add_cases(
+        cases, list(cfg.get("add_cases") or []), wb,
+        register=lambda c, ws, r: idx.update(
+            {c["用例编号"]: [(ws.cell(r, i + 1), h)
+                             for i, h in enumerate(_STD_COLS)]}))
+
     # 2) 通用正文修复（顺序有讲究：前置四要素由写盘补，必须在写盘之后清）
     evidence += fixes.redact_env_secrets(cases)
     evidence += fixes.fix_general_wording(cases)
@@ -199,6 +209,12 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
         if name in sheets.EXTRA_SHEETS:
             del wb[name]
     sheets.write_extra_sheets(wb, groups, cases, meta, pending)
+
+    # 4b) 配置里的口径类待澄清（离线整改产出）：必须在菜单占位之后注册，
+    #     否则会把既有占位编号顶得后移；清单补行 + 落点用例备注回写
+    evidence += fixes.register_clarifications(
+        cases, list(cfg.get("pending_extra") or []), pending, wb,
+        sync=lambda c: _write_back(wb, [c], idx))
 
     # 5) 输入缺失如实登记后的收尾：删伪流程、矩阵按实际用例覆盖重算、换双列号
     flows = dv.flow_list(project)

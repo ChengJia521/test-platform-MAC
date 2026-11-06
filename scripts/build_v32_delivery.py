@@ -46,6 +46,8 @@ VERSION = str(_CONF.get("version") or "")
 MODEL = str(_CONF.get("model") or "")
 KB = list(_CONF.get("kb_summary") or [])
 PATCHES = list(_CONF.get("patches") or [])
+ADDS = list(_CONF.get("add_cases") or [])
+CLARIFS = list(_CONF.get("pending_extra") or [])
 RAG = int(_CONF.get("rag_hits") or 0)
 
 # 开头连续出现的「操作前状态」句：页面默认选中 / tab 选中态 / 字段取值。
@@ -132,9 +134,18 @@ def main(argv=None) -> int:
     # --- 1. 用例正文读回（中文键），与工作簿 cell 建立映射 ---
     cases = spec_io.read_workbook(SRC)
     by_no = {str(c.get("用例编号") or ""): c for c in cases}
+    evidence: list[str] = []
+
+    # --- 1b 离线整改新增的整条用例（内容在配置里）：追加到模块末尾，
+    #        既有编号全部保持稳定；新行登记进 cell_of 让后续修复照常回写 ---
+    evidence += fixes.add_cases(
+        cases, ADDS, wb,
+        register=lambda c, ws, r: cell_of.update(
+            {c["用例编号"]: {k: (ws, r, ws.cell(r, i))
+                             for i, k in enumerate(_IDX, 1)}}))
+    by_no = {str(c.get("用例编号") or ""): c for c in cases}
 
     # --- 2. 逐条清正文硬伤 ---
-    evidence: list[str] = []
     for no, c in by_no.items():
         title = str(c.get("用例标题") or "")
         # 2a 拼接重复：「输入框输入框」→「输入框」（全稿扫，不止 UI-022）
@@ -246,6 +257,16 @@ def main(argv=None) -> int:
         if ref:
             ref["前置条件"][2].value = c["前置条件"]
         evidence.append(f"{old} 前置条件菜单名占位 → 见 {tid}")
+
+    # --- 6c 离线整改产出的口径类待澄清：必须在菜单占位之后注册，
+    #        否则会把既有占位编号顶得后移（T-24~T-27 是 mac 记录的判据） ---
+    def _sync_note(c: dict) -> None:
+        ref = cell_of.get(str(c.get("用例编号") or ""))
+        if ref and "备注" in ref:
+            ref["备注"][2].value = c.get("备注") or ""
+
+    evidence += fixes.register_clarifications(cases, CLARIFS, pending, wb,
+                                              sync=_sync_note)
 
     # --- 7. 中间稿第 1 列换 V3.2 号，备注留平台号（convert 要读这一列） ---
     changed = dv.apply_ids_to_workbook(wb, ids)

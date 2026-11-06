@@ -200,3 +200,71 @@ def test_new_pending_continues_from_max_id_after_merge():
     assert dv.new_pending(pending, "q", "r") == "T-24"
     assert dv.new_pending(pending, "q2", "r2") == "T-25"
     assert len({it["id"] for it in pending}) == len(pending)
+
+
+def _book10():
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "模块甲"
+    ws.append(["用例编号", "用例标题", "前置条件", "测试步骤", "预期结果",
+               "优先级", "备注", "页面菜单", "测试结果", "截图"])
+    return wb, ws
+
+
+def test_add_cases_appends_to_module_end_and_continues_ids():
+    """整条追加：落在模块末尾（既有编号不动）、平台号取全稿最大号续编。"""
+    from core.agents.case_agent import delivery_fixes as fx
+
+    wb, ws = _book10()
+    ws.append(["UI-001", "【正向】查询", "", "1、查", "1、有", "P1", "", "", "", ""])
+    cases = [{"用例编号": "UI-001", "模块": "模块甲", "用例标题": "【正向】查询"}]
+    rows: dict[str, int] = {}
+    ev = fx.add_cases(
+        cases, [{"module": "模块甲", "case": {
+            "用例标题": "【异常】空文件", "预期结果": "1、显示「未检测到」",
+            "测试步骤": "1、上传", "优先级": "P1"}}],
+        wb, register=lambda c, _ws, r: rows.update({c["用例编号"]: r}))
+    assert ev and cases[-1]["用例编号"] == "UI-002"
+    assert ws.cell(3, 1).value == "UI-002" and ws.max_row == 3
+    assert rows == {"UI-002": 3}
+    ws2 = wb.create_sheet("模块乙")
+    ws2.append(["用例编号", "用例标题", "前置条件", "测试步骤", "预期结果",
+                "优先级", "备注", "页面菜单", "测试结果", "截图"])
+    ws2.append(["UI-003", "x", "", "", "", "P1", "", "", "", ""])
+    fx.add_cases(cases, [{"module": "模块乙",
+                          "case": {"用例标题": "y"}}], wb)
+    assert cases[-1]["用例编号"] == "UI-004"   # 跨模块也顺延，不模块内重编
+
+
+def test_register_clarifications_appends_after_existing_placeholders():
+    """口径类待澄清必须按最大号续编，不能顶走既有占位（菜单 T-xx 判据）。"""
+    from core.agents.case_agent import delivery_fixes as fx
+
+    wb = openpyxl.Workbook()
+    ws = wb.create_sheet("待澄清清单")
+    ws.append(["编号", "待确认问题", "关联用例"])
+    ws.append(["T-24", "菜单占位", "页面菜单层级 · 模块甲"])
+    cases = [{"用例编号": "UI-001", "模块": "模块甲",
+              "用例标题": "【边界】早于回溯起点", "备注": ""}]
+    pending = [{"id": "T-24", "question": "菜单占位",
+                "ref": "页面菜单层级 · 模块甲"}]
+    ev = fx.register_clarifications(
+        cases, [{"question": "【口径】行为是什么",
+                 "ref_title": "早于回溯起点"}], pending, wb)
+    assert ev
+    assert pending[-1]["id"] == "T-25"
+    assert "口径见 T-25" in cases[0]["备注"]
+    assert ws.cell(3, 1).value == "T-25"
+    assert ws.cell(3, 3).value == "UI-001"
+
+
+def test_apply_patches_set_mode_rewrites_whole_field():
+    from core.agents.case_agent import delivery_fixes as fx
+
+    cases = [{"用例编号": "UI-001", "用例标题": "旧标题", "备注": "旧备注"}]
+    ev = fx.apply_patches(cases, [
+        {"case_id": "UI-001", "field": "用例标题", "set": True, "to": "新标题"},
+        {"case_id": "UI-001", "field": "备注", "from": "旧", "to": "新"}])
+    assert cases[0]["用例标题"] == "新标题"
+    assert cases[0]["备注"] == "新备注"
+    assert len(ev) == 2
