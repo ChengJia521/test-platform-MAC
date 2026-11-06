@@ -69,6 +69,10 @@ def test_review_table_rows_and_type():
 
 
 def test_menu_hierarchy_includes_empty_menu():
+    """§4.2.1：每个模块都给 `{产品} > {页面/Tab} > {功能点}`，不留空占位。
+
+    查不到出处的页面走「待澄清 / 待确认」，V3.2 交付模式下还会登记 T-xx。
+    """
     cases = [
         _case("UI-001", "a", "模块A", "页面A"),
         _case("UI-002", "b", "模块B", ""),  # 页面菜单为空
@@ -79,7 +83,8 @@ def test_menu_hierarchy_includes_empty_menu():
     # 表头 + 2 模块（空菜单的也要列出，不能漏）
     assert mn.max_row == 3
     bodies = [str(mn.cell(i, 2).value) for i in range(2, 4)]
-    assert any("待补" in b for b in bodies)
+    assert all(" > " in b for b in bodies)
+    assert any("待澄清" in b or "待确认" in b for b in bodies)
 
 
 def test_trace_without_requirement_no_crash():

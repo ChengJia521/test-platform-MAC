@@ -1,14 +1,17 @@
-"""用例工作簿的附加 Sheet：说明与覆盖自检（2026-10-31；2026-11-04 调整）。
+"""用例工作簿的附加 Sheet：说明与覆盖自检（2026-10-31；2026-11-06 调整）。
 
-待澄清清单**不再随用例文件输出**（2026-11-04 用户定）：追问走独立「追问文档」
-（导出 → 产品填答复 → 导回平台增强用例），用例文件保持干净的交付形态。
-pending 数据仍照常收集（编号回写用例标题/备注的机制不变），由 write_extra_sheets
-返回给调用方，调用方落项目级追问台账（web/question_store）。
+两条交付口径并存，由 `meta["id_style"]` 选：
+- 默认（平台 10 列稿）：待澄清清单**不随用例文件输出**（2026-11-04 用户定），
+  追问走独立「追问文档」（导出 → 产品填答复 → 导回平台增强用例）；
+  pending 数据照常收集并回写用例标题/备注，由 write_extra_sheets 返回调用方。
+- `id_style="v32"`（V3.2 交付稿）：按 `delivery_standard.md` §7「文末汇总」，
+  待澄清清单作为 sheet 随文件输出，正文 T-xx 与清单同号；自检页同时改口径，
+  不再说「不随用例文件输出」。
 
 模板结构固定、内容全部按本次生成结果动态填充——不写死项目名、模块名、
 章节号。生产方在 spec.write_workbook 末尾调 write_extra_sheets；消费方
 （read_workbook / _count_cases / ui extract / api cases）按 EXTRA_SHEETS 跳过，
-防止这两个 sheet 被当成用例统计（「待澄清清单」保留在白名单里是兼容存量文件）。
+防止这些 sheet 被当成用例统计（「待澄清清单」留在白名单里兼容存量文件）。
 
 sheet 的列名刻意不含「用例标题」四字：那是「是不是用例表」的唯一判据，
 带上就会被读成用例，统计口径立刻错。
@@ -39,7 +42,8 @@ from core.agents.case_agent.sheets_selfcheck import (  # noqa: F401
 # 不会被当成用例统计。
 EXTRA_SHEETS = ("待澄清清单", "说明与覆盖自检", "结构映射",
                 "核心流程", "通用覆盖矩阵", "用例评审表",
-                "需求追溯表", "页面菜单层级")
+                "需求追溯表", "页面菜单层级",
+                "文档信息", "知识库检索摘要")
 
 PENDING_COLS = ("编号", "待确认问题", "关联用例")
 SELFCHECK_COLS = ("条目", "内容")
@@ -230,30 +234,41 @@ def _style(ws, cols: tuple[str, ...]) -> None:
 
 def write_extra_sheets(wb, groups: dict[str, list[dict]], cases: list[dict],
                        meta: dict | None = None, pending: list[dict] | None = None) -> dict:
-    """在工作簿末尾追加「说明与覆盖自检」sheet，返回 {"pending": N}。
+    """在工作簿末尾追加附加 sheet，返回 {"pending": N}。
 
     pending 由调用方先算好再传：编号会回写用例的标题与备注，必须在用例行
     落盘之前完成，否则打印出来的是旧编号（调用方顺序：collect → 写用例 → 本函数）。
-    2026-11-04 起**不再写「待澄清清单」sheet**（用户定：追问走独立追问文档），
-    自检页只留一行汇总指向追问文档；返回的 pending 数量供调用方落追问台账。
+    V3.2 交付模式下先让交付页把新增的 T-xx 登记进同一本清单，再写自检页，
+    保证「自检页数 / 文档信息数 / 待澄清清单行数」三者是同一个数。
     """
     pending = (collect_pending(cases, (meta or {}).get("pending_items"))
                if pending is None else pending)
+    meta = dict(meta or {})
+    v32 = str(meta.get("id_style") or "") == "v32"
+    menu_tids: dict[str, str] = {}
+    if v32:
+        try:
+            from core.agents.case_agent import sheets_v32
+            menu_tids = sheets_v32.prepare_pending(cases, meta, pending)
+        except Exception as e:  # noqa: BLE001  登记失败不该让写盘失败
+            import sys as _sys
+            print(f"[sheets] 交付页待澄清登记跳过：{type(e).__name__}: {e}",
+                  file=_sys.stderr)
     # 自检页的「待澄清收敛」行要报同一个数（否则上面说「无需产品确认」、下面的
     # 追问汇总说「共 23 条」，同一张表两套结论）。这里只传数，不再调 collect_pending。
-    meta = dict(meta or {})
     meta.setdefault("pending_count", len(pending))
 
     ws2 = wb.create_sheet(EXTRA_SHEETS[1])
     for r, (k, v) in enumerate(selfcheck_rows(groups, cases, meta), 2):
         ws2.cell(r, 1, k)
         ws2.cell(r, 2, v)
-    # 追问汇总行：用例文件里看不到问题详情了，得告诉读者去哪拿。
     n = len(pending)
     ws2.cell(ws2.max_row + 1, 1, "追问与澄清")
     ws2.cell(ws2.max_row, 2,
-             f"共 {n} 条待澄清/口径问题，不随用例文件输出——"
-             "已随「追问文档」单独导出，产品答复后从用例生成页导回以补充用例。"
+             (f"共 {n} 条待澄清/口径问题，逐条见本文件「待澄清清单」页 T-xx，"
+              "正文备注引用同一编号。" if v32 else
+              f"共 {n} 条待澄清/口径问题，不随用例文件输出——"
+              "已随「追问文档」单独导出，产品答复后从用例生成页导回以补充用例。")
              if n else "本次生成未发现需要产品确认的缺输入信息。")
     _style(ws2, SELFCHECK_COLS)
     # 结构映射页（V3.2 Step 3）：章节树 → 模块/编号。编号与章节都来自落盘
@@ -269,14 +284,16 @@ def write_extra_sheets(wb, groups: dict[str, list[dict]], cases: list[dict],
             for i, v in enumerate(row, 1):
                 ws3.cell(r, i, v)
         _style(ws3, structure_map.COLS)
-    # V3.2 交付骨架补全（2026-11-06）：在末尾追加 5 个结构性 sheet
-    # （核心流程 / 通用覆盖矩阵 A~I / 用例评审表 / 需求追溯表 / 页面菜单层级）。
-    # 全部按本次生成结果动态填充，读取侧按 EXTRA_SHEETS 跳过，不污染用例统计。
+    # V3.2 交付骨架补全（2026-11-06）：追加 5 个结构性 sheet + §1/§7 三个必填页。
+    # 传入同一份 pending（V3.2 模式下已登记完新增 T-xx），保证正文、矩阵、
+    # 菜单、清单、文档信息五处引用同一个 T-xx。
     try:
         from core.agents.case_agent import sheets_v32
-        sheets_v32.build_all(wb, groups, cases, meta)
+        sheets_v32.build_all(wb, groups, cases, meta, pending, menu_tids)
     except Exception as e:  # noqa: BLE001  结构页不应阻断用例文件写出
         import sys as _sys
         print(f"[sheets_v32] 结构页生成跳过：{type(e).__name__}: {e}",
               file=_sys.stderr)
+    from core.agents.case_agent import sheets_v32_delivery as _dv
+    _dv.patch_selfcheck(ws2, v32)
     return {"pending": n}

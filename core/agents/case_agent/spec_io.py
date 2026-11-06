@@ -192,14 +192,28 @@ def write_workbook(cases: list[dict], path: str,
     # sheet 内仍然连续（规范要求），只是起点由全局游标决定。
     seq = 0
     module_ids: dict[str, list[str]] = {}
+    # V3.2 交付模式（meta.id_style=v32）：编号列改 §2 前缀号，平台号留在
+    # case dict 与备注列，供执行端与评审表标签列反查。默认链路一行不变。
+    v32 = str(meta.get("id_style") or "") == "v32"
+    if v32:
+        from core.agents.case_agent import sheets_v32_delivery as _dv
+        _dv.assign_v32_ids(cases, str(meta.get("project") or ""))
     for name, group in groups.items():
         ws = wb.create_sheet(name)
         for r, case in enumerate(group, 2):
             seq += 1
-            no = f"{prefix}-{seq:03d}"
+            platform_no = f"{prefix}-{seq:03d}"
+            no = str(case.get("V32_ID") or platform_no) if v32 else platform_no
             module_ids.setdefault(name, []).append(no)
+            # 回写给下游附加页：评审表标签列、追溯表反查都要拿真实编号。
+            # 此前只写进 cell，case dict 里没有，评审表「编号」列整列为空
+            # （mac 判 fd6ceba 的 §2 必填第 2 条）。
+            case[ID_COL] = platform_no
             for i, col in enumerate(cols, 1):
                 val = no if col == ID_COL else (case.get(col, "") or None)
+                if v32 and col == "备注":
+                    tag = f"平台编号：{platform_no}"
+                    val = (str(val) + "；" if val else "") + tag
                 ws.cell(r, i, val)
         style_sheet(ws, cols)
     # 结构映射页（V3.2 Step 3，2026-11-06）要按落盘时的真实编号反查章节，

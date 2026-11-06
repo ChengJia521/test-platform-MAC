@@ -1,31 +1,25 @@
 # -*- coding: utf-8 -*-
-"""V3.2 交付骨架补全：5 个结构性 sheet（2026-11-06）。
+"""V3.2 交付编排：通用覆盖矩阵 A~I / 用例评审表 / 汇总 5+3 页。
 
-mac 复审 -14 时指出的「V3.2 七项检查」里，平台缺的 5 个结构页：
-① 核心流程（F-xx 树，Step 2）② 通用覆盖矩阵 A~I ③ 用例评审表（类型/标签列）
-④ 需求追溯表（段落 → 编号）⑤ 页面菜单层级（模块 > 页面）。
+2026-11-06 按 mac 判 `fd6ceba` 的 8 项整改重做：
+- 矩阵改 §4 三态打勾表（已覆盖 / 待澄清 T-xx / 不触发+依据），列具体编号，
+  删掉「命中 N 条用例（命中数≠覆盖数）」这种不能交付的模糊说法；
+- 评审表编号列填 §2 `{前缀}-{两位序号}`，名称列补 §4.2.1
+  `{产品} > {页面/Tab} > {功能点}`，标签列留平台号双向反查；
+- 页面菜单/流程/追溯三页在 sheets_v32_pages.py，§1/§7 必填页与编号注册
+  在 sheets_v32_delivery.py（拆文件是 300 行红线）。
 
-全部按本次生成结果**动态填充**，不写死项目名/模块名/章节号；列名刻意不含
-「用例标题」四字（那是「是不是用例表」的唯一判据，带上会被读成用例、污染统计）。
-读取侧（read_workbook / _count_cases / ui extract / api cases）按 EXTRA_SHEETS 跳过，
-不会把这些页算进用例数。
-
-数据来源（全部真实，不臆造用例）：
-- 核心流程：项目 flows.json（与 flow_matrix 同源）。
-- 覆盖矩阵 / 追溯表 / 菜单层级 / 评审表：落盘用例集 + 需求原文 + 落盘编号。
+列名刻意不含「用例标题」四字，读取侧按 EXTRA_SHEETS 跳过，不污染用例统计。
 """
-
 from __future__ import annotations
 
-from collections import defaultdict
+from core.agents.case_agent import sheets_v32_delivery as _dv
+from core.agents.case_agent import sheets_v32_pages as _pages
 
-from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
+_style = _dv.style
 
-_HEADER_FILL = "4472C4"
-
-# 覆盖矩阵维度（与 sheets_selfcheck.DIM_ROWS 同口径，但展开成 V3.2 矩阵表形态）。
-# 维度 → (标题, 触发/覆盖关键词)。判定只看用例实际内容，不采信声明。
+# 覆盖矩阵维度（与 sheets_selfcheck.DIM_ROWS 同口径，展开成 V3.2 打勾表形态）。
+# 维度 → (标题, 触发/覆盖关键词)。判定只看实际内容，不采信声明。
 _MATRIX_DIMS = (
     ("A", "数据输入与校验", ("必填", "唯一", "重复", "枚举", "越界", "负数",
                           "非数字", "长度", "超长", "字符", "格式", "日期", "数值", "为空")),
@@ -39,26 +33,9 @@ _MATRIX_DIMS = (
 _NFR_KWS = ("性能", "并发", "响应时间", "sla", "吞吐", "压测")
 
 
-def _style(ws, cols: tuple[str, ...], widths: dict[str, int] | None = None) -> None:
-    """§3.6 样式：微软雅黑、表头 4472C4 白字加粗、列宽、冻结首行。"""
-    head_font = Font(name="微软雅黑", size=11, bold=True, color="FFFFFF")
-    head_fill = PatternFill(fill_type="solid", fgColor=_HEADER_FILL)
-    body_font = Font(name="微软雅黑", size=10, color="000000")
-    for i, col in enumerate(cols, 1):
-        cell = ws.cell(1, i, col)
-        cell.font, cell.fill = head_font, head_fill
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        ws.column_dimensions[get_column_letter(i)].width = (widths or {}).get(col, 22)
-    for row in ws.iter_rows(min_row=2, max_col=len(cols)):
-        for cell in row:
-            cell.font = body_font
-            cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
-    ws.freeze_panes = "A2"
-
-
 def _blob(case: dict) -> str:
     return " ".join(str(case.get(k) or "") for k in
-                   ("用例标题", "测试步骤", "预期结果", "备注")).lower()
+                    ("用例标题", "测试步骤", "预期结果", "备注")).lower()
 
 
 def _hit(text: str, kws: tuple[str, ...]) -> bool:
@@ -66,76 +43,84 @@ def _hit(text: str, kws: tuple[str, ...]) -> bool:
     return any(k.lower() in t for k in kws)
 
 
-# ---------------------------------------------------------------- ① 核心流程
-def _sheet_flow(wb, meta: dict) -> None:
-    project = str(meta.get("project") or "")
-    try:
-        from core.generator import flow_matrix as _fm
-        cfg = _fm.load(project)
-    except Exception:  # noqa: BLE001  读不到配置不该让写盘失败
-        cfg = {}
-    rows: list[list] = []
-    fid = 0
-    for mod in (cfg.get("modules") or []):
-        keys = mod.get("match") or []
-        module_name = keys[-1] if keys else ""
-        for fl in (mod.get("flows") or []):
-            fid += 1
-            title = str(fl.get("title") or "")
-            steps = fl.get("steps") or []
-            tree = "\n".join(
-                f"{i}. {str(s.get('do') or '').strip()} → {str(s.get('expect') or '').strip()}"
-                for i, s in enumerate(steps, 1))
-            rows.append([f"F-{fid:02d}", title, module_name, tree])
-    if not rows:
-        rows = [["—", "本项目未配置 flows.json，未产出核心流程", "—", "—"]]
-    ws = wb.create_sheet("核心流程")
-    cols = ("流程编号", "名称", "所属模块", "步骤树（操作 → 预期）")
-    for r, row in enumerate(rows, 2):
-        for c, v in enumerate(row, 1):
-            ws.cell(r, c, v)
-    _style(ws, cols, {"流程编号": 12, "名称": 40, "所属模块": 26, "步骤树（操作 → 预期）": 70})
+def _ids_of(hits: list[dict]) -> str:
+    """把命中检查点列成具体编号（§4 触发行「须有点」），不写「命中 N 条」。"""
+    ids = [str(c.get("V32_ID") or c.get("用例编号") or "") for c in hits]
+    ids = [x for x in ids if x]
+    head = "、".join(ids[:4])
+    return head + (f" 等 {len(ids)} 条" if len(ids) > 4 else "")
+
+
+def _tid_of(pending: list[dict], ref: str) -> str:
+    return next((str(it.get("id") or "") for it in pending
+                 if str(it.get("ref") or "") == ref), "")
+
+
+def prepare_pending(cases: list[dict], meta: dict,
+                    pending: list[dict]) -> dict[str, str]:
+    """交付页要登记的 T-xx 先入清单，自检页与清单页才能报同一个数。
+
+    只在 V3.2 交付模式（meta.id_style=v32）生效：普通生成链路的
+    `pending_out` 条数是台账契约，不能因为多出几张结构页就变。
+    """
+    if str((meta or {}).get("id_style") or "") != "v32":
+        return {}
+    mts = _dv.menu_tids(cases, pending)
+    req = str((meta or {}).get("requirement") or "")
+    for code, name, kws in _MATRIX_DIMS:
+        if _hit(req, kws) and not [c for c in cases if _hit(_blob(c), kws)]:
+            _dv.new_pending(
+                pending,
+                f"【口径】{code} {name} 维度 PRD 提及触发，本批未产出对应检查点，"
+                "请确认是否忽略或补充", f"通用覆盖矩阵 {code}")
+    return mts
 
 
 # ---------------------------------------------------------------- ② 覆盖矩阵
-def _sheet_matrix(wb, cases: list[dict], meta: dict) -> None:
+def _sheet_matrix(wb, cases: list[dict], meta: dict, pending: list[dict]) -> None:
+    """§4 打勾表：每行只写「已覆盖 / 待澄清 T-xx / 不触发（依据）」三态。"""
     req = str(meta.get("requirement") or "")
     rows: list[list] = []
     for code, name, kws in _MATRIX_DIMS:
         trig = _hit(req, kws)
-        cov = sum(1 for c in cases if _hit(_blob(c), kws))
-        if cov:
-            if trig:
-                note = f"PRD 提及，命中 {cov} 条用例（命中数≠覆盖数，以事实核对为准）"
-            else:
-                note = f"PRD 未明写该维度，但产出 {cov} 条相关用例（命中数≠覆盖数）"
-            status = "已覆盖"
+        hits = [c for c in cases if _hit(_blob(c), kws)]
+        ref = f"通用覆盖矩阵 {code}"
+        if trig and hits:
+            status, note = "已覆盖", "依据：本批检查点 " + _ids_of(hits)
         elif trig:
-            status, note = "待澄清", "PRD 提及该维度，但未产出对应用例，需补充或确认是否忽略"
+            tid = _tid_of(pending, ref)
+            status = f"待澄清 {tid}" if tid else "待澄清"
+            note = ("依据：触发但无检查点，已登记待澄清清单" if tid
+                    else "依据：触发但无检查点，待登记待澄清清单")
+        elif hits:
+            status, note = "不触发", (
+                f"依据：PRD 未明写该维度；本批另有 {_ids_of(hits)} 属相邻场景，"
+                "不计入该维覆盖")
         else:
-            status, note = "未触发", "PRD 未提及相关场景，按 V3.2 跳过"
+            status, note = "不触发", "依据：PRD 未提及相关场景，§4 矩阵模板标跳过"
         rows.append([f"{code} {name}", "是" if trig else "否", status, note])
     openapi = str(meta.get("openapi") or "").strip()
     if openapi:
-        rows.append(["H 接口契约", "是", "已覆盖", f"OpenAPI：{openapi}"])
+        rows.append(["H 接口契约", "是", "已覆盖", f"依据：提供 OpenAPI 定义 {openapi}"])
     else:
-        rows.append(["H 接口契约", "否", "未触发", "未提供 OpenAPI 定义"])
-    nfr = sum(1 for c in cases if _hit(_blob(c), _NFR_KWS))
+        rows.append(["H 接口契约", "否", "不触发", "依据：未提供 OpenAPI 定义，H 维不叠加"])
+    nfr = [c for c in cases if _hit(_blob(c), _NFR_KWS)]
     if nfr:
-        rows.append(["I 非功能", "是", "已覆盖", f"命中 {nfr} 条（性能/并发/SLA 类）"])
+        rows.append(["I 非功能", "是", "已覆盖", "依据：本批检查点 " + _ids_of(nfr)])
     else:
-        rows.append(["I 非功能", "否", "未触发", "PRD 未提 SLA/性能指标"])
+        rows.append(["I 非功能", "否", "不触发", "依据：PRD 未提 SLA/性能指标，附录按需加载"])
     ws = wb.create_sheet("通用覆盖矩阵")
     cols = ("维度", "本技能是否触发", "已覆盖/待澄清", "备注")
     for r, row in enumerate(rows, 2):
         for c, v in enumerate(row, 1):
             ws.cell(r, c, v)
-    _style(ws, cols, {"维度": 24, "本技能是否触发": 14, "已覆盖/待澄清": 14, "备注": 64})
+    _style(ws, cols, {"维度": 24, "本技能是否触发": 14,
+                      "已覆盖/待澄清": 18, "备注": 66})
 
 
 # ---------------------------------------------------------------- ③ 用例评审表
 def _classify(case: dict) -> str:
-    """按用例实际内容归类（不臆造）：返回 V3.2 类型枚举之一。"""
+    """按用例实际内容归类：返回 §4.2 类型枚举之一，不臆造。"""
     blob = _blob(case)
     title = str(case.get("用例标题") or "")
     note = str(case.get("备注") or "")
@@ -148,20 +133,31 @@ def _classify(case: dict) -> str:
     return "functional"
 
 
-def _sheet_review(wb, cases: list[dict], meta: dict) -> None:
+def _sheet_review(wb, cases: list[dict], meta: dict,
+                  menu_tids: dict[str, str]) -> None:
+    """§4.2 五列；编号列填 §2 前缀号，名称列补 §4.2.1 全程路径。
+
+    平台 `UI-xxx` 号放标签列：10 列模板执行端靠它引用；评审表用 V3.2 号，
+    两套号在同一行可反查，不丢追溯。
+    """
     product = str(meta.get("product") or meta.get("project") or "本项目")
     rows: list[list] = []
     for c in cases:
-        no = str(c.get("用例编号") or "")
+        vid = str(c.get("V32_ID") or c.get("用例编号") or "—")
+        platform_id = str(c.get("用例编号") or "")
         title = str(c.get("用例标题") or "")
         pri = str(c.get("优先级") or "")
         menu = str(c.get("页面菜单") or "").strip()
         module = str(c.get("模块") or "").strip()
         typ = _classify(c)
-        name = f"{product} > {menu} > {title}" if menu else f"{product} > {title}"
-        tags = [t for t in (menu, module) if t and t not in name]
-        # 标题里已含路径词就不重复进标签
-        rows.append([no, name, pri, typ, "、".join(tags) if tags else "—"])
+        if menu:
+            page = menu
+        else:
+            tid = menu_tids.get(module, "")
+            page = f"（页面名待澄清 {tid}）" if tid else "（页面名待确认）"
+        name = f"{product} > {page} > {title}"
+        tags = [t for t in (platform_id, module) if t and t not in name]
+        rows.append([vid, name, pri, typ, "、".join(tags) if tags else "—"])
     if not rows:
         rows = [["—", "—", "—", "—", "—"]]
     ws = wb.create_sheet("用例评审表")
@@ -169,76 +165,31 @@ def _sheet_review(wb, cases: list[dict], meta: dict) -> None:
     for r, row in enumerate(rows, 2):
         for c, v in enumerate(row, 1):
             ws.cell(r, c, v)
-    _style(ws, cols, {"编号": 12, "名称": 60, "优先级": 10, "类型": 22, "标签": 24})
+    _style(ws, cols, {"编号": 12, "名称": 62, "优先级": 10,
+                      "类型": 22, "标签": 26})
 
 
-# ---------------------------------------------------------------- ④ 需求追溯表
-def _sheet_trace(wb, meta: dict) -> None:
-    req = str(meta.get("requirement") or "")
-    mod_ids = (meta or {}).get("module_ids") or {}
-    cols = ("需求段落/标题", "用例编号范围", "覆盖说明")
-    if not (req.strip() and mod_ids):
-        rows = [["—", "—", "未提供需求原文或落盘编号，无法生成追溯表"]]
-    else:
-        from core.agents.case_agent import structure_map as _sm
-        raw = _sm.build_rows(req, mod_ids)
-        rows = []
-        for depth, title, module, ids, cnt in raw:
-            indent = "　" * (int(depth) - 1) if isinstance(depth, int) else 0
-            seg = f"{indent}{title}"
-            if module != "—":
-                note = f"映射到模块「{module}」，{cnt} 条用例（{ids}）"
-            else:
-                note = "未映射到模块（覆盖缺口，需确认是否应补用例）"
-            rows.append([seg, ids, note])
-    ws = wb.create_sheet("需求追溯表")
-    for r, row in enumerate(rows, 2):
-        for c, v in enumerate(row, 1):
-            ws.cell(r, c, v)
-    _style(ws, cols, {"需求段落/标题": 48, "用例编号范围": 40, "覆盖说明": 56})
+def build_all(wb, groups: dict, cases: list[dict], meta: dict | None = None,
+              pending: list[dict] | None = None,
+              menu_tids: dict[str, str] | None = None) -> dict:
+    """追加 5 个结构页 + §1/§7 三个交付必填页，返回平台号 → V3.2 号映射。
 
-
-# ---------------------------------------------------------------- ⑤ 页面菜单层级
-def _sheet_menu(wb, cases: list[dict], meta: dict) -> None:
-    mm: dict[str, set] = defaultdict(set)
-    cnt: dict[str, int] = defaultdict(int)
-    for c in cases:
-        m = str(c.get("模块") or "").strip()
-        p = str(c.get("页面菜单") or "").strip()
-        if m:
-            if p:
-                mm[m].add(p)
-            cnt[m] += 1
-    rows: list[list] = []
-    for m in sorted(cnt):
-        pages = sorted(mm.get(m, ()))
-        path = " > ".join(pages) if pages else "（页面菜单为空，待补）"
-        rows.append([m, path, cnt[m]])
-    if not rows:
-        rows = [["—", "—", 0]]
-    ws = wb.create_sheet("页面菜单层级")
-    cols = ("模块", "页面路径（模块 > 页面）", "用例条数")
-    for r, row in enumerate(rows, 2):
-        for c, v in enumerate(row, 1):
-            ws.cell(r, c, v)
-    _style(ws, cols, {"模块": 30, "页面路径（模块 > 页面）": 56, "用例条数": 12})
-
-
-def build_all(wb, groups: dict, cases: list[dict], meta: dict | None = None) -> None:
-    """在已打开的工作簿末尾追加 5 个 V3.2 结构 sheet。
-
-    守卫：没有 project / requirement 上下文时直接跳过——追溯表与覆盖矩阵
-    依赖需求原文、核心流程依赖 flows.json（按项目），缺上下文建出来的
-    是空壳；且空上下文通常是单测/最小调用，不该为它们付出构建成本。
+    守卫：没有 project / requirement 上下文时跳过（空上下文建出来是空壳，
+    且多为单测/最小调用，不该为它们付出构建成本）。
     """
     meta = meta or {}
     if not (meta.get("project") or meta.get("requirement")):
-        return
-    _sheet_flow(wb, meta)
-    _sheet_matrix(wb, cases, meta)
-    _sheet_review(wb, cases, meta)
-    _sheet_trace(wb, meta)
-    _sheet_menu(wb, cases, meta)
+        return {}
+    pend = pending if pending is not None else []
+    mts = menu_tids if menu_tids is not None else {}
+    ids = _dv.assign_v32_ids(cases, str(meta.get("project") or ""))
+    _pages.sheet_flow(wb, meta, cases)
+    _sheet_matrix(wb, cases, meta, pend)
+    _sheet_review(wb, cases, meta, mts)
+    _pages.sheet_trace(wb, meta)
+    _pages.sheet_menu(wb, cases, meta, mts)
+    _dv.build_delivery(wb, cases, meta, pend, ids)
+    return ids
 
 
-__all__ = ["build_all"]
+__all__ = ["build_all", "prepare_pending"]
