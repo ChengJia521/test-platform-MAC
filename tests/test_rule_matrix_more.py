@@ -35,13 +35,23 @@ def _titles(rows):
 
 
 def test_format_cases_digit_span():
+    # V3.2 边界值：每个端点一条（-1/边界/+1 各自可判定），5~6 位合法 → 拆 4 条。
     rows = rm.format_cases(_TEXT, "甲查询", "甲查询")
-    assert len(rows) == 1, _titles(rows)
-    c = rows[0]
-    assert "5位与6位" in c["用例标题"]
-    assert c["测试步骤"].count("、") == 2 and c["预期结果"].count("、") == 2
-    assert "7 位" in c["测试步骤"] and "4 位" in c["测试步骤"]
-    assert "5位/6位号" in c["备注"]
+    assert len(rows) == 4, _titles(rows)
+    titles = _titles(rows)
+    assert "【边界】取值 5 位（合法下限）通过校验" in titles
+    assert "【边界】取值 6 位（合法上限）通过校验" in titles
+    assert "【边界】取值 4 位（低于下限）被校验拦截" in titles
+    assert "【边界】取值 7 位（高于上限）被校验拦截" in titles
+    # 每条 1 步 1 预期、无占位符
+    for c in rows:
+        assert c["测试步骤"].count("、") == 1 and c["预期结果"].count("、") == 1
+        assert "以实测为准" not in c["预期结果"]
+    # 越界两条的预期是可判定事实（被拦截、不发起），口径缺口进备注
+    blocked = [c for c in rows if "被校验拦截" in c["用例标题"]]
+    assert len(blocked) == 2
+    assert all("不发起查询" in c["预期结果"] for c in blocked)
+    assert all("5位/6位号" in c["备注"] for c in rows)
 
 
 def test_caseless_cases():

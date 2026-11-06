@@ -70,3 +70,38 @@ def test_summary_reports_lines():
     stat = {"stripped": 2, "lines": 1}
     assert "2 条" in expect_clean.summary(stat) and "1 行" in expect_clean.summary(stat)
     assert expect_clean.summary({"stripped": 0}) == "预期无文案占位符"
+
+
+def test_embedded_prefix_placeholder_stripped():
+    """嵌在别词里的占位：`（拦截反馈文案以实测为准）` 早先漏摘。"""
+    c = _case("1、其余取值被拦截，不发起查询（拦截反馈文案以实测为准）。")
+    out, _ = expect_clean.strip([c])
+    assert "以实测为准" not in out[0]["预期结果"], out[0]["预期结果"]
+    assert "不发起查询" in out[0]["预期结果"]
+    assert "提示文案需求未写" in out[0]["备注"]
+
+
+def test_business_rule_hedge_routed_to_pending():
+    """「被拒绝或被截断（拒绝整批还是只取前 100 行，以实测为准）」——规则没写死，
+    模糊口径必须进待澄清，预期只留可判定事实。"""
+    c = _case("1、第 101 行被拒绝或被截断，页面给出上限提示"
+              "（拒绝整批还是只取前 100 行，以实测为准）。")
+    out, _ = expect_clean.strip([c])
+    assert "以实测为准" not in out[0]["预期结果"], out[0]["预期结果"]
+    assert "被拒绝或被截断" not in out[0]["预期结果"]
+    assert "页面给出上限提示" in out[0]["预期结果"]
+    assert "口径待澄清" in out[0]["备注"] and "拒绝整批还是只取前 100 行" in out[0]["备注"]
+
+
+def test_bare_leading_placeholder_stripped():
+    """裸前导形态：`文件名称结构以实测为准（需求未给示例）`。"""
+    c = _case("1、文件名称结构以实测为准（需求未给示例）。")
+    out, _ = expect_clean.strip([c])
+    assert "以实测为准" not in out[0]["预期结果"], out[0]["预期结果"]
+    assert "文件名称结构" in out[0]["预期结果"]
+
+
+def test_ambiguity_collected_once_when_appears_twice():
+    c = _case("1、a（拦截反馈文案以实测为准）。\n2、b（拦截反馈文案以实测为准）。")
+    out, _ = expect_clean.strip([c])
+    assert out[0]["备注"].count("提示文案需求未写") == 1, out[0]["备注"]

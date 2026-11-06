@@ -23,6 +23,8 @@ Step 6 校验。平台此前产出按模块平铺（UI-001..120），评审拿�
 
 from __future__ import annotations
 
+import re
+
 __all__ = ["build_rows", "COLS"]
 
 COLS = ("层级", "章节标题（原文）", "对应模块", "用例编号", "条数")
@@ -39,12 +41,29 @@ def _fmt_ids(ids: list[str]) -> str:
     return f"{ids[0]} ~ {ids[-1]}（{len(ids)} 条）"
 
 
+def _norm(s: str) -> str:
+    """归一：只剥标点/空格/层级符，不并 CJK 字——避免把「甲子页」误并到「乙子页」。
+
+    「子页A/子页B」vs「子页A子页B」差一个斜杠，归一后相等；「甲子页」vs「乙子页」
+    归一后仍不等（甲/乙是不同字）。这正是「精确同名 + 归一」要的效果：
+    放过标点变体、卡死语义变体。
+    """
+    return re.sub(r"[^\u4e00-\u9fa5A-Za-z0-9]", "", str(s or ""))
+
+
 def build_rows(requirement: str, module_ids: dict[str, list[str]]) -> list[list]:
     """需求原文 + 落盘编号 → 结构映射行：[层级, 标题, 模块, 编号, 条数]。"""
     from core.generator import sections as _sec
 
     body = str(requirement or "")
-    names_ids = module_ids or {}
+    raw = module_ids or {}
+    norm_ids = {}                 # 归一名 → 原始模块名（歧义则留空，不猜）
+    for n in raw:
+        k = _norm(n)
+        if k and k not in norm_ids:
+            norm_ids[k] = n
+        elif k in norm_ids:
+            norm_ids[k] = ""      # 两个模块归一撞车 → 不映射（宁可漏报）
     deepest = dict(_sec.split(body))          # 最细一级章节（标题 → 正文）
     rows: list[list] = []
     seen: set[tuple[int, str]] = set()
@@ -55,11 +74,12 @@ def build_rows(requirement: str, module_ids: dict[str, list[str]]) -> list[list]
         seen.add(key)
         module, ids = "—", []
         if title in deepest:                  # 只在最细一级落映射
-            # 只认**精确同名**（编号剥掉后的短标题）：Jaccard 相似匹配会把
-            # 「3.1.2 乙子页」认成「甲子页」（一字之差），映射页据此报covered
-            # 就是假覆盖——映射页宁可漏报（0 条让评审追问）不许误报。
+            # 精确同名 + 归一：放过「子页A/子页B」vs「子页A子页B」这类标点变体，
+            # 卡死「甲子页」vs「乙子页」这类语义变体（归一后二者仍不等）。
             short = _sec.short_title(title)
-            if short and short in names_ids:
-                module, ids = short, names_ids[short]
+            nk = _norm(short)
+            if short and nk in norm_ids and norm_ids[nk]:
+                module = norm_ids[nk]
+                ids = raw[module]
         rows.append([depth, title, module, _fmt_ids(ids), len(ids)])
     return rows
