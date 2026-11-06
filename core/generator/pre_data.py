@@ -1,0 +1,104 @@
+# -*- coding: utf-8 -*-
+"""前置「数据起始状态」与用例正文的同源核对（2026-11-06，从 pre_cond 拆出）。
+
+## 为什么要有这一层（mac 侧交接指出的自相矛盾）
+
+交付稿 120 条里 99 条前置写「环境中已存在 键字段 = 甲值 的记录」，但当轮
+正文（步骤/预期）实际用的是乙值/丙值——评审一眼看到：前置准备的
+数据与正文操作的数据不是同一条。这不是文案糙，是**复现不了**：执行人按前置
+准备了 A 值的数据，步骤却在查 B 值。
+
+## 同源怎么保证（业务词不进代码）
+
+项目在 config/precondition.json 里声明数据池的**文件、列表键、字段名、状态**：
+
+    "data_pool": {"file": "数据池.json", "list_key": "items",
+                  "field": "键字段", "status": "confirmed"}
+
+平台据此抽出登记过的合法数据值，再回到用例正文里找「正文实际用的是哪几个值」：
+
+    正文提到池里的值   → 数据起始状态 = 「环境中已存在 <键字段> = <那几个值> 的记录」
+    正文没提池里的值   → 维持原 key_value（导航键，环境确有数据）
+                         ——正文没提别的值就不构成矛盾，宁少报不误报
+
+键字段名与值池都是**项目事实**；平台只认一条语言判据——「配置值在正文里出现
+过」。换领域（订单号/交易号/设备号）零改动。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+
+__all__ = ["pool_values", "pick_used", "data_statement"]
+
+
+def _cfg(project: str, name: str) -> dict:
+    if not project:
+        return {}
+    base = os.path.join("data", "projects", project, "config")
+    for p in (os.path.join(base, name),
+              os.path.join("data", "projects", project, name)):
+        if os.path.exists(p):
+            try:
+                with open(p, encoding="utf-8") as f:
+                    d = json.load(f)
+                return d if isinstance(d, dict) else {}
+            except Exception:  # noqa: BLE001  配置坏了不能挡住生成
+                return {}
+    return {}
+
+
+def pool_values(project: str) -> list[str]:
+    """项目声明的合法数据值池（config/precondition.json 的 data_pool 描述符）。
+
+    描述符缺 file/list_key/field 时返回空——没有登记就不做同源核对，
+    前置维持原样，绝不猜一个值出来。
+    """
+    desc = _cfg(project, "precondition.json").get("data_pool") or {}
+    file = str(desc.get("file") or "").strip()
+    lkey = str(desc.get("list_key") or "").strip()
+    field = str(desc.get("field") or "").strip()
+    want = str(desc.get("status") or "").strip()
+    if not (file and lkey and field):
+        return []
+    rows = _cfg(project, file).get(lkey) or []
+    vals: list[str] = []
+    for r in (rows if isinstance(rows, list) else []):
+        if isinstance(r, dict):
+            if want and str(r.get("status") or "") != want:
+                continue
+            v = r.get(field)
+        else:
+            v = r if isinstance(r, str) else ""
+        v = str(v or "").strip()
+        if v and v not in vals:
+            vals.append(v)
+    return vals
+
+
+def pick_used(project: str, body: str) -> list[str]:
+    """正文（步骤+预期）里实际用到的池值，按出现顺序去重。"""
+    s = str(body or "")
+    if not s:
+        return []
+    return [v for v in pool_values(project) if v and v in s]
+
+
+def statement(env: dict, project: str, body: str = "") -> str:
+    """「数据起始状态」一句话。env_profile 登记了数据集时优先用它（原口径不变）。"""
+    sets = env.get("data_sets") or {}
+    if isinstance(sets, dict) and sets:
+        k, v = next(iter(sets.items()))
+        return f"环境中已有「{k}」数据（{v}）" if v else f"环境中已有「{k}」数据"
+    pre = _cfg(project, "precondition.json")
+    key, val = pre.get("key_field"), pre.get("key_value")
+    used = pick_used(project, body)
+    if key and used:
+        # 正文用的值必须与前置准备的数据同一条（99 条前置写 A 车、正文查 B 车
+        # 的教训）；键名来自项目配置，值来自正文——两边都有出处。
+        return f"环境中已存在 {key} = {'、'.join(used[:5])} 的记录"
+    if key and val:
+        # 环境里确有数据的那条导航键，来自项目配置而非平台猜测。
+        return f"环境中已存在 {key} = {val} 的记录"
+    return "本用例所需数据由测试步骤现场构造，不依赖环境既有数据"

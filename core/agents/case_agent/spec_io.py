@@ -191,15 +191,20 @@ def write_workbook(cases: list[dict], path: str,
     # 根本指不出是哪一条。全局连编后全表唯一，引用无歧义。
     # sheet 内仍然连续（规范要求），只是起点由全局游标决定。
     seq = 0
+    module_ids: dict[str, list[str]] = {}
     for name, group in groups.items():
         ws = wb.create_sheet(name)
         for r, case in enumerate(group, 2):
             seq += 1
             no = f"{prefix}-{seq:03d}"
+            module_ids.setdefault(name, []).append(no)
             for i, col in enumerate(cols, 1):
                 val = no if col == ID_COL else (case.get(col, "") or None)
                 ws.cell(r, i, val)
         style_sheet(ws, cols)
+    # 结构映射页（V3.2 Step 3，2026-11-06）要按落盘时的真实编号反查章节，
+    # 所以编号现场顺手把 模块 → 编号清单 记进 meta 传下去。
+    meta["module_ids"] = module_ids
     sheets.write_extra_sheets(wb, groups, cases, meta, pending)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     wb.save(path)

@@ -32,13 +32,17 @@ from core.agents.case_agent.sheets_selfcheck import (  # noqa: F401
 )
 
 # 附加 sheet 名（读取侧跳过用；也是「不是用例表」的白名单）。
-EXTRA_SHEETS = ("待澄清清单", "说明与覆盖自检")
+# 「结构映射」（2026-11-06，V3.2 Step 3）：需求章节树 → 模块/用例编号的对应页，
+# 需求原文没登记（meta 无 requirement）时不产出。
+EXTRA_SHEETS = ("待澄清清单", "说明与覆盖自检", "结构映射")
 
 PENDING_COLS = ("编号", "待确认问题", "关联用例")
 SELFCHECK_COLS = ("条目", "内容")
 
 _HEADER_FILL = "4472C4"
-_WIDTHS = {"编号": 10, "待确认问题": 60, "关联用例": 46, "条目": 34, "内容": 92}
+_WIDTHS = {"编号": 10, "待确认问题": 60, "关联用例": 46, "条目": 34, "内容": 92,
+           "层级": 8, "章节标题（原文）": 54, "对应模块": 26, "用例编号": 34,
+           "条数": 8}
 
 _T_ID = re.compile(r"T-\d+")
 _PLACEHOLDER = re.compile(r"T-xx")
@@ -247,4 +251,17 @@ def write_extra_sheets(wb, groups: dict[str, list[dict]], cases: list[dict],
              "已随「追问文档」单独导出，产品答复后从用例生成页导回以补充用例。"
              if n else "本次生成未发现需要产品确认的缺输入信息。")
     _style(ws2, SELFCHECK_COLS)
+    # 结构映射页（V3.2 Step 3）：章节树 → 模块/编号。编号与章节都来自落盘
+    # 现场（meta["module_ids"] 是 write_workbook 编号时记下的），不是重算。
+    req = str((meta or {}).get("requirement") or "")
+    mod_ids = (meta or {}).get("module_ids") or {}
+    if req.strip() and mod_ids:
+        from core.agents.case_agent import structure_map
+        ws3 = wb.create_sheet(EXTRA_SHEETS[2])
+        for i, col in enumerate(structure_map.COLS, 1):
+            ws3.cell(1, i, col)
+        for r, row in enumerate(structure_map.build_rows(req, mod_ids), 2):
+            for i, v in enumerate(row, 1):
+                ws3.cell(r, i, v)
+        _style(ws3, structure_map.COLS)
     return {"pending": n}

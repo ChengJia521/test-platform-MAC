@@ -137,24 +137,31 @@ def validate_env_profile(data) -> list[str]:
 
 def validate_precondition(data) -> list[str]:
     """前置导航：{"key_field": 控件名, "key_value": 键值, "query_button": 按钮,
-    "wait_ms": 正整数}。`plate` 是 key_value 的历史别名，只为存量项目保留。"""
+    "wait_ms": 正整数}。`plate` 是 key_value 的历史别名，只为存量项目保留。
+    `data_pool`（2026-11-06）：数据池来源描述符，供 `pre_data` 做「前置数据与
+    正文同源」核对；file/list_key/field 必填且为字符串，status 可选。"""
     if not isinstance(data, dict):
         return ["precondition 必须是对象"]
-    _ok_keys = ("key_field", "key_value", "plate", "query_button", "wait_ms")
-    errs: list[str] = []
-    for k in ("key_field", "key_value", "plate", "query_button"):
-        if k in data and not isinstance(data[k], str):
-            errs.append("%s 必须是字符串" % k)
-    if "wait_ms" in data and not (_is_int(data["wait_ms"])
-                                  and data["wait_ms"] > 0):
+    _ok_keys = ("key_field", "key_value", "plate", "query_button", "wait_ms", "data_pool")
+    errs = ["%s 必须是字符串" % k for k in ("key_field", "key_value", "plate",
+            "query_button") if k in data and not isinstance(data[k], str)]
+    if "wait_ms" in data and not (_is_int(data["wait_ms"]) and data["wait_ms"] > 0):
         errs.append("wait_ms 必须是正整数")
     if "plate" in data and "key_value" not in data:
         errs.append("plate 是历史别名，请改用 key_value（同一个值，语义与领域无关）")
+    dp = data.get("data_pool")
+    if isinstance(dp, dict):
+        errs += ["data_pool.%s 必须是非空字符串" % k for k in ("file", "list_key",
+                 "field") if not isinstance(dp.get(k), str) or not dp.get(k, "").strip()]
+        if "status" in dp and not isinstance(dp["status"], str):
+            errs.append("data_pool.status 必须是字符串")
+    elif "data_pool" in data:
+        errs.append("data_pool 必须是对象（file/list_key/field[/status]）")
     unknown = [k for k in data
                if k not in _ok_keys and not k.startswith("_")]
     if unknown:
-        errs.append("未知字段：%s（合法字段 %s）"
-                    % ("、".join(sorted(unknown)), "/".join(_ok_keys)))
+        errs.append("未知字段：%s（合法字段 %s）" % (
+            "、".join(sorted(unknown)), "/".join(_ok_keys)))
     return errs
 
 

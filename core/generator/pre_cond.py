@@ -77,17 +77,10 @@ def _account(env: dict) -> str:
     return "；".join(parts)
 
 
-def _data(env: dict, project: str) -> str:
-    sets = env.get("data_sets") or {}
-    if isinstance(sets, dict) and sets:
-        k, v = next(iter(sets.items()))
-        return f"环境中已有「{k}」数据（{v}）" if v else f"环境中已有「{k}」数据"
-    pre = _cfg(project, "precondition.json")
-    key, val = pre.get("key_field"), pre.get("key_value")
-    if key and val:
-        # 环境里确有数据的那条键值，来自项目配置而非平台猜测。
-        return f"环境中已存在 {key} = {val} 的记录"
-    return "本用例所需数据由测试步骤现场构造，不依赖环境既有数据"
+def _data(env: dict, project: str, body: str = "") -> str:
+    """数据起始状态一句话；正文与数据池同源核对在 `pre_data`（2026-11-06 拆出）。"""
+    from core.generator import pre_data
+    return pre_data.statement(env, project, body)
 
 
 def _env(env: dict) -> str:
@@ -98,8 +91,12 @@ def _env(env: dict) -> str:
     return _UNSET
 
 
-def build(module: str, menu: str = "") -> str:
-    """生成四行前置条件。缺的项目事实写「未登记」，由待澄清清单去问。"""
+def build(module: str, menu: str = "", body: str = "") -> str:
+    """生成四行前置条件。缺的项目事实写「未登记」，由待澄清清单去问。
+
+    body（2026-11-06）：用例正文（步骤+预期）。数据起始状态要与正文用的数据
+    **同一条**——正文查 B 车而前置准备 A 车的自相矛盾就出在这里（99 条实测）。
+    """
     project = current_project()
     env = _cfg(project, "env_profile.json")
     entry = str(env.get("entry") or "").strip()
@@ -115,7 +112,7 @@ def build(module: str, menu: str = "") -> str:
     acct = _account(env) or _UNSET
     lines = [
         f"1. 账号与角色：{acct}，需具备「{module}」的访问权限。",
-        f"2. 数据起始状态：{_data(env, project)}。",
+        f"2. 数据起始状态：{_data(env, project, body)}。",
         f"3. 环境与版本：{_env(env)}。",
         f"4. 入口路径：{path}。",
     ]
@@ -142,28 +139,13 @@ _ELEMS = {k: re.compile(v) for k, v in (
     ("环境与版本", r"环境|版本|http|浏览器"),
     ("入口路径", r"路径|菜单|入口|导航|进入"),
 )}
-# 行首标签：`1. 环境与版本：…` → 「环境与版本」。按标签认要素，不按关键词全文搜。
-# 全文搜会把别项的行算进来（实测「数据起始状态：…不依赖**环境**既有数据」这句
-# 让「环境与版本」这一项永远查得到、永远不算缺——而那一行其实写着「未登记」）。
-_LABEL = re.compile(r"^\s*(?:\d+[、.]\s*)?([^：:]{2,14})[：:]")
-_LABEL_WORDS = {
-    "账号与角色": ("账号", "账户", "角色", "登录", "用户"),
-    "数据起始状态": ("数据", "前置数据"),
-    "环境与版本": ("环境", "版本"),
-    "入口路径": ("入口", "路径", "导航"),
-}
+# 标签识别与形态整形移至 pre_fmt（2026-11-06 拆分，本文件守住 300 行）。
+from core.generator.pre_fmt import (  # noqa: E402
+    drop_dup_supp as _drop_dup_supp,
+    is_elem_row as _is_elem_row, renumber as _renumber,
+    split_merged as _split_merged)
 # 写着「未登记」等于没写：审计按缺项算，不许用一句免责话术把自己洗成合规。
 _NEG = re.compile(r"未登记|待补充|待确认|TODO|未配置|未知")
-
-
-def _label_of(row: str) -> str:
-    m = _LABEL.match(str(row or ""))
-    return m.group(1).strip() if m else ""
-
-
-def _is_elem_row(row: str, key: str) -> bool:
-    lab = _label_of(row)
-    return bool(lab) and any(w in lab for w in _LABEL_WORDS.get(key, ()))
 
 
 def _missing(pre: str) -> list[str]:
@@ -178,10 +160,49 @@ def _missing(pre: str) -> list[str]:
     return miss
 
 
-def ensure(pre: str, module: str, menu: str = "") -> str:
+# 平台模板形态的数据行（build 产的固定句式）。模型手写的「准备 3 行模板数据」
+# 有它自己的口径，同源核对不碰它——宁少报不误报。
+_TPL_DATA = re.compile(r"环境中已[有存在]")
+
+
+def _sync_data(pre_text: str, body: str, module: str, menu: str) -> str:
+    """数据起始状态行与正文同源（2026-11-06，mac 侧交接指出的自相矛盾）。
+
+    只动**平台模板形态**的行。正文出现池值而行里写的不是那几个值（前置准备
+    A 车、正文查 B 车）→ 换成 build(module, menu, body) 产出的同源句；
+    正文没提池值 → 原样返回——默认导航键与正文不构成矛盾。
+    """
+    if not str(body or "").strip():
+        return pre_text
+    from core.generator import pre_data
+    project = current_project()
+    used = pre_data.pick_used(project, body)
+    if not used:
+        return pre_text
+    want_body = re.sub(r"^\s*\d+[、.]\s*", "",
+                       build(module, menu, body).splitlines()[1]).rstrip("。")
+    if not all(v in want_body for v in used):
+        return pre_text              # build 对这份正文没给池值口径（如登记了 data_sets）
+    rows = pre_text.splitlines()
+    for i, r in enumerate(rows):
+        if not _is_elem_row(r, "数据起始状态"):
+            continue
+        if not _TPL_DATA.search(r):
+            return pre_text          # 模型手写的口径，不碰
+        row_vals = [v for v in pre_data.pool_values(project) if v and v in r]
+        if set(row_vals) == set(used):
+            return pre_text          # 已经同源
+        num = re.match(r"^\s*(\d+[、.])", r)
+        rows[i] = (f"{num.group(1)} " if num else "") + want_body + "。"
+        return "\n".join(rows)
+    return pre_text
+
+
+def ensure(pre: str, module: str, menu: str = "", body: str = "") -> str:
     """把已有前置修正到四要素齐全；齐全的原样返回（不覆盖模型写的具体信息）。
 
-    **逐项自愈，不整段重写**：缺哪项补哪项，模型写对了的账号/数据行一个字不动。
+    **逐项自愈，不整段重写**：缺哪项补哪项，模型写对了的账号/数据行一个字不动
+    （数据行只在「与正文不同源」时才换，见 `_sync_data`）。
 
     「缺」有两种形态，必须分开处理：
     - **整项没有** → 追加一行；
@@ -192,11 +213,12 @@ def ensure(pre: str, module: str, menu: str = "") -> str:
     """
     old = _split_merged(str(pre or "").strip())
     if not old:
-        return _renumber(build(module, menu))
+        return _renumber(build(module, menu, body))
+    old = _sync_data(old, body, module, menu)
     miss = _missing(old)
     if not miss:
         return _renumber(_drop_dup_supp(old))
-    fresh = build(module, menu).splitlines()
+    fresh = build(module, menu, body).splitlines()
     rows = old.splitlines()
     touched = False
     for key in miss:
@@ -227,73 +249,20 @@ def ensure(pre: str, module: str, menu: str = "") -> str:
                      else _drop_dup_supp(old))
 
 
-_NUM = re.compile(r"^\s*\d+\s*[、.．)）]\s*")
-# 行中间又冒出一个编号：`1. 使用 user_001 账号登录平台 2. 该账号具备「X」菜单权限`
-# ——模型把两项写进了同一行（2026-11-06 交付评审实测 12 条）。只认「空格 + 数字 +
-# 点/顿号 + 空格 + 汉字或引号」，避开「取值 5. 5」「08:00」这类正常内容。
-_MERGED_NUM = re.compile(r"[ \t\u3000]+(?=\d{1,2}[、.．]\s*[\u4e00-\u9fa5「『])")
-
-
-def _split_merged(pre: str) -> str:
-    """把「一行里挤了两项」的前置条件拆成两行（只对已经有编号的行生效）。"""
-    out: list[str] = []
-    for r in str(pre or "").splitlines():
-        if not _NUM.match(r):
-            out.append(r)
-            continue
-        out.extend(p for p in _MERGED_NUM.split(r) if p.strip())
-    return "\n".join(out)
-
-
-def _renumber(pre: str) -> str:
-    """编号行按出现顺序重排 1..N（2026-11-06）。
-
-    模型写的前置条件常自己编号，且会写重：实测一条用例里出现两个「2.」
-    （「2. 该账号具备…」与「2. 数据起始状态…」），第 4 项直接消失。评审读的
-    时候会以为漏了一项，而审计只看四要素齐不齐，判它合规——这种"看着齐、
-    读着乱"的格子比缺项更费口舌。不带编号的行原样留着（可能是模型的补充说明）。
-    """
-    out, n = [], 0
-    for r in _split_merged(pre).splitlines():
-        m = _NUM.match(r)
-        if m:
-            n += 1
-            out.append(f"{n}. " + r[m.end():])
-        else:
-            out.append(r)
-    return "\n".join(out)
-
-
-def _drop_dup_supp(pre: str) -> str:
-    """删掉与编号行重复的「补充：…」。
-
-    早先版本把缺项追加成「补充：账号与角色：…」，下一次自愈又会把编号行也改成
-    同一个值 —— 一个格子里两套一样的账号，读者照样看懵。按「编号行已覆盖该要素」
-    判重：只有该要素**没有**编号行时，补充句才有存在价值。
-    """
-    rows = [r for r in str(pre or "").splitlines() if r.strip()]
-    numbered = [r for r in rows if not r.lstrip().startswith("补充")]
-    keep = []
-    for r in rows:
-        if not r.lstrip().startswith("补充"):
-            keep.append(r)
-            continue
-        body = r.lstrip()[len("补充"):].lstrip("：: ")
-        if any(_is_elem_row(body, key)
-               and any(_is_elem_row(n, key) for n in numbered) for key in _ELEMS):
-            continue
-        keep.append(r)
-    return "\n".join(keep)
-
-
 def enrich(cases: list[dict]) -> int:
-    """落盘前统一自愈前置条件；返回被改写的条数。"""
+    """落盘前统一自愈前置条件；返回被改写的条数。
+
+    body = 步骤 + 预期：数据起始状态要跟正文用的数据同一条（2026-11-06）。
+    """
     n = 0
     for c in cases or []:
         if not isinstance(c, dict):
             continue
+        body = (str(c.get("测试步骤") or "") + "\n"
+                + str(c.get("预期结果") or ""))
         old = str(c.get("前置条件") or "")
-        new = ensure(old, str(c.get("模块") or ""), str(c.get("页面菜单") or ""))
+        new = ensure(old, str(c.get("模块") or ""),
+                     str(c.get("页面菜单") or ""), body=body)
         if new != old:
             c["前置条件"] = new
             n += 1

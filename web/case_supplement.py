@@ -64,6 +64,17 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
                             f"{len(rl_extra)} 条（校验失败原因/按钮分支/数量上限/"
                             "导出文件契约）"])
     extra = extra + rl_extra
+    # PRD 明文规则第二组（2026-11-06，mac 对照稿指出的 5 条真缺口）：位数边界/
+    # 大小写/留空合法/异步完成提示/保留期——句式与 rule_matrix 四类零重叠
+    # （field_spec 不认「N位/M位号」，limit 只认数量单位，branch 只认按钮）。
+    # 与 rule_matrix 同口径：吃全文、按章节配模块、同模块标题去重。
+    from core.generator import rule_matrix_more
+    rx_extra, rx_stat = rule_matrix_more.supplement(requirement, cases + extra)
+    if rx_extra:
+        _append_steps(jid, [f"[明文规则二] 命中 {rx_stat['sections']} 段，补充 "
+                            f"{len(rx_extra)} 条（位数边界/大小写/留空合法/"
+                            "完成提示/保留期）"])
+    extra = extra + rx_extra
     # 事实落地闸（2026-11-03）：补充层产出的动作控件必须在需求原文或侦察快照里
     # 真实存在，查不到就改写成「待澄清」而不是留一条点不动按钮的假用例。
     # 模型层的用例读的是需求原文，天然有据，不重复过闸。
@@ -194,6 +205,18 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         if es_stat["filled"]:
             _append_steps(jid, [f"[预期主语] {expect_subject.summary(es_stat)}："
                                 + "、".join(es_stat["details"][:5])])
+    # 预期禁裸占位（2026-11-06，三原则 #2）：文案是执行时才看得见的东西，
+    # 摘掉「（文案以实测为准）」，留下可判定的谓语；摘空的行删掉并重排编号，
+    # 摘完整句什么都不剩的由下一道 ask_park 退回待澄清。必须排在
+    # `demote_unref` **之后**（它是占位符的生产者）与 `ask_park` **之前**
+    # （空断言判定认「去掉占位符后剩什么」，先摘它才能判准）。
+    ec_stat = {"stripped": 0, "lines": 0, "details": []}
+    if merged:
+        from core.generator import expect_clean
+        merged, ec_stat = expect_clean.strip(merged)
+        if ec_stat["stripped"]:
+            _append_steps(jid, [f"[预期占位摘除] {expect_clean.summary(ec_stat)}："
+                                + "、".join(ec_stat["details"][:5])])
     # 最后一道形态闸（2026-11-06）：标题写成问句、或预期去掉占位符后什么都不剩的
     # 条目，本来就没定口径（需求确实没写），留在用例表里只会白占编号——执行人做完
     # 动作不知道判 PASS 还是 FAIL。退回待澄清清单，让产品答一句。
@@ -235,10 +258,11 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
             and not mg_stat["renamed"]
             and not es_stat["filled"] and not ur_stat["demoted"]
             and not mm_stat["cleared"] and not mm_stat["replaced"]
-            and not pk_stat["parked"]):
+            and not pk_stat["parked"] and not ec_stat["stripped"]):
         return out
     if (flow_extra or mg_stat["renamed"] or es_stat["filled"] or ur_stat["demoted"]
-            or mm_stat["cleared"] or mm_stat["replaced"] or pk_stat["parked"]):
+            or mm_stat["cleared"] or mm_stat["replaced"] or pk_stat["parked"]
+            or ec_stat["stripped"]):
         # 只改了模块名/主语/降级描述时也要把结果带回任务产物，否则内存里是新的、
         # 调用方拿到的还是旧的（下次审核保存又会写回旧文本）。
         out["cases"], out["count"] = merged, len(merged)

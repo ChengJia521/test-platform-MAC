@@ -59,6 +59,23 @@ _ASSERT_HINT = ("未", "不", "均", "仍", "一致", "置灰", "隐藏", "跳�
                 "展示", "显示", "提示", "进入", "返回", "选中")
 
 
+# V3.2 checkpoint_format 红线：待澄清条目是**一句能问产品的话**，不许用
+# 「预期：」「前置条件：」「操作：」这类标签开头（mac 侧 2026-11-06 交接自曝
+# 18 条 T-xx 中招）。标签是「整段正文被抄进提问栏」的残留，摘掉才是提问。
+_LABEL_HEAD = re.compile(
+    r"^(?:-\s*)?(?:前置条件|操作(?:步骤)?|测试步骤|步骤|预期结果|预期)\s*[：:]\s*")
+
+
+def _unlabel(q: str) -> str:
+    """摘掉问题开头的正文标签（可连续多个：「预期：步骤：…」）。"""
+    s = str(q or "")
+    while True:
+        s2 = _LABEL_HEAD.sub("", s)
+        if s2 == s:
+            return s.strip()
+        s = s2
+
+
 def as_question(text: str) -> str:
     """把「预期复述句」补成一句能问产品的话（形态对，信息不丢）。
 
@@ -124,6 +141,7 @@ def question(case: dict) -> str:
             if marker in text:
                 q = text.split(marker, 1)[1]
                 q = re.sub(r"^T-\d+[）)]?", "", q).strip(" 　：:｜|")
+                q = _unlabel(q)
                 q = _Q_TAIL.split(q)[0].strip(" 　，,：:")   # 一句就够，别塞整段备注
                 if q and not is_whole_expectation(q):
                     return as_question(q)
@@ -134,6 +152,7 @@ def question(case: dict) -> str:
             q = re.sub(r"^\s*T-\d+\s*", "", line)
             q = re.sub(r"^\s*\d+、", "", q)
             q = _pm.strip_all(q)
+            q = _unlabel(q)
             q = _Q_TAIL.split(q)[0].strip(" 　，,：:")
             if q and not is_whole_expectation(q):
                 return as_question(q)
@@ -147,6 +166,7 @@ def question(case: dict) -> str:
         for line in str(text or "").splitlines():
             line = re.sub(r"^\s*T-\d+\s*[:：]?", "", line).strip()
             line = re.sub(r"^\s*\d+[、.]\s*", "", line).strip()
+            line = _unlabel(line)
             if not line or is_whole_expectation(line):
                 continue
             if any(k in line for k in _ECHO):

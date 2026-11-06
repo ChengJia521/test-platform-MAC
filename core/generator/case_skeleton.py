@@ -34,9 +34,11 @@ def case(title: str, module: str, menu: str, steps: list[str],
     """
     from core.generator import pre_cond
 
+    # body = 步骤+预期：数据起始状态要与正文用的数据同一条（2026-11-06）。
+    _body = "\n".join(steps) + "\n" + "\n".join(expects)
     return {
         "用例标题": title,
-        "前置条件": (pre_cond.build(module, menu) if module
+        "前置条件": (pre_cond.build(module, menu, body=_body) if module
                      else "1. 账号与角色：未登记。\n2. 数据起始状态：无既有数据依赖。\n"
                           "3. 环境与版本：未登记。\n4. 入口路径：登录后进入目标页面。"),
         "测试步骤": "\n".join(f"{i}、{s}" for i, s in enumerate(steps, 1)),
