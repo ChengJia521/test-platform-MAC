@@ -1,0 +1,115 @@
+# -*- coding: utf-8 -*-
+"""核心流程层（V3.2 Step 2）的契约：一条流程 = 一条端到端用例。
+
+这一层与其他补全层最大的不同是**输入是项目配置**而不是需求正文，所以测试要盯
+两件事：配置读不出来时不能凭空造流程；配置写错（步骤与预期不等）时宁可丢掉也
+不能产出一条对不上的用例——那是 8 维 C 维的硬 0 分项。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+
+from core.generator import flow_matrix as fx
+
+BASE = [{"用例标题": "【正向】占位", "模块": "甲页面", "页面菜单": "甲页面",
+         "测试步骤": "1、打开页面。", "预期结果": "1、页面加载完成。", "备注": ""}]
+
+
+def _project(tmp_path, cfg: dict) -> str:
+    """在临时目录里造一个项目配置，返回项目名（flow_matrix 按项目名去找）。"""
+    proj = tmp_path / "data" / "projects" / "P1" / "config"
+    proj.mkdir(parents=True, exist_ok=True)
+    (proj / "flows.json").write_text(json.dumps(cfg, ensure_ascii=False),
+                                     encoding="utf-8")
+    return "P1"
+
+
+def _cfg(steps: list[dict]) -> dict:
+    return {"modules": [{"match": ["1.1", "甲页面"],
+                         "flows": [{"title": "【正向】甲主流程", "priority": "P0",
+                                    "pre": ["已登录。"],
+                                    "steps": steps}]}]}
+
+
+def test_no_config_means_no_flow(tmp_path, monkeypatch):
+    """项目没配流程就一条都不产——没有配置就没有业务路径可推。"""
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    rows, stat = fx.supplement("P_none", BASE)
+    assert rows == [] and stat["flows"] == 0
+
+
+def test_flow_becomes_one_case_with_matched_module(tmp_path, monkeypatch):
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    name = _project(tmp_path, _cfg([
+        {"do": "点击【查询】。", "expect": "结果区刷新，无报错。"},
+        {"do": "点击【导出】。", "expect": "触发下载，文件类型为 csv。"},
+    ]))
+    rows, stat = fx.supplement(name, BASE)
+    assert stat["added"] == 1
+    c = rows[0]
+    assert c["模块"] == "甲页面"          # 挂到已有用例的模块上，不新建重复 sheet
+    assert c["优先级"] == "P0"
+    assert c["测试步骤"].count("\n") == 1 and c["预期结果"].count("\n") == 1
+
+
+def test_step_count_must_equal_expect_count(tmp_path, monkeypatch):
+    """少一句预期的流程整条丢弃：步骤 3 条预期 2 条目，执行人无法判 PASS/FAIL。"""
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    name = _project(tmp_path, _cfg([
+        {"do": "点击【查询】。", "expect": "结果区刷新。"},
+        {"do": "点击【导出】。"},                       # 没有 expect
+    ]))
+    rows, stat = fx.supplement(name, BASE)
+    assert rows == [] and stat["skipped"] == 1
+
+
+def test_empty_step_is_dropped(tmp_path, monkeypatch):
+    """空动作同样要拦：配置里漏写 do 会产出一条「1、」的空白步骤。"""
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    name = _project(tmp_path, _cfg([
+        {"do": " ", "expect": "结果区刷新。"},
+        {"do": "点击【导出】。", "expect": "触发下载。"},
+    ]))
+    rows, _stat = fx.supplement(name, BASE)
+    assert rows == []
+
+
+def test_flow_goes_first_in_its_module(tmp_path, monkeypatch):
+    """流程用例必须排在模块最前：评审翻开 sheet 第一眼找主路径。"""
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    name = _project(tmp_path, _cfg(
+        [{"do": "点击【查询】。", "expect": "结果区刷新。"}]))
+    rows, _ = fx.supplement(name, BASE)
+    merged = rows + BASE
+    assert merged[0]["用例标题"] == "【正向】甲主流程"
+
+
+def test_unmatched_chapter_falls_back_to_its_own_name(tmp_path, monkeypatch):
+    """模块列表里没有对应页时，用配置里的章节名建模块，不硬塞进别的 sheet。"""
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    cfg = {"modules": [{"match": ["9.9", "乙页面"], "flows": [
+        {"title": "【正向】乙主流程", "steps": [
+            {"do": "点击【查询】。", "expect": "结果区刷新。"}]}]}]}
+    name = _project(tmp_path, cfg)
+    rows, _ = fx.supplement(name, [{"模块": "甲页面", "用例标题": "x",
+                                   "页面菜单": "", "测试步骤": "", "预期结果": "",
+                                   "备注": ""}])
+    assert rows[0]["模块"] == "乙页面"
+
+
+def test_real_project_config_is_wellformed():
+    """本项目的 flows.json：每条流程步骤与预期都齐全（配置坏了要当场发现）。"""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    path = os.path.join(root, "data", "projects", "商用大数据", "config", "flows.json")
+    if not os.path.exists(path):
+        return
+    cfg = json.load(open(path, encoding="utf-8"))
+    assert cfg.get("modules"), "配置里没有 modules"
+    for mod in cfg["modules"]:
+        assert mod.get("match"), "每个模块都要有 match 关键词"
+        for f in mod.get("flows") or []:
+            assert f.get("title") and f.get("steps"), f"流程缺标题或步骤：{f}"
+            for s in f["steps"]:
+                assert s.get("do") and s.get("expect"), f"步骤缺 do/expect：{s}"

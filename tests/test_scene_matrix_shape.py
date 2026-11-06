@@ -49,9 +49,10 @@ def test_area_name_not_used_as_assertion_target():
     一条必假失败的 `to_contain_text`（现行稿 19 条栽在这上面）。
     """
     c = _one()
-    area = "查询结果列表-展示当前查询结果核心概要"
-    assert area in c["测试步骤"]
-    assert area not in c["预期结果"]
+    # 步骤里点名功能点与区域（执行人靠这两段定位），预期里只出现字段名
+    assert "查询结果列表" in c["测试步骤"]
+    assert "展示当前查询结果核心概要" in c["测试步骤"]
+    assert "查询结果列表-展示当前查询结果核心概要" not in c["预期结果"]
 
 
 def test_steps_and_expects_count_match():
@@ -117,7 +118,7 @@ def test_equivalent_scene_cases_deduplicated():
              "页面菜单": "甲页面", "测试步骤": "1、打开页面。",
              "预期结果": "1、页面加载完成。", "备注": ""}]
     extra, stat = field_matrix.supplement(req, base)
-    scene = [c for c in extra if "字段自左至右依次为" in c["预期结果"]]
+    scene = [c for c in extra if "车牌号" in c["预期结果"]]
     assert len(scene) == 1, [c["用例标题"] for c in scene]
     assert stat.get("scene_dup") == 1
 
@@ -133,5 +134,5 @@ def test_different_field_sets_both_kept():
              "页面菜单": "甲页面", "测试步骤": "1、打开页面。",
              "预期结果": "1、页面加载完成。", "备注": ""}]
     extra, _st = field_matrix.supplement(req, base)
-    scene = [c for c in extra if "字段自左至右依次为" in c["预期结果"]]
+    scene = [c for c in extra if "恰为" in c["预期结果"] or "依次为" in c["预期结果"]]
     assert len(scene) == 2

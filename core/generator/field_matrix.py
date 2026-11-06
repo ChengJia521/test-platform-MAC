@@ -23,6 +23,9 @@ PRD 没写死的（拦截文案、0 值是否允许、舍入/精度、关联校�
 
 from __future__ import annotations
 
+import re
+from collections import Counter
+
 from core.generator.action_plan import action_plan
 from core.generator.case_skeleton import case as _case, pending as _pending  # noqa: F401
 from core.generator.field_matrix_build import build_cases  # noqa: F401
@@ -54,6 +57,33 @@ def _scope_sections(text: str) -> list[tuple[str, str]]:
     return sections.impact_sections(text)
 
 
+_WORD = re.compile(r"[\u4e00-\u9fa5A-Za-z]")
+
+
+def _core(s: str) -> str:
+    """去掉章节号、标点、空白，只留名字本体（「3.1.1.2.1 多车查询」→「多车查询」）。"""
+    return "".join(_WORD.findall(str(s or "")))
+
+
+def _diff_chars(a: str, b: str) -> int:
+    """两个名字的多重字符差异数（「甲类查询」vs「乙类查询」→ 2）。"""
+    ca, cb = Counter(a), Counter(_core(b))
+    return sum(((ca - cb) + (cb - ca)).values())
+
+
+_TAIL_PAREN = re.compile(r"[（(][^（()）]{2,30}[)）]\s*$")
+
+
+def _key(module: str, title: str) -> str:
+    """去重键：同模块内、去掉末尾「（模块名）」后缀后同名即视为重复。
+
+    写盘时重名标题会被自动补后缀（`X` → `X（模块名）`），于是同一个补全器跑两次
+    就产出一对「X」与「X（模块名）」——标题不同、步骤与预期一字不差，评审一眼
+    看出是凑数（2026-11-06 实测同模块内 3 组 6 条）。
+    """
+    return f"{str(module or '').strip()}|{_TAIL_PAREN.sub('', str(title or '')).strip()}"
+
+
 def _match_module(title: str, names: list[str]) -> str:
     """章节标题 → 已有模块名；不够像就返回空（调用方用章节短名新建模块）。
 
@@ -61,20 +91,29 @@ def _match_module(title: str, names: list[str]) -> str:
     相同，按字数算 8 个章节会全落到同一个模块里——实测 6 个不同页面被塞进
     同一个 sheet，评审没法按页执行。
     只有 1 个已有模块时直接复用：单模块项目里新建章节模块会把同一功能劈成两页。
+
+    还要挡**差一两个限定字**的情形：「全量 X 查询」与「单个 X 查询」字符集重合
+    7/8，单看比例会判成同一页，差的却是数量限定词——塞进同一个 sheet 就是串台
+    （2026-11-06 实测：一个页面新增的 11 条校验用例全落到了另一个页面的 sheet）。
     """
     if not names:
         return ""
     if len(names) == 1:
         return names[0]
-    tset = set(str(title or ""))
+    core = _core(title)
+    tset = set(core)
     best, score = "", 0.0
     for nm in names:
-        nset = set(str(nm))
+        nset = set(_core(nm))
         if not nset:
             continue
-        s = len(tset & nset) / len(nset)
+        # Jaccard 而不是「交集/模块名长度」：后者让短名占尽便宜——四个字的短页面名
+        # 任何含这四个字的章节都能拿满分，真正的长名反而选不上。
+        s = len(tset & nset) / len(tset | nset)
         if s > score:
             best, score = nm, s
+    if best and _diff_chars(core, best) >= 2:
+        return ""
     return best if score >= 0.6 else ""
 
 
@@ -109,7 +148,7 @@ def supplement(requirement: str, cases: list[dict],
         if str(c.get("模块") or "").strip()).most_common()]
     # 去重键带模块：「单条件精确查询」这类用例每个模块都该有一条，按标题全局
     # 去重会让除第一个模块以外的章节一条正向都补不出来（E 维度模块偏科的主因）。
-    titles = {f"{str(c.get('模块') or '').strip()}|{str(c.get('用例标题', '')).strip()}"
+    titles = {_key(c.get("模块"), c.get("用例标题"))
               for c in cases}
     menus = {str(c.get("模块") or "").strip(): str(c.get("页面菜单") or "").strip()
              for c in cases}
@@ -137,7 +176,7 @@ def supplement(requirement: str, cases: list[dict],
         # 权限（A）同理：信号在「只讲角色、不讲字段」的章节里，挂在 specs 后面会漏。
         de += dim_auth.build(body, module, menu)
         for c in de:
-            key = f"{module}|{c['用例标题'].strip()}"
+            key = _key(module, c["用例标题"])
             if key in titles:
                 continue
             titles.add(key)
@@ -153,7 +192,7 @@ def supplement(requirement: str, cases: list[dict],
         th_cases, th_stat = threshold_matrix.build(
             body, module, menu, plan, cases + added, trio_done)
         for c in th_cases:
-            key = f"{module}|{c['用例标题'].strip()}"
+            key = _key(module, c["用例标题"])
             if key in titles:
                 continue
             titles.add(key)
@@ -176,15 +215,21 @@ def supplement(requirement: str, cases: list[dict],
         sc_cases, sc_stat = scene_matrix.build(body, module, menu, cases + added)
         n_scene = 0
         for c in sc_cases:
-            key = f"{module}|{c['用例标题'].strip()}"
+            key = _key(module, c["用例标题"])
             if key in titles:
                 continue
             # 同一模块内「断言内容完全相同」的呈现用例只留第一条（2026-11-06）：
             # 需求常把同一组字段写在两个小节下（「查询结果列表：甲、乙、丙」与
             # 「标题区：甲、乙、丙」），按标题去重挡不住——标题不同、断言一字
             # 不差。交付稿实测 2 条完全重复，评审一眼看出是凑数。
-            # 用第一句预期当签名：形状层给的正是「字段逐字+列数」，相同即等价。
-            sig = f"{module}|{(c.get('预期结果') or '').splitlines()[:1]}"
+            # 签名取预期里**引号内的名字集合**，不取句子本身：同一组字段写成表格
+            # 是「共 N 列」、写成标题区是「共 N 项」，句子不同而测的是同一件事
+            # （2026-11-06 实测两句话术各出一条，评审判成凑数）。
+            # 名字要滤掉 ``「--」`` 这类占位符，否则同一组字段只因一句「未显示为「--」」
+            # 就签名不同，去重形同虚设（2026-11-06 实测）。
+            _names = [n for n in re.findall(r"「([^」]{1,20})」", c.get("预期结果") or "")
+                      if re.search(r"[\u4e00-\u9fa5A-Za-z]{2}", n)]
+            sig = f"{module}|" + ",".join(sorted(set(_names)))
             if sig in scene_sigs:
                 stats["scene_dup"] = stats.get("scene_dup", 0) + 1
                 continue
@@ -214,7 +259,7 @@ def supplement(requirement: str, cases: list[dict],
                 f"正文写了「{g['body'][:60]}」，但没落到具体字段："
                 f"定位不到输入项，需产品补字段名与所在位置",
                 module, menu, f"口径未落到具体字段：{g['body'][:24]}")
-            key = f"{module}|{c['用例标题'].strip()}"
+            key = _key(module, c["用例标题"])
             if key in titles:
                 continue
             titles.add(key)
@@ -225,7 +270,7 @@ def supplement(requirement: str, cases: list[dict],
         # 写死它会产出 30% 事实性错误的用例（2026-11-03 真机评估）。
         fresh, t_start = build_cases(specs, module, menu, t_start, plan)
         for c in fresh:
-            key = f"{module}|{c['用例标题'].strip()}"
+            key = _key(module, c["用例标题"])
             if key in titles:
                 continue
             titles.add(key)
@@ -235,7 +280,7 @@ def supplement(requirement: str, cases: list[dict],
         from core.generator import matrix_ext
         ext = matrix_ext.build(body, specs, module, menu, plan)
         for c in ext:
-            key = f"{module}|{c['用例标题'].strip()}"
+            key = _key(module, c["用例标题"])
             if key in titles:
                 continue
             titles.add(key)

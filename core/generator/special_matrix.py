@@ -239,7 +239,7 @@ def supplement(requirement: str, cases: list[dict]) -> tuple[list[dict], dict]:
         if str(c.get("模块") or "").strip()).most_common()]
     # 去重键必须带模块：「查询结果为空时展示空态」在每个模块都是独立用例，
     # 按标题全局去重会让除第一个模块以外的 7 个模块一条都补不出来（实测空态 1 条）。
-    titles = {f"{str(c.get('模块') or '').strip()}|{str(c.get('用例标题', '')).strip()}"
+    titles = {_fm._key(c.get("模块"), c.get("用例标题"))
               for c in cases}
     menus = {str(c.get("模块") or "").strip(): str(c.get("页面菜单") or "").strip()
              for c in cases}
@@ -260,7 +260,7 @@ def supplement(requirement: str, cases: list[dict]) -> tuple[list[dict], dict]:
         if rows:
             hits["sections"] += 1
         for c in rows:
-            key = f"{module}|{c['用例标题'].strip()}"
+            key = _fm._key(module, c["用例标题"])
             if key in titles:
                 continue
             titles.add(key)

@@ -257,11 +257,14 @@ def build(body: str, module: str = "", menu: str = "",
             # 功能点列是功能名不是页面名，写成「进入「模板字段校验」所在页面」
             # 等于让执行人去找一个不存在的入口。
             page = f"「{module}」" if module else "目标页面"
-            area = f"「{name}-{head_txt}」" if name else f"「{head_txt}」"
+            # 区域名**不套引号**：「功能点-末枝」是拼出来的描述，不是页面上能定位到
+            # 的名字。套上引号会被无出处降级当成页面名，换成「（页面名待确认）」，
+            # 执行人第一步就不知道点哪（2026-11-06 实测 3 条如此）。
+            area = f"{name} 的「{head_txt}」" if name else f"「{head_txt}」"
             # 形状单独一层（`scene_shape`）：只认能判 PASS/FAIL 的真值句——
             # 字段清单给「逐字+顺序+列数」，取值枚举给「可选项+项数」，
             # 都给不出就跳过。旧写法「区域可见以下 N 项」对任何实现都为真。
-            shaped = _shape(head_txt, els, page, area)
+            shaped = _shape(head_txt, els, page, area, name)
             if shaped is None:
                 stat["rule"] += 1
                 continue

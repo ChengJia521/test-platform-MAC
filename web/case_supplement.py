@@ -29,15 +29,23 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
     if not cases:
         return out
     from core.agents.case_agent import spec
-    from core.generator import (dim_questions, field_matrix, pending_confirm,
-                                sections, special_matrix)
+    from core.generator import (dim_questions, field_matrix, flow_matrix,
+                                pending_confirm, rule_matrix, sections,
+                                special_matrix)
     # 补全层的作用域 = **本次变更段**（与模型层同口径）。
     # 双文档输入里基线只是背景：此前补全器吃全文，等于把基线又全量补了一遍
     # （2026-11-04：基线 8 个章节也产出了用法例，覆盖虚高且评审噪音）。
+    project = str((meta or {}).get("project") or "")
+    # 核心流程（V3.2 Step 2「核心流程优先」）：项目配置驱动，一条端到端主流程。
+    # 这条必须排在每个模块最前面——评审翻开一个 sheet 先找「主路径走通没有」，
+    # 找不到就是不合格，后面字段级用例再厚也没用。
+    flow_extra, flow_stat = flow_matrix.supplement(project, cases)
+    if flow_extra:
+        _append_steps(jid, [f"[核心流程] {flow_matrix.summary(flow_stat)}"])
     gen_text = sections.change_scope(requirement)
     # 字段/阈值补全吃**全文**（内部按 impact_sections 收作用域）：改动段常只写
     # 「改了什么」，约束仍写在基线章节的表格里，只吃变更段会一条都补不出来。
-    extra, stat = field_matrix.supplement(requirement, cases)
+    extra, stat = field_matrix.supplement(requirement, cases + flow_extra)
     # 专项测试（安全/幂等/空态/性能）：与字段矩阵同层，但补的是「功能正确之外」
     # 的通用手法。传 cases+extra 是为了让字段名回收能用上刚补的用例，标题也一并去重。
     sp_extra, sp_stat = special_matrix.supplement(gen_text, cases + extra)
@@ -45,6 +53,17 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         _append_steps(jid, [f"[专项测试] 命中 {sp_stat['sections']} 段信号，"
                             f"补充 {len(sp_extra)} 条（安全/幂等/空态/性能）"])
     extra = extra + sp_extra
+    # PRD 明文规则的机械落地（2026-11-06）：校验失败原因枚举、按钮跳转分支、
+    # 数量上限、导出文件契约。这几类**写在需求表格里但模型看不见**——份需求列了
+    # 十几条失败原因，单轮生成只会举两三个例子，剩下的全成漏测。
+    # 吃**全文**（不用 gen_text）：这些规则几乎都写在基线章节的表格里，只吃变更段
+    # 等于一条都抽不到；它们本身是「需求写死的硬事实」，补进来不构成虚高。
+    rl_extra, rl_stat = rule_matrix.supplement(requirement, cases + extra)
+    if rl_extra:
+        _append_steps(jid, [f"[明文规则] 命中 {rl_stat['sections']} 段，补充 "
+                            f"{len(rl_extra)} 条（校验失败原因/按钮分支/数量上限/"
+                            "导出文件契约）"])
+    extra = extra + rl_extra
     # 事实落地闸（2026-11-03）：补充层产出的动作控件必须在需求原文或侦察快照里
     # 真实存在，查不到就改写成「待澄清」而不是留一条点不动按钮的假用例。
     # 模型层的用例读的是需求原文，天然有据，不重复过闸。
@@ -65,7 +84,7 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
                                 f"动作控件在需求/快照里查无实据，已改写为待澄清："
                                 + "、".join(f"{k}×{v}"
                                            for k, v in fg_stat["ghosts"].items())])
-    merged = cases + extra
+    merged = flow_extra + cases + extra
     # 「页面实测文案」收口（2026-11-03）：确定性层按 PRD 规格产出的空值/非法/越界用例，
     # PRD 不写提示语，预期一律带【待确认】——真机 37 条里 20 条如此。探针早把这些话
     # 采到了，这里按「场景 ↔ 触发条件」对齐填回去，填不上的才留给产品。
@@ -212,12 +231,13 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         _append_steps(jid, [f"[设计方法] {_m['summary']}"] + _mc.gate_lines(_m, 5))
     except Exception as e:  # noqa: BLE001  核对失败不影响已生成结果
         _append_steps(jid, [f"[设计方法] 核对失败：{type(e).__name__}: {e}"])
-    if (not extra and not ff_stat["filled"] and not mg_stat["renamed"]
+    if (not extra and not flow_extra and not ff_stat["filled"]
+            and not mg_stat["renamed"]
             and not es_stat["filled"] and not ur_stat["demoted"]
             and not mm_stat["cleared"] and not mm_stat["replaced"]
             and not pk_stat["parked"]):
         return out
-    if (mg_stat["renamed"] or es_stat["filled"] or ur_stat["demoted"]
+    if (flow_extra or mg_stat["renamed"] or es_stat["filled"] or ur_stat["demoted"]
             or mm_stat["cleared"] or mm_stat["replaced"] or pk_stat["parked"]):
         # 只改了模块名/主语/降级描述时也要把结果带回任务产物，否则内存里是新的、
         # 调用方拿到的还是旧的（下次审核保存又会写回旧文本）。
