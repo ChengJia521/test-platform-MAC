@@ -13,7 +13,7 @@ sys.path.insert(0, ROOT)
 import web.app2 as app  # noqa: E402
 import web.case_jobs as case_jobs  # noqa: E402
 import web.formparse as formparse  # noqa: E402
-import web.case_env_views as case_env_views  # noqa: E402
+import web.case_env_views as case_env_views, web.forensics_views as forensics_views  # noqa: E402
 import web.recon_views as recon_views  # noqa: E402
 import web.align_views as align_views  # noqa: E402
 import web.runs_views as runs_views  # noqa: E402
@@ -197,7 +197,7 @@ class Handler(BaseHTTPRequestHandler):
             "/report/view": app.view_report_view,
             # /report/frame 是给 iframe 用的裸内容页（不带平台外壳）
             "/report/frame": app.view_report_frame,
-            "/settings": app.view_settings,
+            "/settings": app.view_settings, "/forensics": forensics_views.view_forensics,
         }
         fn = routes.get(u.path)
         if fn is None:
@@ -239,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
             "/cases/bugs/merge": app.bug_views.view_bugs_merge,
             # 用例生成页的环境快照（可选增强）：与 /ui/recon 同一套底层，
             # 同步跑、失败立刻给原因——平台必须能在网页上自给自足，不靠外部代跑。
-            "/cases/env": case_env_views.view_cases_env,
+            "/cases/env": case_env_views.view_cases_env, "/forensics/record": forensics_views.record_forensics,
             "/ui/extract": app.view_ui_extract,
             "/ui/run": app.view_ui_run,
             # 环境侦察：同步跑（登录一次 + 每页截图/采元素），跑完直接出结果页。

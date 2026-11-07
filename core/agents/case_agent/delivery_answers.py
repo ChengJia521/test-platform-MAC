@@ -143,6 +143,28 @@ def register(project: str, pending: list[dict]) -> int:
     return len(qs.items(project)) - before
 
 
+def record_manual(project: str, qid: str, question: str, answer: str) -> None:
+    """取证页人工回填的口径，落 delivery_answers.json 供重跑复用。
+
+    与 import_answers 同一条存储；apply() 重跑时按 norm_q 销号并把答复挂进关联
+    用例备注。answer 留档即视为已确认口径（closed），不自动改写断言。
+    """
+    state = load(project)
+    key = qs.norm_q(question)
+    known = {qs.norm_q(it.get("question")) for it in state.get("items") or []}
+    rec = {"id": str(qid), "question": str(question), "ref": "-",
+           "answer": str(answer or "").strip(), "status": "closed",
+           "quoted": quoted(str(answer or ""))}
+    if key in known:
+        for r in state["items"]:
+            if qs.norm_q(r.get("question")) == key:
+                r.update(rec)
+    else:
+        state["items"].append(rec)
+        known.add(key)
+    save(project, state)
+
+
 def export_doc(project: str, path: str,
                only: list[str] | None = None) -> tuple[int, int]:
     """导出追问文档（未闭环在前），返回 (总条数, 未闭环条数)。

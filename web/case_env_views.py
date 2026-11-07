@@ -68,6 +68,8 @@ def env_card(project: str, url: str = "", user: str = "") -> str:
 <button class="btn gray" type="submit">采集环境快照</button>
 <div class="hint">采集会登录一次浏览器，约 3～8 分钟；同一账号连续登录会被站点限流，
 失败不重试。快照 7 天内有效，期间生成直接复用、不再登录。</div>
+<div class="hint">环境就绪后，可到顶部「<a href="/forensics?project={esc(project)}">待澄清取证</a>」
+把待澄清问题按「可自动核 / 需产品答复」分流，逐条一键回填销号。</div>
 </form></div>"""
 
 
