@@ -141,7 +141,7 @@ _ELEMS = {k: re.compile(v) for k, v in (
 )}
 # 标签识别与形态整形移至 pre_fmt（2026-11-06 拆分，本文件守住 300 行）。
 from core.generator.pre_fmt import (  # noqa: E402
-    drop_dup_supp as _drop_dup_supp,
+    drop_dup_supp as _drop_dup_supp, normalize_legacy as _normalize_legacy,
     is_elem_row as _is_elem_row, renumber as _renumber,
     split_merged as _split_merged)
 # 写着「未登记」等于没写：审计按缺项算，不许用一句免责话术把自己洗成合规。
@@ -214,11 +214,16 @@ def ensure(pre: str, module: str, menu: str = "", body: str = "") -> str:
     old = _split_merged(str(pre or "").strip())
     if not old:
         return _renumber(build(module, menu, body))
+    fresh = build(module, menu, body).splitlines()
+    entry_line = (re.sub(r"^\s*\d+[、.]\s*", "", fresh[3]).strip()
+                  if len(fresh) > 3 else "")
+    # 旧句式首行没有标签，却让「进入」把「入口路径」判成已有 → 四要素永远补不齐。
+    # 先就地换成带标签的入口行，再走原来的逐项自愈（后面就不再重复追加）。
+    old = _normalize_legacy(old, entry_line)
     old = _sync_data(old, body, module, menu)
     miss = _missing(old)
     if not miss:
         return _renumber(_drop_dup_supp(old))
-    fresh = build(module, menu, body).splitlines()
     rows = old.splitlines()
     touched = False
     for key in miss:

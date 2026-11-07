@@ -77,6 +77,21 @@ def _module_entry(module: str, code: str, prd_pages: list[str],
     return {"code": code, "page": page, "source": source}
 
 
+def _registered_page(project: str, module: str, prd: str) -> str:
+    """查项目页面登记表，回答「这个模块在哪个页面」。
+
+    与生成侧的 `module_grounded` 复用同一张表与同一道安全闸：目标页必须在
+    需求原文/侦察快照里有出处，配置不能绕过零编造。查不到就返回空，让上层
+    照旧沿用模块名并登记待澄清——**不替产品起名**。
+    """
+    try:
+        from core.generator import page_map
+        from core.generator.fact_guard import FactGuard
+        return page_map.page_for(project, module, FactGuard(prd, project))
+    except Exception:                       # noqa: BLE001  登记表坏了不拖垮交付
+        return ""
+
+
 def build_map(project: str, modules: list[str], prd_text: str = "",
               product: str = "", requirement: str = "",
               existing: dict | None = None) -> tuple[dict, list[dict]]:
@@ -105,12 +120,24 @@ def build_map(project: str, modules: list[str], prd_text: str = "",
     missing: list[str] = []
     for i, m in enumerate(mods):
         item = _module_entry(m, _code(i), pages, prd)
+        confirmed = False
+        if item["page"] == m:
+            # PRD 没给页面/Tab 名，但项目可能已经用真机答案登记过「这模块在哪页」。
+            # 有登记就用真实入口，不再把 sheet 名冒充页面名、也不再重复追问产品。
+            known = _registered_page(project, m, prd)
+            if known:
+                item["page"] = known
+                item["source"] = ("项目页面登记表已确认所属页面（有出处）；页面层用该"
+                                  "真实入口，页内 Tab/面板见模块名")
+                confirmed = True
         cfg["modules"][m] = item
         cfg["无独立章节的模块"][m] = {
             "label": "PRD 未提供独立章节号，按用例稿模块名归属",
             "note": "不编造章节编号；需求段落↔检查点的映射见需求追溯表",
         }
-        if item["page"] == m:
+        # 「page 等于模块名」只是回退的代理判据：登记表确认过的模块即使同名
+        # （模块本身就是真实页面名）也算有出处，不该再问产品要菜单树。
+        if item["page"] == m and not confirmed:
             missing.append(m)
     if missing:
         gaps.append({

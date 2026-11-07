@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["split_merged", "renumber", "drop_dup_supp",
+__all__ = ["split_merged", "renumber", "drop_dup_supp", "normalize_legacy",
            "label_of", "is_elem_row", "LABELS"]
 
 # 行首标签：`1. 环境与版本：…` → 「环境与版本」。按标签认要素，不按关键词全文搜。
@@ -75,6 +75,34 @@ def renumber(pre: str) -> str:
         else:
             out.append(r)
     return "\n".join(out)
+
+
+# 「1. 已登录并进入「X」页。」这类首行没有要素标签，却含「进入」二字，
+# 会被关键词兜底判成「入口路径已有」——于是四要素永远补不齐，执行人还是
+# 不知道用谁的账号、从哪个菜单进。只认整行严格匹配，自由格式一律不碰。
+_LEGACY = re.compile(
+    r"^\s*(?:\d+\s*[、.]\s*)?已登录并进入\s*[「『]?([^」』]{1,40})[」』]?\s*页[。.]?\s*$")
+
+
+def normalize_legacy(pre: str, entry_text: str) -> str:
+    """把旧句式首行**就地**换成四要素的「入口路径」标签行。
+
+    交给调用方传 `build()` 产出的入口行，本函数不做任何事实判断；只换第一条
+    严格命中的行（幂等：换完那行带标签，不会再命中）。带要素标签或夹带其它
+    信息的自由格式不动——宁可留着，也不替模型重写它写对的内容。
+    """
+    line = str(entry_text or "").strip()
+    if not line:
+        return pre
+    rows, done = [], False
+    for r in str(pre or "").splitlines():
+        if not done and _LEGACY.match(r) and not label_of(r):
+            num = re.match(r"^\s*(\d+\s*[、.])", r)
+            rows.append((num.group(1) + " " if num else "") + line)
+            done = True
+        else:
+            rows.append(r)
+    return "\n".join(rows)
 
 
 def drop_dup_supp(pre: str) -> str:

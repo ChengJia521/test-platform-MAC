@@ -83,6 +83,31 @@ def _rows(project: str, keyword: str) -> list[dict]:
     return out
 
 
+def _dedupe(rows: list[dict]) -> list[dict]:
+    """同一句文案在多个探针里各记一次时，**呈现层**只留第一次（首条胜出）。
+
+    背景文案（导入规则/下载模板）会在多个试探里被记成「新出现」，`_noise_by_repeat`
+    按「出现次数 ≥ 探针数半数」判背景；证据库补料后探针变多，这条判据会失效，
+    同一句就被当成多条不同反馈塞进清单、挤掉真正的校验提示（实测 833 字里
+    36 条引号文案只有 9 条是不同的）。
+
+    只在 `summary()` 的呈现层去重：`rows()`（`fact_fill` 用）、`known_texts()`
+    与 `_index` 里的事实一条不删，`drop_ungrounded` 的出处判定完全不变。
+    """
+    seen: set[str] = set()
+    out: list[dict] = []
+    for r in rows:
+        texts = []
+        for t in r.get("texts") or []:
+            if t in seen:
+                continue
+            seen.add(t)
+            texts.append(t)
+        if texts:
+            out.append(dict(r, texts=texts))
+    return out
+
+
 def _cap(rows: list[dict]) -> tuple[list[dict], int]:
     """按行数与字符数裁剪；返回（保留行, 丢弃行数）。"""
     kept: list[dict] = []
@@ -181,7 +206,7 @@ def summary(project: str, keyword: str = "") -> dict:
         base["hint"] = "未登记项目，无法查页面文案；按需求文档原文写。"
         return base
 
-    rows = _rows(proj, keyword)
+    rows = _dedupe(_rows(proj, keyword))
     if not rows:
         stat = sf.summary(proj)
         base["hint"] = (
