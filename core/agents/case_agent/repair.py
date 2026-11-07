@@ -35,6 +35,7 @@ from core.agents.case_agent.expect_repair import (  # noqa: F401  对外仍按 r
     _NUM_ANY, _SENT_END, align_expected, bind_values, lines, polish,
     rewrite_echo, strengthen_idem, trim_decor,
 )
+from core.generator.case_shape import repair as _shape_repair  # noqa: E402
 
 
 _INLINE_NUM = (re.compile(r"[ \t　]+(?=\d{1,3}\s*、[^\d、])"),
@@ -101,6 +102,9 @@ def repair_case(case: dict) -> dict:
     steps = renumber(row.get("测试步骤", ""))
     expected = renumber(row.get("预期结果", ""))
     if steps and expected:
+        # 编号句形态先修（残句/条数不等）：E1~E6 全要求逐条对齐，条数不等时
+        # 整组规则都会原样返回，残句也认不出。只借步骤原文的动作补最低判据。
+        expected = _shape_repair(steps, expected)
         # 对齐 → 复述改写 → 装饰词 → 幂等 → 取值绑定，顺序不能换：
         # 后一步都依赖前一步把句子切成与步骤一一对应的形态。
         expected = polish(steps, expected)

@@ -37,9 +37,12 @@ _PERF_VALUE = re.compile(
     r"(?:秒|s|ms|毫秒|分钟|条|个|次|人|并发)")
 # 时间类字段名（不做「特殊字符」用例：它们走的是日期控件不是文本框）。
 _TIME_SUFFIX = ("时间", "日期", "时刻", "年月日")
+# 章节标题/模块名里不算内容的分隔符（编号、斜杠、括号、空格）。
+_TITLE_NOISE = re.compile(r"[\s\d.．、/／\-—_:：()（）【】「」]+")
 
 __all__ = ["build", "security_cases", "idempotent_cases",
-           "empty_state_cases", "perf_cases"]
+           "empty_state_cases", "perf_cases", "supplement",
+           "supplement_dual"]
 
 
 def _case(title: str, module: str, menu: str, steps: list[str],
@@ -224,11 +227,15 @@ def _fields_from_cases(cases: list[dict], module: str) -> list[dict]:
     return [{"name": n} for n in out]
 
 
-def supplement(requirement: str, cases: list[dict]) -> tuple[list[dict], dict]:
+def supplement(requirement: str, cases: list[dict],
+               strict_modules: bool = False) -> tuple[list[dict], dict]:
     """在已有用例上补专项用例：按章节匹配模块，标题去重（与 field_matrix 同口径）。
 
     为什么复用 field_matrix 的章节切分与模块匹配：同一个需求文档的「一模块一
     sheet」口径只能有一处实现，两处各切一次必然漂移（模块名对不上就落到两个 sheet）。
+
+    strict_modules：全文输入时只处理标题逐字含已有模块名的章节（不靠相似度），
+    避免给「没有对应用例」的基线章节凭空补一批造成覆盖虚高。
     """
     from collections import Counter
     from core.generator import field_matrix as _fm
@@ -246,8 +253,19 @@ def supplement(requirement: str, cases: list[dict]) -> tuple[list[dict], dict]:
     added: list[dict] = []
     hits = {"sections": 0, "added": 0}
     for title, body in _fm._scope_sections(requirement):
-        module = (_fm._match_module(title, names) or _sec.short_title(title)
-                  or _fm._by_body(body, names) or (names[0] if names else "专项测试"))
+        if strict_modules:
+            # 标题必须逐字含已有模块名：_match_module 在单模块项目会直接短路
+            # （任何标题都算命中），全文版靠它就会给无关章节凭空补用例。
+            t = _TITLE_NOISE.sub("", title)
+            module = next((n for n in sorted(names, key=len, reverse=True)
+                           if _TITLE_NOISE.sub("", n)
+                           and _TITLE_NOISE.sub("", n) in t), "")
+            if not module:
+                continue
+        else:
+            module = (_fm._match_module(title, names) or _sec.short_title(title)
+                      or _fm._by_body(body, names)
+                      or (names[0] if names else "专项测试"))
         menu = menus.get(module, module)
         # 先放 PRD 抽出的规格（带 cats），再补从用例步骤里回收的字段名：同一个
         # 字段名只认前者——后者没有 cats，「超时时长」这类数字字段会以「自由
@@ -267,3 +285,14 @@ def supplement(requirement: str, cases: list[dict]) -> tuple[list[dict], dict]:
             added.append(c)
     hits["added"] = len(added)
     return added, hits
+
+
+def supplement_dual(full_text: str, change_text: str,
+                     cases: list[dict]) -> tuple[list[dict], dict]:
+    """双文档：变更段 + 全文合并（全文只认已有模块）；单文档沿用原行为。"""
+    if full_text == change_text:
+        return supplement(full_text, cases)
+    first, s1 = supplement(change_text, cases)
+    second, s2 = supplement(full_text, cases + first, strict_modules=True)
+    return first + second, {"sections": s1["sections"] + s2["sections"],
+                            "added": len(first) + len(second)}

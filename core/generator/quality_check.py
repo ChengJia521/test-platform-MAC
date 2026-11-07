@@ -12,6 +12,10 @@ from __future__ import annotations
 
 import re
 
+# 与写盘前自愈模块共用同一把尺子：门禁报的形态必须恰好是修复层认的形态，
+# 否则「修好了却还报」或「没修却报绿」会同时出现。
+from core.generator.case_shape import fragment_positions, lines  # noqa: E402
+
 # 预期结果里出现即判模糊——不可判定，执行人无法说 PASS 还是 FAIL。
 # 与 core/ui/step_vocabulary._VAGUE 同一批词（那边管步骤、这边管预期），
 # 两侧不一致时模型会把模糊词从步骤挪进预期来绕闸。
@@ -42,6 +46,8 @@ RULES = {
     "E3": "预期结果过短（<20 字），大概率缺少可观察的断言",
     "S1": "测试步骤为空",
     "S2": "测试步骤未用「1. 2. 3.」编号",
+    "S3": "测试步骤与预期结果的编号条数不等（无法逐条判 PASS/FAIL）",
+    "E4": "预期含残缺编号句（只剩「页面展示」这类引导词，没有可观测宾语）",
     "T1": "用例标题为空",
     "T2": "T-xx 编号与同批其他用例重复",
     "P3": "优先级不在 P0/P1/P2 之内（testcase-standard §3.2）",
@@ -78,10 +84,18 @@ def check_case(case: dict) -> dict[str, str]:
                 issues["E2"] = "无可观察断言"
         if len(expected) < MIN_EXPECT_LEN:
             issues["E3"] = f"仅 {len(expected)} 字"
+        frag = fragment_positions(expected)
+        if frag:
+            issues["E4"] = f"第{frag[0]}句只剩引导词"
     if not steps:
         issues["S1"] = "步骤为空"
     elif not any(STEP_NUM.match(ln) for ln in steps.split("\n")):
         issues["S2"] = "未编号"
+    if steps and expected:
+        s_num = sum(1 for ln in lines(steps) if STEP_NUM.match(ln))
+        e_num = sum(1 for ln in lines(expected) if STEP_NUM.match(ln))
+        if s_num and e_num and s_num != e_num:
+            issues["S3"] = f"步骤{s_num}条/预期{e_num}条"
 
     # 只有填了才校验：模板里没有优先级列时不误报。
     priority = str(case.get("优先级", "")).strip()

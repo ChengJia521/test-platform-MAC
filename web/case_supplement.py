@@ -48,7 +48,9 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
     extra, stat = field_matrix.supplement(requirement, cases + flow_extra)
     # 专项测试（安全/幂等/空态/性能）：与字段矩阵同层，但补的是「功能正确之外」
     # 的通用手法。传 cases+extra 是为了让字段名回收能用上刚补的用例，标题也一并去重。
-    sp_extra, sp_stat = special_matrix.supplement(gen_text, cases + extra)
+    # 约束多写在基线章节：全文版只补已有模块的明文专项，不给基线凭空补。
+    sp_extra, sp_stat = special_matrix.supplement_dual(
+        requirement, gen_text, cases + extra)
     if sp_extra:
         _append_steps(jid, [f"[专项测试] 命中 {sp_stat['sections']} 段信号，"
                             f"补充 {len(sp_extra)} 条（安全/幂等/空态/性能）"])
