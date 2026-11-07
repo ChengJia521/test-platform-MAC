@@ -131,13 +131,20 @@ def register(project: str, pending: list[dict]) -> int:
     return len(qs.items(project)) - before
 
 
-def export_doc(project: str, path: str) -> tuple[int, int]:
-    """导出追问文档（未闭环在前），返回 (总条数, 未闭环条数)。"""
+def export_doc(project: str, path: str,
+               only: list[str] | None = None) -> tuple[int, int]:
+    """导出追问文档（未闭环在前），返回 (总条数, 未闭环条数)。
+
+    only 给定时只导这些问题（本次交付稿的清单原文）：台账里还有历史欠账，
+    一次全导会给需求方塞几十条跟本稿无关的问，反而没人填。
+    """
     from web import questions_doc
 
+    keep = {qs.norm_q(q) for q in (only or [])}
     its = [{"id": it["id"], "question": it["question"],
             "ref": it.get("ref") or "-", "answer": it.get("answer") or ""}
-           for it in qs.items(project)]
+           for it in qs.items(project)
+           if not keep or qs.norm_q(it.get("question")) in keep]
     its.sort(key=lambda x: (x["answer"] != "", x["id"]))
     questions_doc.write_questions_xlsx(its, path, project)
     return len(its), sum(1 for x in its if not x["answer"])

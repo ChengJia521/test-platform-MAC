@@ -196,10 +196,6 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     # 3b) 已回答问题的答复：销号 + 挂进用例备注（答了什么就记什么，不改断言）
     pending, ev_ans = ans.apply(cases, pending, project, text_tid)
     evidence += ev_ans
-    try:  # 并入项目追问台账：同一个问题跨项目内多次交付只问一次
-        evidence.append(f"台账并入 {ans.register(project, pending)} 条新问题")
-    except Exception as e:  # noqa: BLE001  台账不可用不该挡住交付
-        evidence.append(f"台账并入跳过：{type(e).__name__}: {e}")
     _write_back(wb, cases, idx)
 
     # 4) 用同一套生成链路重建附加页（清单/矩阵/菜单/文档信息引用同一批 T-xx）
@@ -223,6 +219,13 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
         cases, list(pending_extra if pending_extra is not None
                     else cfg.get("pending_extra") or []), pending, wb,
         sync=lambda c: _write_back(wb, [c], idx))
+
+    # 4c) 清单最终成形后再并台账：口径类待澄清（pending_extra）也是清单的一部分，
+    #     注册早了会把这几条漏在台账外，导出追问文档时对不上（实测漏 3 条）
+    try:
+        evidence.append(f"台账并入 {ans.register(project, pending)} 条新问题")
+    except Exception as e:  # noqa: BLE001  台账不可用不该挡住交付
+        evidence.append(f"台账并入跳过：{type(e).__name__}: {e}")
 
     # 5) 输入缺失如实登记后的收尾：删伪流程、矩阵按实际用例覆盖重算、换双列号
     flows = dv.flow_list(project)
@@ -257,4 +260,6 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     return {"out": str(out), "md": str(md), "map": str(mapf),
             "cases": len(rows), "modules": {k: len(v) for k, v in bymod.items()},
             "pending": wb7["待澄清清单"].max_row - 1,
+            # 本稿清单原文：导出追问文档时只导这些，免得把历史欠账塞给需求方
+            "pending_texts": [str(it.get("question") or "") for it in pending],
             "evidence": evidence, "checks": rc, "mid": str(mid)}

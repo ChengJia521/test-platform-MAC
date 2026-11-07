@@ -93,3 +93,15 @@ def test_apply_keeps_unanswered_and_clears_dangling_ref(proj, tmp_path):
     assert "见产品答复" in cases[0]["备注"]          # 悬空编号被改写
     assert "见 T-01" not in cases[0]["备注"]         # 不再指向已销号的清单编号
     assert "台账 T-01" in cases[0]["备注"]            # 台账编号保留（跨版本稳定锚点）
+
+
+def test_export_only_limits_to_current_draft(proj, tmp_path):
+    """台账里有历史欠账时，只导本稿清单，别把几十条旧问塞给需求方。"""
+    da.register(proj, [{"id": "T-01", "question": "本稿要问的", "ref": "A-001"},
+                       {"id": "T-02", "question": "上一版的旧账", "ref": "B-001"}])
+    path = str(tmp_path / "doc.xlsx")
+    total, open_n = da.export_doc(proj, path, only=[" 本稿要问的 "])
+    assert (total, open_n) == (1, 1)
+    ws = openpyxl.load_workbook(path)["追问文档"]
+    qs_txt = [str(r[1] or "") for r in ws.iter_rows(min_row=3, values_only=True) if r[0]]
+    assert qs_txt == ["本稿要问的"]          # 空白差异不影响匹配，旧账被挡在外

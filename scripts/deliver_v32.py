@@ -122,7 +122,8 @@ def main(argv=None) -> int:
             for line in rep["checks"].get(k + "_tail") or []:
                 print("   ", str(line)[:150])
     if a.questions_export:
-        total, open_n = dans.export_doc(project, _p(a.questions_export, BASE))
+        total, open_n = dans.export_doc(project, _p(a.questions_export, BASE),
+                                        only=rep.get("pending_texts"))
         print(f"[questions] 追问文档已导出：{total} 条（未闭环 {open_n} 条）")
     bad = [k for k in ("trace", "export") if rep["checks"].get(k)]
     if rep["checks"].get("validator") == 1:  # step6 的 exit 1 = P0 阻塞
