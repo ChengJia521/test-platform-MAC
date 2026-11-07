@@ -32,6 +32,7 @@ from __future__ import annotations
 import re
 from collections import Counter, OrderedDict
 
+from core.generator import page_map
 from core.generator.fact_guard import FactGuard
 from core.generator.fact_refs import _is_path, page_refs
 
@@ -120,7 +121,7 @@ def reconcile(cases: list[dict], requirement: str = "",
     rows = [c for c in (cases or []) if isinstance(c, dict)]
     stat = {"modules": 0, "checked": 0, "renamed": 0, "cases_touched": 0,
             "unresolved": [], "detail": {}, "merged_sheets": 0, "derived": 0,
-            "marked": 0, "collides": []}
+            "marked": 0, "collides": [], "page_mapped": []}
     if not rows:
         return rows, stat
     g = FactGuard(requirement, project)
@@ -147,6 +148,12 @@ def reconcile(cases: list[dict], requirement: str = "",
         # 菜单列空/无出处时才用用例自己引用过的页面名。
         new = _menu_pick(items, g) or _ref_pick(items, g)
         if not new:
+            # 项目登记表已答「这模块在哪个页面」：sheet 名保持原功能名（多个模块
+            # 同属一页时改成同名会并表），所属页面不再是待确认项。入口由
+            # reconcile_menu 写进「页面菜单」列，那里才是执行人照着点的指令。
+            if page_map.page_for(project, mod, g):
+                stat["page_mapped"].append(mod)
+                continue
             stat["unresolved"].append(mod)
             stat["marked"] += _mark_unresolved(items, mod)
             continue
@@ -154,6 +161,9 @@ def reconcile(cases: list[dict], requirement: str = "",
             # 两个模块退到同一个页面名：改了就是并表，两页用例混一张 sheet。
             # 宁可留原名 + 标未决，也不静默合并（Mac 侧实测 8 个 sheet 压成 1 个）。
             stat["collides"].append((mod, new))
+            if page_map.page_for(project, mod, g):
+                stat["page_mapped"].append(mod)
+                continue
             stat["unresolved"].append(mod)
             stat["marked"] += _mark_unresolved(items, mod)
             continue
@@ -203,36 +213,47 @@ def reconcile_menu(cases: list[dict], requirement: str,
     """
     g = FactGuard(requirement, project)
     stat = {"checked": 0, "kept": 0, "cleared": 0, "replaced": 0, "empty": 0,
-            "details": []}
+            "mapped": 0, "details": []}
     for c in cases or []:
         v = str(c.get("页面菜单") or "").strip()
         mod = str(c.get("模块") or "").strip()
         if not v:
             # 空着同样没法执行：执行人不知道去哪一页。模块名是 sheet 名，经过
             # `reconcile` 核对后它是有出处的页面名，可以当入口用（粒度粗于菜单
-            # 路径，但不误导）；核对不过就继续空着。
+            # 路径，但不误导）；核对不过才查项目登记表，仍没有就继续空着。
             stat["checked"] += 1
             if mod and (g.grounded(mod) or _segments_grounded(mod, g)):
                 c["页面菜单"] = mod
                 stat["replaced"] += 1
             else:
-                stat["empty"] += 1
+                mapped = page_map.page_for(project, mod, g)
+                if mapped:
+                    c["页面菜单"] = mapped
+                    stat["mapped"] += 1
+                else:
+                    stat["empty"] += 1
             continue
         stat["checked"] += 1
         if g.grounded(v) or _segments_grounded(v, g) or _is_path(v):
             stat["kept"] += 1
             continue
         use = mod if mod and (g.grounded(mod) or _segments_grounded(mod, g)) else ""
+        mapped = "" if use else page_map.page_for(project, mod, g)
+        if mapped:
+            use = mapped
         if use:
             c["页面菜单"] = use
-            stat["replaced"] += 1
+            stat["mapped" if mapped else "replaced"] += 1
         else:
             c["页面菜单"] = ""
             stat["cleared"] += 1
-        note = str(c.get("备注") or "").strip()
-        mark = f"菜单名「{v}」在需求与快照中都查不到，已按页面实际菜单确认后再执行"
-        if mark not in note:
-            c["备注"] = (note + "；" if note else "") + mark
+        # 登记表已答出真实入口时不再挂「待确认后再执行」：那句话是给查不到
+        # 出处的假名用的，留着会让评审以为还要人工确认。
+        if not mapped:
+            note = str(c.get("备注") or "").strip()
+            mark = f"菜单名「{v}」在需求与快照中都查不到，已按页面实际菜单确认后再执行"
+            if mark not in note:
+                c["备注"] = (note + "；" if note else "") + mark
         stat["details"].append(f"{v}→{use or '（清空，待确认）'}")
     return cases, stat
 
@@ -259,6 +280,9 @@ def summary(stat: dict) -> str:
             m, to = stat["collides"][0]
             tail += f"；其中「{m}」若改名会与「{to}」并表，故不改"
         head += tail
+    if stat.get("page_mapped"):
+        head += (f"；{len(stat['page_mapped'])} 个模块已由项目页面登记表确认所属页面"
+                 "（sheet 名不动，入口写「页面菜单」列）")
     return head
 
 
