@@ -51,7 +51,7 @@ from web.assets import CSS  # noqa: E402
 NAV = [
     ("/", "首页"), ("/cases", "用例生成"), ("/ui", "UI自动化"),
     ("/api", "接口测试"), ("/perf", "性能测试"), ("/runs", "历史运行"),
-    ("/report", "测试报告"),
+    ("/report", "测试报告"), ("/forensics", "待澄清取证"),
 ]
 
 
@@ -534,17 +534,23 @@ def _source_docs(project: str = "") -> tuple[str, str]:
 
 
 def _baseline_chapters(project: str = "") -> dict:
-    """基线文档解析出的章节（按项目分文件），不覆盖主需求的章节缓存。"""
-    return kb_store.load_kb("prd_baseline_chapters", project)
+    """基线文档解析出的章节（按项目分文件），绝不回退全局存量或 _shared 通用区。
+
+    新项目没上传过完整需求就是空；空字典交给调用方按「仅按本次变更生成」处理。
+    用 `load_own` 而非 `load_kb`：章节是项目专属资产，绝不读 `_shared.json` 兜底，
+    否则上一个项目的基线会被当通用内容漏进新项目（违反零编造 / 项目隔离红线）。
+    """
+    return kb_store.load_own("prd_baseline_chapters", project)
 
 
 def _slot_chapters(project: str = "") -> dict:
-    """槽A（完整需求 / 旧PRD）的章节。
+    """槽A（完整需求 / 旧PRD）的章节，只取本项目自己那份。
 
-    新流程把 A 解析到 `prd_baseline_chapters/<项目>.json`；存量数据只有旧主需求
-    章节缓存（单文件），回退读它——不搬文件、不删数据。
+    新项目没有自己的基线就返回空，绝不回退到全局存量 `prd_chapters.json`——
+    那是上一个项目的基线，回退会让新项目读到别的需求章节，生成出来的用例串味
+    且编造别的项目口径。未提供完整需求时，页面与生成都只走槽B。
     """
-    return _baseline_chapters(project) or _chapters()
+    return _baseline_chapters(project)
 
 
 def _slot_b_text(project: str = "") -> str:

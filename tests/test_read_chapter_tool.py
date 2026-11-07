@@ -74,7 +74,7 @@ def kb(tmp_path, monkeypatch):
 
 # ------------------------------------------------ 规则 1：main 回读完整正文
 def test_read_chapter_main_returns_full_text(kb):
-    out = json.loads(tools.read_chapter.func("3.1.1.2"))
+    out = json.loads(tools.read_chapter.func("3.1.1.2", source="main"))
     assert out["ok"] is True
     assert out["number"] == "3.1.1.2"
     assert out["title"] == MAIN["3.1.1.2"]["title"]
@@ -91,7 +91,7 @@ def test_read_chapter_baseline_source(kb):
 
 
 def test_read_chapter_unknown_number_returns_list(kb):
-    out = json.loads(tools.read_chapter.func("9.9.9"))
+    out = json.loads(tools.read_chapter.func("9.9.9", source="main"))
     assert out["ok"] is False and "不存在" in out["error"]
     avail = {x["number"] for x in out["available"]}
     assert {"3.1.1.2", "3.1.1.3"} <= avail
@@ -102,7 +102,7 @@ def test_read_chapter_bad_source_and_empty_kb(kb):
     bad = json.loads(tools.read_chapter.func("3.1.1.2", source="hist"))
     assert bad["ok"] is False and "main / baseline" in bad["error"]
     os.remove(kb / "prd_chapters.json")
-    empty = json.loads(tools.read_chapter.func("3.1.1.2"))
+    empty = json.loads(tools.read_chapter.func("3.1.1.2", source="main"))
     assert empty["ok"] is False and "为空" in empty["error"]
 
 
@@ -110,7 +110,7 @@ def test_read_chapter_bad_source_and_empty_kb(kb):
 def test_import_type_chain_anchors_complete(kb):
     """正/用例步骤要沿「下载→上传→校验→结果→置灰→重传」展开，
     前提是回读正文里这些环节都在——缺一个模型就只能编。"""
-    out = json.loads(tools.read_chapter.func("3.1.1.2"))
+    out = json.loads(tools.read_chapter.func("3.1.1.2", source="main"))
     chain = ["下载", "上传", "字段校验", "行号", "校验失败原因",
              "【开始查询】禁用", "【重新上传】"]
     missing = [c for c in chain if c not in out["text"]]

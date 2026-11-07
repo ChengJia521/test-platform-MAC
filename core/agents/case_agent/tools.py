@@ -105,11 +105,11 @@ def _chapters_from_text(text: str) -> dict[str, dict]:
 
 # ---------------------------------------------------------------- 工具 2
 @tool
-def read_chapter(number: str, source: str = "main") -> str:
+def read_chapter(number: str, source: str = "baseline") -> str:
     """按章节号回读该章节完整正文（含表格转写），写用例前精读原文用。
 
-    source: "main"=主需求章节缓存（单文件）；
-            "baseline"=槽A 基线章节（按项目分文件，只读本项目那份）。
+    source: "baseline"=槽A 基线章节（按项目分文件，只读**本项目**那份，默认）；
+            "main"=主需求章节缓存（单文件，历史遗留，跨项目会串味，非必要别用）。
     章节号不存在时返回可用章节号+标题清单，不报错中断。
     """
     try:
