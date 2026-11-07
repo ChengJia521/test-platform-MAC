@@ -20,6 +20,7 @@ import os
 import re
 
 from core import store as _store
+from core.agents.case_agent import copy_book as cbook
 from web import question_store as qs
 
 _QUOTED = re.compile(r"[「\"“]([^」\"”]{2,60})[」\"”]")
@@ -98,7 +99,7 @@ def apply(cases: list[dict], pending: list[dict], project: str,
         fixed = fixed.strip("；; ")
         if fixed != note:
             c["备注"] = fixed
-    touched = 0
+    touched = filled = 0
     for d in dropped:
         for cid in _REF_SPLIT.split(str(d["ref"])):
             c = by_id.get(cid)
@@ -111,7 +112,18 @@ def apply(cases: list[dict], pending: list[dict], project: str,
                 continue
             note = (note + "；" if note else "") + tag
             quote = quoted(d["answer"])
-            if quote:
+            exp = str(c.get("预期结果") or "")
+            if quote and cbook.has_placeholder(exp):
+                # 有占位才机械回填：占位本身就是「这句要填文案」的授权点
+                new_exp = cbook.substitute(exp, quote)
+                ok, why = cbook.guard(exp, new_exp, [quote])
+                if ok:
+                    c["预期结果"] = new_exp
+                    note += f"（文案已按答复回填，来源台账 {d['lid']}）"
+                    filled += 1
+                else:
+                    note += f"（占位回填被守门拦下：{why}）"
+            elif quote:
                 note += f"（文案原文「{quote}」，落位待人工确认）"
             c["备注"] = note
             touched += 1
@@ -119,7 +131,7 @@ def apply(cases: list[dict], pending: list[dict], project: str,
         return pending, []
     return keep, [f"已回答问题销号 {len(dropped)} 条"
                   f"（{'、'.join(d['id'] for d in dropped)}），"
-                  f"答复挂进 {touched} 条用例备注"]
+                  f"答复挂进 {touched} 条用例备注，其中占位自动回填 {filled} 条"]
 
 
 def register(project: str, pending: list[dict]) -> int:

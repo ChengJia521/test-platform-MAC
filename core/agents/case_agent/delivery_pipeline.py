@@ -129,7 +129,8 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
         do_md: bool = True, do_check: bool = True,
         do_validator: bool = True, keep_mid: bool = False) -> dict:
     """跑完整条交付链，返回可复算报告。失败不静默：异常直接抛给调用方。"""
-    from core.agents.case_agent import (delivery_answers as ans,
+    from core.agents.case_agent import (copy_book as cbook,
+                                        delivery_answers as ans,
                                         delivery_fixes as fixes,
                                         delivery_map as dmap,
                                         delivery_slim as slim, sheets,
@@ -165,6 +166,9 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     idx = _cell_index(wb)
     evidence += fixes.fix_empty_template(cases, _flow_text(wb))
     evidence += fixes.fix_preconditions(cases, env_note or DEFAULT_ENV)
+    # 2b) 项目文案库能认出的占位文案直接填掉（认不出就留着继续问，不猜）
+    evidence += cbook.fill(cases, project)
+
     # 终局脱敏：前置四要素/补丁注入的环境口径可能在首道脱敏之后才写进正文
     # （env_note 自带内网地址时实测漏 126 处），所有注入完成后必须再过一遍
     evidence += fixes.redact_env_secrets(cases)
