@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import re
 
+from core.generator import export_contract as _contract
+
 __all__ = ["reason_cases", "branch_cases", "limit_cases", "export_cases", "build"]
 
 # 表头与元信息标签：「X：…」句式里 X 落到这些词上时不是字段名，是说明标签。
@@ -55,9 +57,9 @@ _LIMIT = re.compile(
     r"\s*(?P<n>\d{1,4})\s*(?P<unit>个|条|行|项)")
 
 # 导出文件契约三件套：类型 / 命名示例 / 列表字段。
-_FILE_TYPE = re.compile(r"(?:导出)?文件类型\s*[：:]\s*(?P<t>[A-Za-z]{2,6})\s*格式?")
-_FILE_EXAMPLE = re.compile(r"示例\s*[：:]\s*(?P<name>[^\n；;。]{3,70}?_\d{6,8}(?:_\d{2,4})?)")
-_FILE_FIELDS = re.compile(r"文件(?:\s*标准)?(?:列表)?字段\s*[：:]\s*(?P<f>[^\n；;。]{4,240})")
+_FILE_TYPE = _contract.FILE_TYPE
+_FILE_EXAMPLE = _contract.FILE_EXAMPLE
+_FILE_FIELDS = _contract.FILE_FIELDS
 
 # 导出类动作信号：没有这些动词，`_FILE_*` 命中的只是别人的字段清单。
 _EXPORT_MARKS = ("导出", "下载")
@@ -212,10 +214,9 @@ def _export_button(body: str) -> str:
 
 def export_cases(text: str, module: str, menu: str,
                  plan: dict | None = None) -> list[dict]:
-    """「文件类型 / 命名示例 / 列表字段」→ 一条核全。
+    """「文件类型 / 命名规则 / 各组列表字段」→ 一条用例里逐项核全。
 
-    导出是唯一能把页面数据变成可对账凭证的路径；只核字段名呈现（现状）证明不了
-    导出的文件对不对。
+    导出可对账凭证；步骤与预期恒等长，见 export_contract。
     """
     body = str(text or "")
     if not any(w in body for w in _EXPORT_MARKS):
@@ -227,30 +228,28 @@ def export_cases(text: str, module: str, menu: str,
         return []
     act = _export_button(body)
     t = ftype.group("t").lower() if ftype else ""
-    ex = _clean(fex.group("name")) if fex else ""
-
+    spec = _contract.parse(body)
     expect1 = ("页面触发文件下载，未弹出错误提示"
                + (f"；文件类型为 {t}。" if t else "。"))
-    expect2 = (f"文件名称与需求示例「{ex}」同构：数量位与日期时间戳位按实际取值替换，"
-               "分隔符与字段顺序不变。" if ex
-               else "文件名称结构以实测为准（需求未给示例）。")
-    # 一段需求里常有**多份**导出文件（同一入口按配置导两份、或主数据/明细各一份），
-    # 每份的列清单不同。只写第一组等于默认其余几份的列不用核——评审必然追问，
-    # 所以把本段所有列清单都摊进同一条预期（步骤仍是「核对表头」这一件事）。
-    groups = [_clean(m.group("f")) for m in _FILE_FIELDS.finditer(body)]
-    expect3 = ("文件表头列依次为：" + "；另一份文件为：".join(groups) + "。"
-               if groups else "文件表头列与页面列表可见列一致（需求未给列清单）。")
-    n_extra = max(0, len(groups) - 1)
+    name = _contract.name_expect(spec["examples"], spec["structs"])
+    pairs = _contract.column_pairs(spec["groups"])
+    steps = ["点击【{}】。".format(act)]
+    expects = [expect1]
+    if name:
+        multi = len(spec["examples"]) > 1 or len(spec["structs"]) > 1
+        steps.append("打开下载得到的各份文件，逐份核对文件名称。" if multi
+                     else "打开下载得到的文件，核对文件名称。")
+        expects.append(name)
+    steps += [s for s, _ in pairs]
+    expects += [e for _, e in pairs]
+    n_groups = len(spec["groups"])
     return [_case(
         "【正向】导出文件的类型/命名/列与需求一致",
-        module, menu,
-        ["点击【{}】。".format(act), "打开下载得到的文件，核对文件名称。",
-         "核对文件表头的列与顺序。"],
-        [expect1, expect2, expect3],
-        "P1",
+        module, menu, steps, expects, "P1",
         note=("需求原文写明了文件类型/命名结构/列清单，三者缺一即为缺陷；"
-              + (f"本章另有 {n_extra} 组文件字段规则（不同导出入口），需同法逐组核对；"
-                 if n_extra else "")
+              + (f"本章共 {n_groups} 组文件字段规则，已逐组各配一条核对步骤；"
+                 if n_groups > 1 else "")
+              + (_contract.NO_NAME_NOTE + "；" if not name else "")
               + "导出为异步任务时，需先在任务列表等到「处理完成」再取文件"))]
 
 
