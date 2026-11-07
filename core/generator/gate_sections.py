@@ -76,8 +76,8 @@ def p0_section(module_cases: dict[str, list[dict]]) -> dict:
                            "detail": f"模块「{module}」缺正向主路径（【正向】用例）"})
             continue
         # 先按 op_kind 定读写，再在**写用例**里找关键写路径。
-        # 反过来（直接全文找 is_core_write）会把「轨迹查询」判成写模块——这类
-        # 页面正文常带「生成轨迹」，命中「生成」但标题是查询，op_kind 判读。
+        # 反过来（直接全文找 is_core_write）会把「明细查询」判成写模块——这类
+        # 页面正文常带「生成明细」，命中「生成」但标题是查询，op_kind 判读。
         # 两个信号打架时以 op_kind 为准，否则纯查询模块又被逼着标 P0
         # （2026-11-01 在 18 份真实产物上复现：04/U1/U2 三模块误报）。
         writes = [c for c in cases if _dim.op_kind(c) == "write"]

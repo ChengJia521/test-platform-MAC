@@ -17,17 +17,13 @@
     "web"
   ],
   "baseline": {
-    "core/agents/case_agent/fallback_repair.py": 6,
     "core/agents/case_agent/prompt.py": 6,
     "core/agents/case_agent/prompt_sections.py": 4,
-    "core/agents/case_agent/tools.py": 1,
     "core/agents/case_agent/tools_fields.py": 1,
     "core/api/live_capture.py": 2,
     "core/data_factory/spec.py": 2,
     "core/defect_push.py": 3,
     "core/generator/case_prompt.py": 4,
-    "core/generator/dimensions.py": 4,
-    "core/generator/gate_sections.py": 2,
     "core/generator/lesson_inject.py": 2,
     "core/generator/page_fields.py": 5,
     "core/pending_mark.py": 2,
@@ -71,8 +67,6 @@
     "core/ui/step_patterns.py": 21,
     "core/ui/step_precondition.py": 8,
     "core/ui/step_vocabulary.py": 4,
-    "web/app2.py": 4,
-    "web/recon_views.py": 6,
     "core/ui/assertion_rules_value.py": 3,
     "core/ui/assertion_rules_weak.py": 6,
     "core/ui/field_patterns_select.py": 8

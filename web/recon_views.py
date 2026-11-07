@@ -53,7 +53,7 @@ def recon_card(files: list[dict], project: str = "", url: str = "") -> str:
  value="{esc(project)}" size="18" placeholder="与用例文件名【】里一致"></label>
 <label>被测地址：<input type="url" name="url"
  value="{esc(url or 'http://127.0.0.1:8081')}" size="34"></label></div>
-<div class="bar"><label>其他页面路径（可选，一行一个，如 /vehicle-query）：
+<div class="bar"><label>其他页面路径（可选，一行一个，如 /target-page）：
 <textarea name="paths" rows="2" cols="46" placeholder="留空 = 只侦察登录后落地的页面"></textarea>
 </label></div>
 <div class="bar"><label>用例文件（可选，用于算命中率）：
@@ -61,11 +61,11 @@ def recon_card(files: list[dict], project: str = "", url: str = "") -> str:
 <div class="bar"><label><input type="checkbox" name="force" value="yes">
  强制重新侦察（忽略 7 天缓存）</label>
 <label><input type="checkbox" name="follow" value="yes" checked>
- 顺带沿侧边菜单再走几页（更慢，但能覆盖船舶/铁路等相邻菜单）</label></div>
+ 顺带沿侧边菜单再走几页（更慢，但能覆盖相邻菜单）</label></div>
 <button class="btn" type="submit">开始环境侦察</button>
 <div class="hint">侦察用已保存的测试环境登录**一次**，把每个页面的真实 role / name /
 placeholder 收成映射表（data/kb/selectors/&lt;项目&gt;/&lt;页面&gt;.json），同时落全页截图与
-DOM 快照。<b>页内每个 tab（如「历史轨迹」）都会被点进去单独抓一遍</b>，条目带
+DOM 快照。<b>页内每个 tab（如「历史记录」）都会被点进去单独抓一遍</b>，条目带
 context，这样只在某个 tab 下才有的字段也能查到。表默认 7 天有效，期间生成脚本
 直接复用、不再登录。登录失败不重试——该站点第 4 次登录起会锁 12 分钟，请稍后再试。</div>
 </form></div>"""
@@ -116,7 +116,7 @@ def _table_html(table: dict, limit: int = 60) -> str:
 
 
 def _ctx_tables(table: dict, groups: list[dict], limit: int = 40) -> str:
-    """按上下文分组展示：同一页的不同 tab 分开展示，否则「车牌号」两条看着像重复。"""
+    """按上下文分组展示：同一页的不同 tab 分开展示，否则「字段名」两条看着像重复。"""
     esc = _app().esc
     out = []
     for g in groups or []:
@@ -133,7 +133,7 @@ def _ctx_tables(table: dict, groups: list[dict], limit: int = 40) -> str:
 
 
 def _groups_line(groups: list[dict]) -> str:
-    """一行摘要：「实时位置 42 个 · 历史轨迹 18 个」。"""
+    """一行摘要：「实时数据 42 个 · 历史记录 18 个」。"""
     esc = _app().esc
     parts = [f'{esc(str(g.get("label") or g.get("context") or "默认页"))} '
              f'<b>{g.get("count", 0)}</b> 个' for g in groups or []]
@@ -141,7 +141,7 @@ def _groups_line(groups: list[dict]) -> str:
 
 
 def _skipped_html(skipped: list[dict]) -> str:
-    """未完成的入口必须列出来：不然「历史轨迹没抓到」永远查不到原因。"""
+    """未完成的入口必须列出来：不然「历史记录没抓到」永远查不到原因。"""
     if not skipped:
         return ""
     esc = _app().esc

@@ -194,7 +194,7 @@ def _snippet(text: str, kws: list[str]) -> str:
 def kb_search(keyword: str, project: str = "") -> str:
     """在本地知识库里按关键词召回历史用例、审核规则、打回反馈与 RAG 检索命中。
 
-    keyword 建议用模块名或功能词（如「轨迹」「导出」「权限」），支持空格/逗号分隔多个词。
+    keyword 建议用模块名或功能词（如「明细」「导出」「权限」），支持空格/逗号分隔多个词。
     project 给项目名时，RAG 段按项目检索断言缓存/DOM 快照（data/kb/rag_index/），
     命中与否都显式输出：无命中 = 「RAG: 无命中」，生成前对照页面真值用。
     返回精简片段（不含全文），用于对齐团队写法、避免重犯老问题。

@@ -1992,7 +1992,7 @@ def view_ui_extract(form):
         ei = header.get("预期结果")
         mi = header.get("页面菜单")
         # 前置条件：UI 自动化靠它判「用例是不是从中间状态开始」（nav_prelude.batch_lines）
-        # ——「历史轨迹结果列表页查询成功车辆不少于6辆」这类用例一个导航步骤都没有，
+        # ——「历史记录结果列表页查询成功记录不少于6辆」这类用例一个导航步骤都没有，
         # 不给前置条件就只能从首页点按钮，必然空转（真机 run 20261029-201017 test_05）。
         pi = header.get("前置条件")
         # 备注列：句级「待产品确认（T-xx）·预期第N句」记在这里，`per_step`
@@ -2331,7 +2331,7 @@ def _map_head_html(project: str, report: dict | None) -> str:
 def _archive_case_upload(src: str, project: str) -> str:
     """把上传的用例文件覆盖到 data/projects/<项目>/cases/ui/，返回归档路径。
 
-    同名即覆盖：改了车牌号再上传，归档里必须只有新内容（旧副本留着会让下拉框、
+    同名即覆盖：改了字段值再上传，归档里必须只有新内容（旧副本留着会让下拉框、
     Web Agent、历史回看都读到旧数据）。文件名没带【项目】时不归档——否则会在
     data/projects/未命名项目/ 下堆垃圾目录。
     """
@@ -4120,7 +4120,7 @@ def _upload_field(form, name):
 
     只吞「没有这个字段」和「这个 form 不支持取项」两种异常：其它异常要让
     调用方看见——历史上这里 except Exception 兜掉过一次，结果是上传静默失效、
-    页面继续读旧归档文件，用户以为「改了车牌号没生效」。
+    页面继续读旧归档文件，用户以为「改了字段值没生效」。
     """
     try:
         item = form[name]
