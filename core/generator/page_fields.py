@@ -32,7 +32,7 @@ FIELD_ROLES = {
     "file": "文件",
 }
 
-# 占位符里的「请输入/请选择」是提示语不是字段名，剥掉才不至于把字段叫「请输入车牌号」
+# 占位符里的「请输入/请选择」是提示语不是字段名，剥掉才不至于把字段叫「请输入用户名」
 _STRIP = ("请输入", "请选择", "请填写", "输入", "选择", "搜索", "查询")
 
 MAX_ROWS = 40          # 单页字段条数上限
@@ -40,7 +40,7 @@ MAX_CHARS = 1500       # 整段字符上限（≈900 token，占一次输入的 
 
 
 def _strip(text: str) -> str:
-    """「*请输入车牌号」→「车牌号」：去必填星号 + 剥提示语前缀。"""
+    """「*请输入用户名」→「用户名」：去必填星号 + 剥提示语前缀。"""
     s = str(text or "").strip().lstrip("*＊").strip()
     for p in _STRIP:
         if s.startswith(p):
@@ -57,7 +57,7 @@ def _required(*vals) -> bool:
 def _hint(name: str, placeholder) -> str:
     """占位符只有在**说了名字以外的信息**时才算规格提示。
 
-    「请输入车牌号」→ 与字段名重复，丢掉；
+    「请输入用户名」→ 与字段名重复，丢掉；
     「请输入5-10000内的正整数」→ 给了区间，留下（这是 PRD 常漏、页面写了的边界）。
     """
     ph = str(placeholder or "").strip()
@@ -87,7 +87,7 @@ def _fields_of(table: dict) -> list[dict]:
         raw_name = str(entry.get("name") or "") or sm.base_key(key)
         label = str(entry.get("label") or "")
         # 有真 label 就只去星号——「查询时段」的「查询」是字段名的一部分，不是提示语；
-        # 没 label 时 name 多半是 recon 拿 placeholder 兜的（「请输入车牌号」），才剥前缀。
+        # 没 label 时 name 多半是 recon 拿 placeholder 兜的（「请输入用户名」），才剥前缀。
         name = label.strip().lstrip("*＊").strip() or _strip(raw_name)
         if not name:
             continue

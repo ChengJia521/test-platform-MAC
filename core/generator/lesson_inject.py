@@ -67,7 +67,7 @@ def chapter_of(requirement: str) -> str:
 def actionable(reason: str) -> bool:
     """这句打回理由有没有「该怎么写」的信息。
 
-    真实库里有大量「历史轨迹结果列表页点击返回回到默认历史轨迹」这种——
+    真实库里有大量「列表页点击返回回到默认列表」这种——
     那是用例在讲什么，不是要求。注入进去只会占预算、还诱导模型跑偏。
     """
     s = str(reason or "")

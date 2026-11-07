@@ -70,7 +70,7 @@ def _case(title: str, module: str, menu: str, steps: list[str],
 
 # 只有「自由文本」字段才谈得上「输入脚本片段会不会被执行」。数字/日期/枚举/
 # 纯字母数字类字段有自己的格式校验，给它们写安全用例会跟边界用例直接打架：
-# 实测同一份交付里「停车时长阈值输入非数字被拦截」（边界）与「停车时长阈值
+# 实测同一份交付里「超时时长输入非数字被拦截」（边界）与「超时时长
 # 输入脚本片段被原样接受」（安全）并列，执行人无法判断哪条是对的（2026-11-06）。
 _NUMERIC_CATS = ("nonneg", "date", "enum", "alnum")
 
@@ -250,7 +250,7 @@ def supplement(requirement: str, cases: list[dict]) -> tuple[list[dict], dict]:
                   or _fm._by_body(body, names) or (names[0] if names else "专项测试"))
         menu = menus.get(module, module)
         # 先放 PRD 抽出的规格（带 cats），再补从用例步骤里回收的字段名：同一个
-        # 字段名只认前者——后者没有 cats，「停车时长阈值」这类数字字段会以「自由
+        # 字段名只认前者——后者没有 cats，「超时时长」这类数字字段会以「自由
         # 文本」的身份二次混进来（2026-11-06）。
         specs = _fm.extract(body, [])
         seen = {str(s.get("name") or "") for s in specs}
