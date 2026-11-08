@@ -141,9 +141,9 @@ def branch_cases(text: str, module: str, menu: str,
                  plan: dict | None = None) -> list[dict]:
     """「【X】：返回…」→ 每个按钮一条跳转/响应用例。
 
-    这类规则 PRD 写得最死（返回哪一页、调用什么系统弹窗），也最容易被整段漏掉：
-    模型把「【重新上传】/【开始查询】/【X】&【取消】」当成 UI 描述，不产用例。
+    PRD 写得最死也最易被整段漏掉；按钮所在页面见 branch_scope。
     """
+    from core.generator import branch_scope as _bs
     out: list[dict] = []
     seen: set[str] = set()
     for m in _BRANCH.finditer(str(text or "")):
@@ -162,8 +162,8 @@ def branch_cases(text: str, module: str, menu: str,
             [f"点击【{name}】。"],
             [desc if len(desc) <= 120 else desc[:120] + "…（需求原文，完整描述见需求文档）"],
             "P2" if any(w in desc for w in ("返回", "关闭", "取消", "退出")) else "P1",
-            note="响应描述逐字取自需求原文；页面实际落点与文案以实测为准，"
-                 "只要与原文描述不符即为缺陷"))
+            note="响应描述逐字取自需求原文；页面实际落点与文案以实测为准，只要与原文描述不符即为缺陷",
+            pre=_bs.precondition(module, text)))
     return out
 
 
