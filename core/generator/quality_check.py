@@ -72,6 +72,8 @@ def check_case(case: dict) -> dict[str, str]:
     if not expected:
         issues["E1"] = "预期为空"
     else:
+        from core.generator.case_validity import _LAND, _lines
+        ls = _lines(expected)
         if any(w in expected for w in VAGUE_WORDS):
             issues["E2"] = "含模糊词"
         else:
@@ -82,8 +84,8 @@ def check_case(case: dict) -> dict[str, str]:
             ls = _lines(expected)
             if ls and not any(_LAND.search(ln) for ln in ls):
                 issues["E2"] = "无可观察断言"
-        if len(expected) < MIN_EXPECT_LEN:
-            issues["E3"] = f"仅 {len(expected)} 字"
+        if len(expected) < MIN_EXPECT_LEN and not any(_LAND.search(ln) for ln in ls):
+            issues["E3"] = f"仅 {len(expected)} 字且无可观测量"
         frag = fragment_positions(expected)
         if frag:
             issues["E4"] = f"第{frag[0]}句只剩引导词"
