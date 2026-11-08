@@ -15,6 +15,9 @@ import re
 # 与写盘前自愈模块共用同一把尺子：门禁报的形态必须恰好是修复层认的形态，
 # 否则「修好了却还报」或「没修却报绿」会同时出现。
 from core.generator.case_shape import fragment_positions, lines  # noqa: E402
+# 悬空断言（E5）与 case_validity.V10 共用同一把 _DANGLE 尺子：生成/自检环节
+# 就拦下，不让「记录状态变为」这类半成品进交付稿（而非只靠事后判定器报）。
+from core.generator.case_validity import _DANGLE, _LAND, _lines, _strip_tail  # noqa: E402
 
 # 预期结果里出现即判模糊——不可判定，执行人无法说 PASS 还是 FAIL。
 # 与 core/ui/step_vocabulary._VAGUE 同一批词（那边管步骤、这边管预期），
@@ -48,6 +51,7 @@ RULES = {
     "S2": "测试步骤未用「1. 2. 3.」编号",
     "S3": "测试步骤与预期结果的编号条数不等（无法逐条判 PASS/FAIL）",
     "E4": "预期含残缺编号句（只剩「页面展示」这类引导词，没有可观测宾语）",
+    "E5": "预期含悬空断言（变更动词后缺目标态/宾语，无法判 PASS/FAIL）",
     "T1": "用例标题为空",
     "T2": "T-xx 编号与同批其他用例重复",
     "P3": "优先级不在 P0/P1/P2 之内（testcase-standard §3.2）",
@@ -72,16 +76,12 @@ def check_case(case: dict) -> dict[str, str]:
     if not expected:
         issues["E1"] = "预期为空"
     else:
-        from core.generator.case_validity import _LAND, _lines
         ls = _lines(expected)
         if any(w in expected for w in VAGUE_WORDS):
             issues["E2"] = "含模糊词"
         else:
-            # 落点检查与 case_validity（V1-V9）同一把尺子：整条预期里
+            # 落点检查与 case_validity（V1-V10）同一把尺子：整条预期里
             # 一句能被眼睛核到的东西都没有，才判「缺可观察断言」。
-            from core.generator.case_validity import _LAND, _lines
-
-            ls = _lines(expected)
             if ls and not any(_LAND.search(ln) for ln in ls):
                 issues["E2"] = "无可观察断言"
         if len(expected) < MIN_EXPECT_LEN and not any(_LAND.search(ln) for ln in ls):
@@ -89,6 +89,11 @@ def check_case(case: dict) -> dict[str, str]:
         frag = fragment_positions(expected)
         if frag:
             issues["E4"] = f"第{frag[0]}句只剩引导词"
+        # E5 悬空断言：预期句以「变更动词+为/至」收尾却无目标态/宾语
+        # （如「记录状态变为」）。与 case_validity.V10 共用 _DANGLE 这一把尺子，
+        # 生成/自检环节就拦下，不让半成品进交付稿。
+        if any(_DANGLE.search(_strip_tail(ln)) for ln in ls):
+            issues["E5"] = "预期含悬空断言（变更动词后缺目标态/宾语，无法判 PASS/FAIL）"
     if not steps:
         issues["S1"] = "步骤为空"
     elif not any(STEP_NUM.match(ln) for ln in steps.split("\n")):

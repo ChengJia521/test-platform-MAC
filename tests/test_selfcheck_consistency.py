@@ -76,4 +76,4 @@ def test_ledger_row_fraction_and_percent_agree():
 def test_validity_row_says_what_it_does_not_cover():
     """成立性「全部通过」只说明句子是条用例，必须点明名字出处看另一维。"""
     rows = _rows([_case(1)], {"requirement": PRD})
-    assert "事实核对" in rows["成立性核对（V1-V9）"]
+    assert "事实核对" in rows["成立性核对（V1-V10）"]

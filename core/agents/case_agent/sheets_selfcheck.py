@@ -69,7 +69,7 @@ def _method_rows(cases: list[dict], meta: dict) -> list[tuple[str, str]]:
 
 
 def _validity_rows(cases: list[dict], meta: dict) -> list[tuple[str, str]]:
-    """成立性核对（V1-V9，2026-11-04）：这条用例**是不是一条用例**。
+    """成立性核对（V1-V10，2026-11-04）：这条用例**是不是一条用例**。
 
     与上面的 8 维审计分工：8 维查「句子写得好不好」，这里查「能不能被执行、
     能不能判 PASS/FAIL、是不是需求说明栏的抄本」。放在交付结论之后——
@@ -84,7 +84,7 @@ def _validity_rows(cases: list[dict], meta: dict) -> list[tuple[str, str]]:
         # 「全部通过」只说明句子是条用例，**不说明句子里的名字页面上真有**。
         # 不加这句解释，评审会拿它去对冲下面「页面名编造 N 处」（实测被这么问过）。
         head += "；本行只判「是不是一条用例」，名字/数值有没有出处见「事实核对」维"
-        rows = [("成立性核对（V1-V9）", head)]
+        rows = [("成立性核对（V1-V10）", head)]
         for k, v in res["by_rule"].items():
             rows.append((f"成立性 {k} {_cv.RULES[k]}", f"{v} 条"))
         for d in res["details"][:5]:
@@ -92,7 +92,7 @@ def _validity_rows(cases: list[dict], meta: dict) -> list[tuple[str, str]]:
                          f"{d['id']} [{','.join(d['rules'])}] {d['title'][:44]}"))
         return rows
     except Exception as e:  # noqa: BLE001  判定失败不该让写盘失败
-        return [("成立性核对（V1-V9）", f"未统计（{type(e).__name__}: {e}）")]
+        return [("成立性核对（V1-V10）", f"未统计（{type(e).__name__}: {e}）")]
 
 
 def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],

@@ -30,7 +30,7 @@ import re
 from collections import defaultdict
 from difflib import SequenceMatcher
 
-__all__ = ["judge", "judge_batch", "RULES"]
+__all__ = ["judge", "judge_batch", "RULES", "_DANGLE", "_strip_tail"]
 
 # ---------------------------------------------------------------- 语言模式词表
 # 动作：一句步骤至少要有一个能落到界面上的动词。「等待 X 变为 Y」不是动作，
@@ -64,6 +64,24 @@ _UNDECIDABLE = re.compile(
 )
 # 不可观测的内部状态：页面上根本看不到，执行人无从判。
 _INTERNAL = re.compile(r"无内部溢出|无异常堆栈|内部截断|不卡死|无幽灵数据|内存无泄漏|线程安全")
+# 悬空断言（V10）：预期句以「变更/结果动词 + 为/至」收尾却无目标态/宾语，
+# 执行人无法判 PASS/FAIL（如「记录状态变为」「类型变更为」后面什么都没写）。
+# 纯语言模式、零业务词：列举必须带补语的动词，句尾命中即悬空。
+# 裸「为」用负向环视排除 行为/人为/作为/以为/认为 这类合法收尾词，避免误报；
+# 裸「至」安全（中文无常见名词以「至」单字收尾）。
+_DANGLE = re.compile(
+    r"(?:"
+    r"变为|成为|更新为|设置为|变更为|修改为|调整为|标记为|置为|转为|改为|"
+    r"升级为|降级为|切换为|转换为|解析为|编码为|替换为|拆分为|合并为|拆成|合并成|"
+    r"跳转至|跳至|前往至|重定向至|滚动至|移动至|拖至|拉至|定位至|滑动至|"
+    r"(?<!行|作|以|认|人)为|至"
+    r")$"
+)
+
+
+def _strip_tail(s: str) -> str:
+    """去句末编号/标点/空白，便于句尾比对（不破坏正文语义）。"""
+    return re.sub(r"[\s。；;，,、/]+$", "", str(s)).strip()
 # 「条件当操作」：句子以条件开头，没说要做哪个动作。
 # 注意：等待任务处理完成 / 等待回放结束 是异步测试里真实要做的步骤（等一个事件结束），
 # 不算「条件当操作」，所以 等待 不在这里；它已在 _ACT 里认作动作。
@@ -105,6 +123,7 @@ RULES = {
     "V7": "前置条件缺四要素",
     "V8": "与另一条用例重复覆盖",
     "V9": "预期直接照抄需求原文",
+    "V10": "预期含悬空断言（变更动词后缺目标态/宾语，无法判 PASS/FAIL）",
 }
 
 
@@ -125,6 +144,10 @@ def judge(case: dict, requirement: str = "") -> list[str]:
     for e in expects:
         if not _LAND.search(e):
             bad.append("V3")
+        # V10 悬空断言：变更动词收尾却无目标态（如「记录状态变为」）。与 quality_check
+        # 的 E5 共用同一把 _DANGLE 尺子，事后判定器与生成自检口径一致。
+        if _DANGLE.search(_strip_tail(e)):
+            bad.append("V10")
         if _UNDECIDABLE.search(e):
             bad.append("V4")
         if _INTERNAL.search(e):

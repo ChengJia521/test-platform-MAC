@@ -93,6 +93,29 @@ def test_v3_incomplete_becomes_still_flagged():
     assert "V3" in judge(c)
 
 
+def test_v10_dangling_assertion_flagged():
+    """悬空断言（变更动词收尾无目标态）必须被 V10 精确标出，与 E5 同尺子。"""
+    c = _case(预期结果="1、记录状态变为")
+    assert "V10" in judge(c)
+    c2 = _case(预期结果="1、类型变更为")
+    assert "V10" in judge(c2)
+    # 与质量闸口径一致：E5 也认同一处
+    from core.generator.quality_check import check_case as _qc
+    assert "E5" in _qc(c)
+
+
+def test_v10_dangling_with_target_not_flagged():
+    """补上目标态后不再是悬空断言，V10 不得误报。"""
+    c = _case(预期结果="1、记录状态变为「已归还」")
+    assert "V10" not in judge(c)
+    c2 = _case(预期结果="1、页面跳转至登录页")
+    assert "V10" not in judge(c2)
+    # 「行为/人为」以「为」收尾但属合法词，不得被当成悬空
+    c3 = _case(预期结果="1、系统记录用户操作行为")
+    assert "V10" not in judge(c3)
+
+
+
 def test_v7_precondition_missing_elements():
     c = _case(前置条件="已登录系统")
     assert "V7" in judge(c)
@@ -161,12 +184,12 @@ def test_selfcheck_rows_report_validity():
                 测试步骤="1、车牌号为合法值",
                 预期结果="1、条件区显示所填车牌号\n2、页面无报错提示")
     rows = dict(sheets.selfcheck_rows({"M": [bad]}, [bad]))
-    assert "成立性核对（V1-V9）" in rows
-    assert "成立 0/1" in rows["成立性核对（V1-V9）"] or "V2" in str(rows)
+    assert "成立性核对（V1-V10）" in rows
+    assert "成立 0/1" in rows["成立性核对（V1-V10）"] or "V2" in str(rows)
 
 
 def test_selfcheck_rows_validity_all_pass():
     from core.agents.case_agent import sheets
     good = _case()
     rows = dict(sheets.selfcheck_rows({"M": [good]}, [good]))
-    assert "四问全部通过" in rows["成立性核对（V1-V9）"]
+    assert "四问全部通过" in rows["成立性核对（V1-V10）"]

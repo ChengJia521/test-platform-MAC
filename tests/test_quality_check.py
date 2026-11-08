@@ -42,3 +42,34 @@ def test_vague_word_still_flagged():
 def test_empty_expect_still_e1():
     c = _case("")
     assert "E1" in check_case(c)
+
+
+# ----------------------------------------------------- E5 悬空断言（生成/自检环节拦下）
+def test_dangling_assertion_flagged_e5():
+    # 「记录状态变为」后面什么都没写 = 悬空断言，自检环节必须拦下
+    c = _case("1、记录状态变为")
+    assert "E5" in check_case(c), check_case(c)
+
+
+def test_dangling_change_verb_flagged_e5():
+    # 各类变更动词收尾无目标态，都应拦
+    for expect in ["1、类型变更为", "1、状态更新为", "1、结果转为", "1、跳转至"]:
+        c = _case(expect)
+        assert "E5" in check_case(c), (expect, check_case(c))
+
+
+def test_dangling_with_target_not_flagged():
+    # 补上目标态后成为可判定断言，不得误报
+    for expect in ["1、记录状态变为「已归还」", "1、类型变更为「数据表」",
+                   "1、页面跳转至登录页", "1、提示为「操作成功」"]:
+        c = _case(expect)
+        assert "E5" not in check_case(c), (expect, check_case(c))
+
+
+def test_dangling_lookalike_noun_not_flagged():
+    # 「行为 / 人为」以「为」收尾但是合法词，绝不可误报
+    for expect in ["1、系统记录用户操作行为", "1、判定此为人为操作",
+                   "1、列表展示最近访问行为"]:
+        c = _case(expect)
+        assert "E5" not in check_case(c), (expect, check_case(c))
+
