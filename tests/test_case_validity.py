@@ -61,8 +61,36 @@ def test_v4_undecidable_or():
 
 
 def test_v6_condition_as_step():
-    c = _case(测试步骤="1、等待后台处理完成\n2、查看结果")
+    c = _case(测试步骤="1、若列表为空则结束\n2、查看结果")
     assert "V6" in judge(c)
+
+
+def test_wait_step_is_valid_action():
+    """「等待任务处理完成」是异步测试里真实要做的步骤，既非缺动作也非条件当操作。"""
+    c = _case(测试步骤="1、提交导出任务\n2、等待任务处理完成\n3、查看下载结果")
+    assert "V2" not in judge(c)
+    assert "V6" not in judge(c)
+
+
+def test_v3_accepted_and_validated_is_landing():
+    c = _case(预期结果="1、数据被受理并开始校验，未直接抛出系统错误")
+    assert "V3" not in judge(c)
+
+
+def test_v3_sorted_descending_is_landing():
+    c = _case(预期结果="1、列表按创建时间降序排列，最新任务在最上面")
+    assert "V3" not in judge(c)
+
+
+def test_v3_generated_file_is_landing():
+    c = _case(预期结果="1、只生成一份 csv 文件，不生成停留数据文件")
+    assert "V3" not in judge(c)
+
+
+def test_v3_incomplete_becomes_still_flagged():
+    """「记录状态变为」后面没写目标状态 = 真空洞断言，仍必须被 V3 抓住。"""
+    c = _case(预期结果="1、记录状态变为")
+    assert "V3" in judge(c)
 
 
 def test_v7_precondition_missing_elements():
