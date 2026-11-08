@@ -83,6 +83,21 @@ def test_keep_cases_chinese_numeral():
     rows = rm.keep_cases(_TEXT, "甲导出", "甲导出")
     assert len(rows) == 1, _titles(rows)
     assert "近 3 个月" in rows[0]["用例标题"]
+
+
+def test_expects_have_no_vague_words():
+    """预期必须能直接判通过/失败：不留「正常发起/正常受理」这类模糊词。"""
+    rows = (rm.format_cases(_TEXT, "甲查询", "甲查询")
+            + rm.caseless_cases(_TEXT, "甲查询", "甲查询")
+            + rm.empty_ok_cases(_TEXT, "甲查询", "甲查询"))
+    assert len(rows) == 6
+    vague = ("正常", "合理", "符合需求", "与需求一致", "按需求")
+    for c in rows:
+        assert not [w for w in vague if w in c["预期结果"]], c["用例标题"]
+        assert any(k in c["预期结果"]
+                   for k in ("被校验拦截", "被触发", "不发起查询")), c["用例标题"]
+        assert len(c["测试步骤"].splitlines()) == len(c["预期结果"].splitlines())
+        assert "以实测为准" not in c["预期结果"]
     assert len(rows[0]["测试步骤"].splitlines()) == len(rows[0]["预期结果"].splitlines())
 
 
