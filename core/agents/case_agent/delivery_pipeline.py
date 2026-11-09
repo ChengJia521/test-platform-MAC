@@ -131,6 +131,7 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     """跑完整条交付链，返回可复算报告。失败不静默：异常直接抛给调用方。"""
     from core.agents.case_agent import (copy_book as cbook,
                                         delivery_answers as ans,
+                                        delivery_dangling as dangling,
                                         delivery_fixes as fixes,
                                         delivery_map as dmap,
                                         delivery_slim as slim, sheets,
@@ -154,6 +155,10 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
         add_cases if add_cases is not None else cfg.get("add_cases") or []))
     evidence += fixes.redact_env_secrets(cases0)
     evidence += fixes.fix_general_wording(cases0)
+    # E5 悬空断言转「待确认」：预期句尾变更动词缺目标态/宾语的半成品，不写死假断言，
+    # 补「（需产品确认…）」并产出待澄清条目，4b 一并登记 T-xx 可追溯。零业务词。
+    dangling_ev, dangling_items = dangling.fix_dangling_expect(cases0)
+    evidence += dangling_ev
     evidence += fixes.apply_patches(cases0, patches)
     meta = {"id_style": "v32", "project": project,
             "product": product or cfg.get("product") or project,
@@ -217,11 +222,13 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
             del wb[name]
     sheets.write_extra_sheets(wb, groups, cases, meta, pending)
 
-    # 4b) 配置里的口径类待澄清（离线整改产出）：必须在菜单占位之后注册，
-    #     否则会把既有占位编号顶得后移；清单补行 + 落点用例备注回写
+    # 4b) 配置里的口径类待澄清（离线整改产出）+ 本轮 E5 悬空断言转来的待澄清：
+    #     必须在菜单占位之后注册，否则会把既有占位编号顶得后移；清单补行 + 落点用例备注回写
+    _pending_extra = list(pending_extra if pending_extra is not None
+                          else cfg.get("pending_extra") or [])
+    _pending_extra += dangling_items
     evidence += fixes.register_clarifications(
-        cases, list(pending_extra if pending_extra is not None
-                    else cfg.get("pending_extra") or []), pending, wb,
+        cases, _pending_extra, pending, wb,
         sync=lambda c: _write_back(wb, [c], idx))
 
     # 4c) 清单最终成形后再并台账：口径类待澄清（pending_extra）也是清单的一部分，
