@@ -229,9 +229,12 @@ def test_hook_skips_when_nothing_to_add(tmp_path):
     需求里得带上「台账」：2026-11-06 起收尾层会核对「页面菜单」列，菜单名查无
     出处会被清空——那属于**该改**的东西，会正常触发重写（见
     `test_bad_menu_cleared_and_noted`）。这里要测的是「没事可做时不写」。
+
+    注：异常兜底层会对「【异常】=0 的模块」补通用异常用例，所以「没事可做」必须以
+    已带异常覆盖为前提——否则 1 条正向会被补成 4 条，那不是重写 bug 而是该补。
     """
     path = str(tmp_path / "b.xlsx")
-    base = [_case("【正向】台账-加载")]
+    base = [_case("【异常】台账-接口异常提示")]
     spec.write_workbook(base, path, "ui")
     before = os.path.getmtime(path)
     res = case_jobs._supplement_matrix("j2", "本章无字段规格。台账页面只做只读展示。",

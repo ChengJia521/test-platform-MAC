@@ -29,9 +29,9 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
     if not cases:
         return out
     from core.agents.case_agent import spec
-    from core.generator import (dim_questions, field_matrix, flow_matrix,
-                                pending_confirm, rule_matrix, sections,
-                                special_matrix)
+    from core.generator import (anomaly_backfill, dim_questions, field_matrix,
+                                flow_matrix, pending_confirm, rule_matrix,
+                                sections, special_matrix)
     # 补全层的作用域 = **本次变更段**（与模型层同口径）。
     # 双文档输入里基线只是背景：此前补全器吃全文，等于把基线又全量补了一遍
     # （2026-11-04：基线 8 个章节也产出了用法例，覆盖虚高且评审噪音）。
@@ -77,17 +77,18 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
                             f"{len(rx_extra)} 条（位数边界/大小写/留空合法/"
                             "完成提示/保留期）"])
     extra = extra + rx_extra
-    # 事实落地闸（2026-11-03）：补充层产出的动作控件必须在需求原文或侦察快照里
-    # 真实存在，查不到就改写成「待澄清」而不是留一条点不动按钮的假用例。
-    # 模型层的用例读的是需求原文，天然有据，不重复过闸。
+    # 通用异常兜底：模块【异常】=0 才注入通用异常用例（与 special_matrix 维度不重叠）。
+    ab_extra, ab_stat = anomaly_backfill.supplement(requirement, cases + extra)
+    if ab_extra:
+        _append_steps(jid, [f"[异常兜底] 补 {len(ab_extra)} 条通用异常用例（{ab_stat['modules_filled']} 模块）"])
+    extra = extra + ab_extra
+    # 事实落地闸（2026-11-03）：补充层的动作控件须有需求/快照实据，查无则改写「待澄清」，模型层天然有据不过闸。
     if extra:
         from core.generator import fact_guard
         from core.generator.action_plan import action_plan
         from core.generator.field_matrix import _scope_sections
         project = str((meta or {}).get("project") or "")
-        # 豁免集合：本层按原文推导出来的动作名（各章节 action_plan 的产物）。
-        # 这些动作有原文依据（或原文压根没写操作方式时的通用兜底），
-        # 不该被当成凭空造的幽灵控件。
+        # 豁免集合：action_plan 按原文推导的动作名有依据，不当作幽灵控件。
         allowed = [action_plan(body)["action"]
                    for _t, body in _scope_sections(requirement)]
         extra, fg_stat = fact_guard.apply(extra, requirement, project,
@@ -99,8 +100,7 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
                                            for k, v in fg_stat["ghosts"].items())])
     merged = flow_extra + cases + extra
     # 「页面实测文案」收口（2026-11-03）：确定性层按 PRD 规格产出的空值/非法/越界用例，
-    # PRD 不写提示语，预期一律带【待确认】——真机 37 条里 20 条如此。探针早把这些话
-    # 采到了，这里按「场景 ↔ 触发条件」对齐填回去，填不上的才留给产品。
+    # PRD 不写提示语预期带【待确认】；探针采到实测文案则按「场景↔触发条件」填回，填不上留产品。
     from core.generator import fact_fill
     merged, ff_stat = fact_fill.apply(merged, str((meta or {}).get("project") or ""))
     # 补不上的文案占位不能留在**预期**里：那句就变成「执行人不知道看什么」。
