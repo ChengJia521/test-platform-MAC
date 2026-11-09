@@ -52,3 +52,21 @@ def test_fill_only_touches_matched_placeholder(proj):
     assert miss["预期结果"] == "1、列表展示 3 条记录"          # 没占位不动
     assert "（提示文案）" in blank["预期结果"]                  # 命中不唯一就不填
     assert len(ev) == 1
+
+
+def test_add_entry_requires_source_and_dedups(proj):
+    # 无出处被拒（零编造红线：没有 source 不许入库）
+    assert "跳过" in cb.add_entry(proj, ["x"], "某文案", "")
+    # 正常入库
+    r1 = cb.add_entry(proj, ["空车牌", "未填车牌"], "请输入车牌号", "真机 2026-11-06 §7.1", "校验")
+    assert "已新增" in r1
+    # 同 text+source 重复入库被跳过
+    r2 = cb.add_entry(proj, ["空车牌"], "请输入车牌号", "真机 2026-11-06 §7.1")
+    assert "已存在" in r2
+    # 入库后 fill 能认领（match 关键词须出现在占位所在半句）
+    cb.save(proj, cb.load(proj))  # 落盘确认
+    hit = {"用例编号": "A-001", "预期结果": "1、未填车牌时点击查询（提示文案）"}
+    ev = cb.fill([hit], proj)
+    assert "请输入车牌号" in hit["预期结果"]
+    assert len(ev) == 1
+

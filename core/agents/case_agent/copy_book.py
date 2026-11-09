@@ -53,6 +53,30 @@ def has_placeholder(text: str) -> bool:
     return bool(PH.search(str(text or "")))
 
 
+def add_entry(project: str, match: list[str], text: str, source: str,
+             category: str = "") -> str:
+    """通用采集：往项目文案库追加一条「有出处」的真实 UI 文案。
+
+    设计：零业务词。只存 (match 关键词, text 原文, source)；匹配与回填逻辑由
+    match_entry/fill 负责，这里不动。强制 source 非空——出处是硬约束，没有出处
+    的文案不许入库（零编造红线）。重复（同 text+source）自动跳过。
+    """
+    book = load(project)
+    entries = book.setdefault("entries", [])
+    text = str(text or "").strip()
+    source = str(source or "").strip()
+    if not text or not source:
+        return "跳过：text 与 source 均不可为空（出处是硬约束）"
+    for e in entries:
+        if e.get("text") == text and e.get("source") == source:
+            return f"已存在：{text}"
+    entries.append({"category": category or "通用",
+                    "match": [str(m).strip() for m in match if str(m).strip()],
+                    "text": text, "source": source})
+    save(project, book)
+    return f"已新增：{text}（match={match}）"
+
+
 def _sentence(text: str, pos: int) -> str:
     """占位所在的那半句（用于按关键词认类目，别拿整条预期去匹配）。"""
     start = max(text.rfind("、", 0, pos), text.rfind("。", 0, pos),

@@ -148,11 +148,19 @@ def record_manual(project: str, qid: str, question: str, answer: str) -> None:
 
     与 import_answers 同一条存储；apply() 重跑时按 norm_q 销号并把答复挂进关联
     用例备注。answer 留档即视为已确认口径（closed），不自动改写断言。
+
+    通用性：ref 沿用台账里该问的原始关联用例（按 norm_q 匹配），没找到才退化为
+    "-"。这样闭环后 apply() 才能把「产品答复」pin 到具体用例行，而不是悬空。
     """
     state = load(project)
     key = qs.norm_q(question)
+    ref = "-"
+    for it in qs.items(project):
+        if qs.norm_q(it.get("question")) == key:
+            ref = str(it.get("ref") or "-")
+            break
     known = {qs.norm_q(it.get("question")) for it in state.get("items") or []}
-    rec = {"id": str(qid), "question": str(question), "ref": "-",
+    rec = {"id": str(qid), "question": str(question), "ref": ref,
            "answer": str(answer or "").strip(), "status": "closed",
            "quoted": quoted(str(answer or ""))}
     if key in known:
