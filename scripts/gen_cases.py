@@ -7,7 +7,12 @@
 切成 ~1000 字符的块并发生成、合并重写、剔除缺标题条目、跑 P0 体检。CLI 没有理由
 再实现一遍，也没理由绕开它。
 
+    # 整份需求
     python scripts/gen_cases.py --prd data/tmp/req.md --project <项目名> [--ver 1022]
+    # 只跑勾选的章节（与 web 端勾章节同一套规则，省钱）：先看有哪些章再跑
+    python scripts/gen_cases.py --project <项目名> --list-chapters
+    python scripts/gen_cases.py --project <项目名> --chapters 3.1.1.4.1,3.1.1.4.2 --dry-run
+    python scripts/gen_cases.py --project <项目名> --chapters 3.1.1.4.1,3.1.1.4.2
 
 产出：`data/projects/<项目>/cases/ui/<项目>-UI测试用例-<时间戳>.xlsx`
 """
@@ -43,29 +48,74 @@ def _tail(job: dict, n: int = 12) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="跑一次用例生成（分批并发，与 web 同链路）")
-    ap.add_argument("--prd", required=True, help="需求文本（md/txt），双文档拼好的")
+    ap.add_argument("--prd", default="", help="需求文本（md/txt）；与 --chapters 至少给一个")
     ap.add_argument("--project", required=True)
     ap.add_argument("--ver", default="", help="版本号，写进附加 sheet")
     ap.add_argument("--kind", default="ui")
+    ap.add_argument("--chapters", default="",
+                    help="只生成这些章节（逗号/顿号分隔章节号，如 3.1.1.4.1,3.1.1.4.2），"
+                         "从项目已解析的 prd_baseline_chapters 取正文；与 --prd 二选一")
+    ap.add_argument("--background", default="",
+                    help="额外作为背景上下文的章节（不生成用例），可与 --chapters 合用")
+    ap.add_argument("--no-auto-deps", action="store_true",
+                    help="关闭自动依赖扩展（默认把选中章节正文里引用到的章节带为背景）")
+    ap.add_argument("--list-chapters", action="store_true", help="列出项目已解析章节后退出")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="只拼需求、打印切块与规模后退出，不调模型（省钱预览）")
     ap.add_argument("--timeout", type=int, default=2400, help="整体等待上限（秒）")
     args = ap.parse_args()
 
-    with open(args.prd, encoding="utf-8") as f:
-        req = f.read()
-    if len(req.strip()) < 50:
-        print(f"[gen] 需求文本过短（{len(req.strip())} 字），先确认解析是否成功")
-        return 2
+    from core.generator import chapter_scope
+
+    keys_arg: list[str] = []
+    if args.list_chapters or args.chapters:
+        chapters = chapter_scope.load_chapters(args.project)
+        if not chapters:
+            print(f"[gen] 项目「{args.project}」没有已解析章节：请先在 web 端上传需求，"
+                  f"或改用 --prd 走整份生成。")
+            return 2
+        if args.list_chapters:
+            print(f"[gen] 项目「{args.project}」已解析 {len(chapters)} 章：")
+            for k, v in chapters.items():
+                print(f"  {k}\t{v.get('title', '')}\t{len(v.get('text', ''))} 字")
+            return 0
+        keys_arg = chapter_scope.normalize_keys(args.chapters, chapters)
+        if not keys_arg:
+            print("[gen] --chapters 里没有合法章节号；先 --list-chapters 看可用章节")
+            return 2
+        bg = chapter_scope.normalize_keys(args.background, chapters) if args.background else []
+        bg += chapter_scope.load_default_background(args.project)
+        req = chapter_scope.compose(keys_arg, chapters, extra="", change_text="",
+                                    background=bg, with_deps=not args.no_auto_deps)
+        print(f"[gen] 章节模式：重点={keys_arg}"
+              + (f" 背景={bg}" if bg else "") + f"，需求 {len(req)} 字", flush=True)
+    else:
+        if not args.prd:
+            print("[gen] 需要 --prd <整份需求> 或 --chapters <章节号,...> 之一")
+            return 2
+        with open(args.prd, encoding="utf-8") as f:
+            req = f.read()
+        if len(req.strip()) < 50:
+            print(f"[gen] 需求文本过短（{len(req.strip())} 字），先确认解析是否成功")
+            return 2
 
     from core.agents.case_agent.prompt import needs_dual_doc
     from core.generator.batch_split import split_requirement
-    from web import case_jobs, job_store
 
     chunks = split_requirement(req)
     print(f"[gen] 项目={args.project} 输入={len(req)} 字 "
           f"双文档={needs_dual_doc(req)} 切块={len(chunks)}", flush=True)
+    if args.dry_run:
+        print(f"[gen] dry-run：按 {len(chunks)} 块、{len(req)} 字估算，未调用模型；"
+              f"去掉 --dry-run 即真跑。")
+        return 0
+
+    from web import case_jobs, job_store
 
     jid = case_jobs.create(project=args.project, kind=args.kind, requirement=req,
-                           doc=os.path.basename(args.prd), ver=args.ver)
+                           keys=keys_arg,
+                           doc=os.path.basename(args.prd) if args.prd else "",
+                           ver=args.ver)
     print(f"[gen] job={jid} 已启动", flush=True)
 
     t0 = time.time()

@@ -85,12 +85,40 @@ def pick_used(project: str, body: str) -> list[str]:
     return [v for v in pool_values(project) if v and v in s]
 
 
-def statement(env: dict, project: str, body: str = "") -> str:
-    """「数据起始状态」一句话。env_profile 登记了数据集时优先用它（原口径不变）。"""
+def statement(env: dict, project: str, body: str = "",
+              module: str = "") -> str:
+    """「数据起始状态」一句话。
+
+    env_profile 的 `data_sets` 登记了数据集时优先用它；但**不能无条件取第一个**：
+    数据池有对象类型（如只登记了某一类实体的数据），塞给不同对象类型的模块就是
+    串台（2026-11-10 实测：甲类模块前置被写成乙类实体的数据）。
+
+    作用域规则由项目配置 `data_set_applies` 决定（{数据集名: [适用关键词...]}）：
+    - 配了 `data_set_applies` → 只有当本用例「模块名 + 正文」命中该数据集的任一
+      关键词时才注入；一个都不命中就退回通用句，绝不跨对象类型硬塞。
+    - 没配 `data_set_applies` → 保持旧行为（取第一个数据集），不破坏既有项目。
+    代码只判「关键词是否出现在模块/正文里」，不认识任何具体业务名。
+    """
     sets = env.get("data_sets") or {}
     if isinstance(sets, dict) and sets:
-        k, v = next(iter(sets.items()))
-        return f"环境中已有「{k}」数据（{v}）" if v else f"环境中已有「{k}」数据"
+        applies = env.get("data_set_applies")
+        if isinstance(applies, dict) and applies:
+            # 按模块名判适用范围：数据池属于某类实体，模块名才是「这个模块用的是
+            # 哪类数据」的稳定信号；正文里可能顺带提到别的对象名，用它判会残留串台
+            # （2026-11-10 实测：正文偶含其他对象名，残留数条）。模块名缺省才退回正文。
+            hay = str(module or body or "")
+            for k, v in sets.items():
+                tokens = [str(t).strip() for t in (applies.get(k) or [])
+                          if str(t).strip()]
+                keys = tokens or ([str(k).strip()] if str(k).strip() else [])
+                if any(t and t in hay for t in keys):
+                    note = str(v or "").strip()
+                    return (f"环境中已有「{k}」数据（{note}）" if note
+                            else f"环境中已有「{k}」数据")
+            # 有作用域配置但本用例不命中任何数据集：退回通用句（见下）
+        else:
+            k, v = next(iter(sets.items()))
+            return f"环境中已有「{k}」数据（{v}）" if v else f"环境中已有「{k}」数据"
     pre = _cfg(project, "precondition.json")
     key, val = pre.get("key_field"), pre.get("key_value")
     used = pick_used(project, body)

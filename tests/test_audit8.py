@@ -235,6 +235,36 @@ def test_merge_modules_noop_when_clean():
     assert [c["模块"] for c in out] == ["甲", "乙"]
 
 
+def test_merge_modules_keeps_different_pages_apart():
+    """名字像但页面不同的模块不许并（前缀是子串也不行）。
+
+    实测踩坑：前缀「批量查询」整段落在「船舶…批量查询」里，字符集判据把车辆的
+    批量校验用例并进了船舶模块。页面菜单不同就必须各留各的。
+    """
+    from core.agents.case_agent.repair import merge_modules
+
+    cs = [
+        {"模块": "批量查询-字段校验", "页面菜单": "甲页-批量查询"},
+        {"模块": "乙页-批量查询-结果反馈", "页面菜单": "乙页-结果反馈"},
+    ]
+    out, st = merge_modules(cs)
+    assert st["merged"] == 0, f"跨页模块被错误归并：{st}"
+    assert [c["模块"] for c in out] == ["批量查询-字段校验", "乙页-批量查询-结果反馈"]
+
+
+def test_merge_modules_still_joins_when_page_agrees():
+    """页面菜单一致的碎片照旧并回父模块。"""
+    from core.agents.case_agent.repair import merge_modules
+
+    cs = [
+        {"模块": "甲页面-条件配置", "页面菜单": "甲页面"},
+        {"模块": "甲页面", "页面菜单": "甲页面"},
+    ]
+    out, st = merge_modules(cs)
+    assert st["merged"] == 1, st
+    assert [c["模块"] for c in out] == ["甲页面", "甲页面"]
+
+
 # ---------------------------------------------------------------- 动作复述
 def test_rewrite_echo_values_from_steps():
     """「X 输入成功」改写成取值断言，值从对应步骤里取。"""

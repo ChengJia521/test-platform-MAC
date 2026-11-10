@@ -70,9 +70,9 @@ def test_repo_config_is_current_chain():
     """仓库里的 models.json 必须是当前线上链路，且注释键已被剔除。"""
     mc.reload()
     cfg = mc.load()
-    assert mc.chain() == ["ygxnhzy:deepseek-chat", "deepseek:deepseek-flash",
+    assert mc.chain() == ["deepseek:deepseek-flash", "ygxnhzy:deepseek-chat",
                           "glm:glm-4.5-air"]
-    assert mc.agent_model() == "ygxnhzy:deepseek-chat"
+    assert mc.agent_model() == "deepseek:deepseek-flash"
     assert mc.review_model() == "glm:glm-4.5-air"
     assert not [k for k in cfg if k.startswith("_")], "注释键没被剔除"
     assert mc.status()["error"] == ""
@@ -207,15 +207,26 @@ def test_agent_model_follows_config_but_keeps_override(tmp_cfg):
     """Agent 主模型随配置变；脚本显式赋值仍然优先（demo_agent 依赖）。"""
     import core.agents.case_agent.llm as llm
 
-    tmp_cfg(_cfg(chain=("deepseek:deepseek-flash",)))
-    assert llm._agent_model() == "deepseek:deepseek-flash"
-
-    tmp_cfg(_cfg(chain=("glm:glm-4.5-air",)))
-    assert llm._agent_model() == "glm:glm-4.5-air"
-
     origin = llm.AGENT_MODEL
     try:
-        llm.AGENT_MODEL = "deepseek:deepseek-flash"
+        # 从「未被显式覆盖」的干净状态起测：别的用例（如跑 demo_agent 的）
+        # 可能留下 AGENT_MODEL 全局覆盖没还原，不重置会让本用例读到上一个
+        # 用例的残留值，变成顺序敏感。重置到 import 时快照即等价于全新进程。
+        llm.AGENT_MODEL = llm._BOOT_AGENT_MODEL
+
+        tmp_cfg(_cfg(chain=("deepseek:deepseek-flash",)))
         assert llm._agent_model() == "deepseek:deepseek-flash"
+
+        tmp_cfg(_cfg(chain=("glm:glm-4.5-air",)))
+        assert llm._agent_model() == "glm:glm-4.5-air"
+
+        # 显式覆盖值必须与 import 快照不同：_agent_model() 用
+        # 「AGENT_MODEL != _BOOT_AGENT_MODEL」判定是否被改过，若覆盖值恰好
+        # 等于快照（主模型就是 deepseek 时会这样），会被当成「没改过」而
+        # 回落配置值。这里取一个保证不等于快照的值来验覆盖语义。
+        override = ("glm:glm-4.5-air" if llm._BOOT_AGENT_MODEL != "glm:glm-4.5-air"
+                    else "deepseek:deepseek-flash")
+        llm.AGENT_MODEL = override
+        assert llm._agent_model() == override
     finally:
         llm.AGENT_MODEL = origin

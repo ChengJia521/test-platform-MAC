@@ -123,6 +123,32 @@ def repair(cases: list[dict]) -> list[dict]:
             for c in (cases or [])]
 
 
+def _page_signature(cases: list[dict]) -> dict[str, set[str]]:
+    """模块 → 它下面用例出现过的页面菜单集合（归并的硬旁证）。"""
+    sig: dict[str, set[str]] = {}
+    for c in cases or []:
+        if not isinstance(c, dict):
+            continue
+        mod = str(c.get("模块") or "").strip()
+        page = str(c.get("页面菜单") or "").strip()
+        if mod and page:
+            sig.setdefault(mod, set()).add(page)
+    return sig
+
+
+def _same_page(sig: dict[str, set[str]], a: str, b: str) -> bool:
+    """两个模块是否指向同一页面。任一没登记页面时不否决（无信号≠不同页）。
+
+    这是归并的必要旁证：两类对象的同名功能块模块名高度相似（前缀整段是同一串
+    字），光看名字会并错；但它们页面菜单不同，据此否决（2026-11-10 实测：A 类
+    对象的碎片块被并进 B 类对象的模块，其用例整块显示在错误对象下）。
+    """
+    pa, pb = sig.get(a) or set(), sig.get(b) or set()
+    if not pa or not pb:
+        return True
+    return bool(pa & pb)
+
+
 def merge_modules(cases: list[dict]) -> tuple[list[dict], dict]:
     """把「页面-变更点」式的碎片模块并回它所属的页面。
 
@@ -130,12 +156,13 @@ def merge_modules(cases: list[dict]) -> tuple[list[dict], dict]:
     拆分），本是一个页面被切成三四个 sheet，每个 sheet 三四条，正/异/边界永远凑不齐
     （2026-11-04 实测：11 个模块里 6 个偏科，评审没法按页执行）。
 
-    只在**结构信号**成立时才并：名字里有「-」分段，且段前缀的字符被某个已有模块名
-    完全包含（甲 ⊆ 甲页面条件配置）。不认任何业务词，也不需要知道页面叫什么。
+    只在**结构信号 + 页面旁证**同时成立时才并：名字有「-」分段、前缀子串落在某个
+    更长模块名里，且两者页面菜单有交集。不认业务词，也不需要知道页面叫什么。
     """
     rows = [c for c in (cases or []) if isinstance(c, dict)]
     names = [str(c.get("模块") or "").strip() for c in rows]
     uniq = sorted({n for n in names if n}, key=len, reverse=True)
+    sig = _page_signature(rows)
     mapping: dict[str, str] = {}
     for name in uniq:
         head = re.split(r"[-—–]", name, 1)[0].strip()
@@ -147,9 +174,14 @@ def merge_modules(cases: list[dict]) -> tuple[list[dict], dict]:
             # 同族碎片（甲-X 与 甲-Y）不互相归并，否则会 A→B、B→A 对折成一团。
             if other.startswith(head + "-") or other.startswith(head + "—"):
                 continue
-            if set(head) <= set(other):
-                mapping[name] = other
-                break
+            # 子串判据：前缀要整段出现在目标名里。用字符集包含会把短前缀判成
+            # 长名字的子集，把不同页面的模块并到一起（已实测踩坑）。
+            if head not in other:
+                continue
+            if not _same_page(sig, name, other):
+                continue
+            mapping[name] = other
+            break
     if not mapping:
         return rows, {"merged": 0, "detail": {}}
     for c in rows:

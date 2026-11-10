@@ -19,7 +19,8 @@ import re
 from collections import Counter
 
 # 需求点上限：40 会让长文档只抽到前半段（本次改动常在后面），账本不全覆盖分就假。
-MAX_POINTS = 120
+# 120 仍不够：封面/修订记录/术语表先吃掉几十条，正文需求点被挤出账本。
+MAX_POINTS = 600
 
 # 平台边界特征词：只放**通用技术口径**——「什么样的东西 DOM 断言不到」，
 # 与具体业务对象无关。哪个业务对象属于这一类是项目事实，写
@@ -56,11 +57,8 @@ _HEADER_WORDS = {"字段", "控件", "必填", "可选", "取值", "示例", "�
                  "单选", "多选", "文本", "文本框", "数字", "数字输入", "下拉",
                  "下拉选择", "上传", "输入框", "树形下拉", "富文本"}
 
-# **不是需求点**的行（只做结构识别，不认业务词）：
-#   来源/文档名/版本这类元信息；
-#   整行加粗的使用说明（“**这一块只用来理解改动背景…**”）；
-#   图注（“图2 改版-…”“上图为…样式”）；
-#   分页/导出的模板字段清单（“模板字段：…”）虽然是需求，但已被表格行覆盖。
+# **不是需求点**的行：元信息、整行加粗说明书、图注、模板字段清单
+# （只做结构识别，不认业务词；整行短元信息标签另见 doc_meta.is_meta）。
 _META_RE = re.compile(r"^(?:来源|文档|版本|日期|作者|编制|审核|修订|关联需求)"
                       r"\s*[：:]")
 _BOLD_ONLY_RE = re.compile(r"^\*\*[^*]{4,}\*\*$")
@@ -89,9 +87,11 @@ def extract_points(text: str, prefix: str = "REQ") -> list[dict]:
     seq = 0
     bdd_seq: Counter[str] = Counter()
 
+    from core.generator.doc_meta import is_meta
+
     def add(pid: str, body: str) -> None:
         body = " ".join(str(body or "").split())[:160]
-        if len(body) < 2 or body in seen:
+        if len(body) < 2 or body in seen or is_meta(body):
             return
         seen.add(body)
         points.append({"id": pid, "text": body})
@@ -104,7 +104,7 @@ def extract_points(text: str, prefix: str = "REQ") -> list[dict]:
         # 双文档头部的「**这一块只用来理解改动背景…**」会被当成一条需求，
         # 于是「覆盖了 78%」里有一部分在覆盖一句说明书（2026-11-04 实测）。
         if (_META_RE.match(line) or _BOLD_ONLY_RE.match(line)
-                or _CAPTION_RE.match(line)):
+                or _CAPTION_RE.match(line) or is_meta(line)):
             continue
         # 纯分隔线（「--」「||」）没有语义，不是需求点。
         if not re.search(r"[0-9A-Za-z\u4e00-\u9fff]", line):

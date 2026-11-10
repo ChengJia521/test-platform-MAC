@@ -32,18 +32,29 @@ from core.ui.automatable import split_steps  # noqa: E402
 
 
 def read_cases(path: str) -> list[dict]:
-    """读用例：每行带所在 sheet（= 模块名），列名按表头定位。"""
+    """读用例：每行带所在 sheet（= 模块名），列名按表头定位。
+
+    只认「用例标题 + 预期结果」两列都在的用例页：交付稿的说明/追溯/评审等
+    附加页不是用例，混进来会把分母灌水（2026-11-10 实测 383 条被读成 863 条，
+    可判定率直接失真）。
+    """
     wb = openpyxl.load_workbook(path, data_only=True)
     rows: list[dict] = []
     for ws in wb.worksheets:
         head = [str(c.value or "").strip() for c in ws[1]]
         idx = {h: i for i, h in enumerate(head)}
+        if "用例标题" not in idx or "预期结果" not in idx:
+            continue
         for r in ws.iter_rows(min_row=2, values_only=True):
             if not any(r):
                 continue
 
             def get(key, _r=r, _i=idx):
                 return str(_r[_i[key]] or "") if key in _i else ""
+
+            title, expect = get("用例标题"), get("预期结果")
+            if not title and not expect:
+                continue
 
             rows.append({"module": ws.title, "title": get("用例标题"),
                          "steps": get("测试步骤"), "expect": get("预期结果")})

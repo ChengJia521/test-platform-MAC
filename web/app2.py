@@ -589,35 +589,16 @@ def _read_document_text(path: str) -> str:
     return ""
 
 
-BASELINE_LABEL = ("【完整需求·背景基线，仅供补全上下文（依赖/关联/回归），"
-                  "不要为它全量生成用例】")
-CHANGE_LABEL = "【本次发版改动·本次测试重点，优先为它设计用例】"
-
-
-def _build_requirement(keys: list[str], chapters: dict, extra: str,
-                       change_text: str = "") -> str:
-    """按「实际传了什么」自动判模式，拼成 Agent 的单段需求输入。
-
-    - 只有 A：勾中章节即生成主体（单文档，不加任何标签）
-    - A + B：A 勾中章节作背景（BASELINE_LABEL，只补依赖/关联/回归），
-             B 全文作重点（CHANGE_LABEL）
-    - 只有 B：B 即主体（用 CHANGE_LABEL 标出内容来源，无背景段）
-    - 都空：返回空串，调用方据此拦下、不调 Agent
-
-    不在这里做摘要：章节正文是唯一可信来源，平台替模型取舍容易把边界摘没。
-    """
-    body = "\n\n".join(f"【{k} {chapters.get(k, {}).get('title', '')}】\n"
-                       f"{chapters.get(k, {}).get('text', '')}" for k in keys)
-    tail = "\n\n补充要求：正向/异常/边界三类都要覆盖。"
-    if extra:
-        tail += f"\n用户补充约束：{extra}"
-    change_text = (change_text or "").strip()
-    if not change_text:
-        return body + tail if body else ""
-    segs = [CHANGE_LABEL + "\n" + change_text]
-    if body:
-        segs.insert(0, BASELINE_LABEL + "\n" + body)
-    return "\n\n".join(segs) + tail
+# 拼接规则的真源在 core.generator.chapter_scope（web 与命令行共用一份，避免
+# 两个入口口径漂移）。这里 re-export 常量名，既有测试与页面仍按 app.BASELINE_LABEL
+# 取用，行为逐字不变。
+from core.generator.chapter_scope import (  # noqa: E402
+    BASELINE_LABEL,
+    CHANGE_LABEL,
+)
+from core.generator.chapter_scope import (  # noqa: E402
+    build_requirement as _build_requirement,
+)
 
 
 def _pick_diff(form, b_text: str) -> str:

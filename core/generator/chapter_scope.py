@@ -1,0 +1,162 @@
+"""章节选择 → Agent 需求输入 的统一拼装层（web 与 CLI 共用一份真源）。
+
+背景：web 端「勾章节生成」的拼接规则原先只写在 `web/app2.py`，命令行只能整份
+PRD 一把梭——同一套平台两种口径，换个入口就漂移（web 能按章节省钱，脚本不能）。
+抽到这里后 web 与 CLI 走同一份规则；以后新增入口（批处理、MCP 调用）直接复用。
+
+职责边界：
+- 只认「章节号 → {title, text}」这种结构，不认识任何具体页面/功能名；业务词只
+  许留在项目配置里，不进通用层（否则换项目串味）。
+- 只负责**拼字符串**：章节选择、依赖扩展、背景/重点分段。切块、调模型、落盘
+  都在下游，不在本模块。
+
+三种拼法（与 web 端历史行为逐字一致，web 已改为调用本模块）：
+- 只有章节：勾中章节即主体，不加任何标签；
+- 章节 + 变更：章节作背景基线，变更作本次重点；
+- 只有变更：变更即主体。
+
+「依赖扩展」是本节新增能力，默认关闭以免改变 web 既有行为；命令行按章节生成
+时默认开启：把选中章节正文里**引用到的其他章节号**作为背景一起带上，只作上下文、
+不为它生成用例（解决「勾了 A 章但 A 依赖 B 章」的上下文缺失问题）。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+
+# 与 web/app2.py 历史常量逐字一致；web 已 re-export 这两个名字给既有测试/页面。
+BASELINE_LABEL = ("【完整需求·背景基线，仅供补全上下文（依赖/关联/回归），"
+                  "不要为它全量生成用例】")
+CHANGE_LABEL = "【本次发版改动·本次测试重点，优先为它设计用例】"
+
+_TAIL = "\n\n补充要求：正向/异常/边界三类都要覆盖。"
+
+# 章节号形态：至少两级数字（3.1 / 3.1.1.4.1）。前后不许贴数字或点，避免把
+# 「1.5 倍」「1000.5」这类普通数值误当成章节号。
+_REF_RE = re.compile(r"(?<![\d.])(\d+(?:\.\d+)+)(?![\d.])")
+
+_SPLIT_RE = re.compile(r"[,，;；、\s]+")
+
+
+def load_chapters(project: str) -> dict:
+    """读本项目已解析的章节（`data/kb/prd_baseline_chapters/<项目>.json`）。
+
+    只读本项目自己那份，绝不回退 `_shared`——章节是项目专属资产，串项目就是
+    把别人需求喂给本项目的模型。
+    """
+    from core import kb_store
+    return kb_store.load_own("prd_baseline_chapters", str(project or "").strip())
+
+
+def normalize_keys(raw, chapters) -> list[str]:
+    """把「3.1,3.2 / 3.1 3.2 / 中文逗号顿号」等写法规整成合法且保序去重的 key。
+
+    非法（不在 chapters 里的）一律丢弃——宁缺勿造，绝不替用户猜章节。
+    """
+    if isinstance(raw, str):
+        parts = _SPLIT_RE.split(raw.strip())
+    else:
+        parts = [str(x) for x in (raw or [])]
+    out, seen = [], set()
+    for p in parts:
+        k = str(p).strip()
+        if not k or k in seen or k not in chapters:
+            continue
+        out.append(k)
+        seen.add(k)
+    return out
+
+
+def _seg(k: str, chapters: dict) -> str:
+    ch = chapters.get(k) or {}
+    return f"【{k} {ch.get('title', '')}】\n{ch.get('text', '')}"
+
+
+def build_requirement(keys: list[str], chapters: dict, extra: str = "",
+                      change_text: str = "") -> str:
+    """web 端历史口径（逐字一致）。不在此做依赖扩展，保持既有行为不变。"""
+    body = "\n\n".join(_seg(k, chapters) for k in keys)
+    tail = _TAIL
+    if extra:
+        tail += f"\n用户补充约束：{extra}"
+    change_text = (change_text or "").strip()
+    if not change_text:
+        return body + tail if body else ""
+    segs = [CHANGE_LABEL + "\n" + change_text]
+    if body:
+        segs.insert(0, BASELINE_LABEL + "\n" + body)
+    return "\n\n".join(segs) + tail
+
+
+def find_references(keys: list[str], chapters: dict) -> list[str]:
+    """选中章节正文里**引用到的其他章节号**（只保留真实存在的章节，宁缺勿造）。
+
+    返回按 chapters 原顺序排列的 key 列表（稳定顺序，便于复现与核对）。
+    """
+    have = set(keys)
+    hits: set[str] = set()
+    for k in keys:
+        text = str((chapters.get(k) or {}).get("text", ""))
+        for m in _REF_RE.findall(text):
+            if m in chapters and m not in have:
+                hits.add(m)
+    return [k for k in chapters if k in hits]
+
+
+def compose(keys: list[str], chapters: dict, extra: str = "",
+            change_text: str = "", background: list[str] | None = None,
+            with_deps: bool = False) -> str:
+    """统一入口：勾中章节=重点，依赖/额外背景=背景，变更=重点补充。
+
+    with_deps=True 时把「被引用章节」（find_references）与 `background` 显式指定
+    的章节一起作为背景带上；重点仍是 keys，**只为 keys 生成用例**。
+    无背景时退化为 build_requirement，与 web 端历史行为完全一致。
+    """
+    bg: list[str] = []
+    if with_deps:
+        bg = find_references(keys, chapters)
+    for k in (background or []):
+        k = str(k).strip()
+        if k in chapters and k not in keys and k not in bg:
+            bg.append(k)
+    bg = [k for k in chapters if k in set(bg)]      # 按原顺序稳定排列
+    if not bg:
+        return build_requirement(keys, chapters, extra, change_text)
+
+    focus_body = "\n\n".join(_seg(k, chapters) for k in keys)
+    bg_body = "\n\n".join(_seg(k, chapters) for k in bg)
+    segs = [BASELINE_LABEL + "\n" + bg_body,
+            CHANGE_LABEL + "\n" + focus_body]
+    change_text = (change_text or "").strip()
+    if change_text:
+        segs.append(change_text)
+    tail = _TAIL
+    if extra:
+        tail += f"\n用户补充约束：{extra}"
+    return "\n\n".join(segs) + tail
+
+
+def load_default_background(project: str) -> list[str]:
+    """项目适配层：读 `data/projects/<项目>/config/chapter_scope.json` 的
+    `default_background`（章节号列表）。没有就返回空——不猜、不硬编码。
+
+    项目差异的唯一落点：哪个项目要常驻哪些横切章节（全局提示/枚举/安全…）
+    写在该项目配置里，通用代码只负责读；换项目只改配置，不动代码。
+    """
+    project = str(project or "").strip()
+    if not project:
+        return []
+    try:
+        from core import store
+        p = os.path.join(store.ROOT, "data", "projects", store.safe_name(project),
+                         "config", "chapter_scope.json")
+        if not os.path.isfile(p):
+            return []
+        with open(p, encoding="utf-8") as fh:
+            data = json.load(fh)
+        val = data.get("default_background") if isinstance(data, dict) else None
+        return [str(x).strip() for x in (val or []) if str(x).strip()]
+    except Exception:            # noqa: BLE001  配置读失败不许拖垮生成链路
+        return []

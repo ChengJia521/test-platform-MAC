@@ -40,9 +40,9 @@
       "thinking": {"param": "thinking", "disabled": {"type": "disabled"}}
     }
   },
-  "chain": ["ygxnhzy:deepseek-chat", "deepseek:deepseek-flash", "glm:glm-4.5-air"],
+  "chain": ["deepseek:deepseek-flash", "ygxnhzy:deepseek-chat", "glm:glm-4.5-air"],
   "_chain_comment": "生成用例主链路，按顺序尝试：第 1 个 = 主模型（优先用），失败/超时/解析失败自动切第 2 个（降级模型），再不行第 3 个（兜底模型）。格式 内部代号:模型名。想换主模型 = 把想用的挪到最前面。",
-  "agent_model": "ygxnhzy:deepseek-chat",
+  "agent_model": "deepseek:deepseek-flash",
   "_agent_model_comment": "Agent 链路主模型（UI 执行 Agent / Web Agent 对话用），格式同 chain。一般与 chain 第 1 个一致。",
   "review_model": "glm:glm-4.5-air",
   "_review_model_comment": "对比/交叉评审模型（生成后另请一个模型复查用例质量）。建议与主模型不同厂商/型号，避免同源自验。",

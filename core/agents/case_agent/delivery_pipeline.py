@@ -159,6 +159,10 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     # 补「（需产品确认…）」并产出待澄清条目，4b 一并登记 T-xx 可追溯。零业务词。
     dangling_ev, dangling_items = dangling.fix_dangling_expect(cases0)
     evidence += dangling_ev
+    # 补丁按编号定位：编号重复时一条补丁会命中多条、批量污染，先剔除这些补丁
+    from core.agents.case_agent import delivery_scope as dscope
+    patches, _patch_ev = dscope.drop_duplicate_id_patches(cases0, patches)
+    evidence += _patch_ev
     evidence += fixes.apply_patches(cases0, patches)
     meta = {"id_style": "v32", "project": project,
             "product": product or cfg.get("product") or project,
@@ -171,6 +175,13 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     idx = _cell_index(wb)
     evidence += fixes.fix_empty_template(cases, _flow_text(wb))
     evidence += fixes.fix_preconditions(cases, env_note or DEFAULT_ENV)
+    # 数据池作用域校正：模块不适用的数据池不许硬塞（跨对象串台，2026-11-10）
+    evidence += dscope.fix_dataset_scope(cases, project)
+    # 入口路径校正：前置写的入口页与模块所属页面不符 → 按登记/页面菜单改正（不猜词）
+    evidence += dscope.fix_entry_path(cases, project)
+    # 模块对象类型 × 字段归属护栏：内容用了别的对象类的字段 → 标记 + 待澄清（不编造）
+    field_ev, field_items = dscope.fix_field_scope(cases, project)
+    evidence += field_ev
     # 2b) 项目文案库能认出的占位文案直接填掉（认不出就留着继续问，不猜）
     evidence += cbook.fill(cases, project)
 
@@ -182,7 +193,7 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     placeholders = [c for c in cases
                     if "以实测为准" in str(c.get("备注") or "")
                     or fixes.has_open_prompt(str(c.get("预期结果") or ""))]
-    extra: list[dict] = []
+    extra: list[dict] = list(field_items)
     if placeholders:
         extra.append({"question": PROMPT_QUESTION,
                       "ref": "、".join(str(c.get("用例编号") or "")

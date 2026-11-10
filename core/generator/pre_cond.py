@@ -77,10 +77,13 @@ def _account(env: dict) -> str:
     return "；".join(parts)
 
 
-def _data(env: dict, project: str, body: str = "") -> str:
-    """数据起始状态一句话；正文与数据池同源核对在 `pre_data`（2026-11-06 拆出）。"""
+def _data(env: dict, project: str, body: str = "", module: str = "") -> str:
+    """数据起始状态一句话；正文与数据池同源核对在 `pre_data`（2026-11-06 拆出）。
+
+    module 一并传入：数据池有对象类型，跨类型硬塞就是串台（2026-11-10）。
+    """
     from core.generator import pre_data
-    return pre_data.statement(env, project, body)
+    return pre_data.statement(env, project, body, module)
 
 
 def _env(env: dict) -> str:
@@ -112,7 +115,7 @@ def build(module: str, menu: str = "", body: str = "") -> str:
     acct = _account(env) or _UNSET
     lines = [
         f"1. 账号与角色：{acct}，需具备「{module}」的访问权限。",
-        f"2. 数据起始状态：{_data(env, project, body)}。",
+        f"2. 数据起始状态：{_data(env, project, body, module)}。",
         f"3. 环境与版本：{_env(env)}。",
         f"4. 入口路径：{path}。",
     ]
