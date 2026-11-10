@@ -1,0 +1,45 @@
+{
+ "说明": "已交付项目的适配数据：项目名、路径、版本、单条存量补丁只在本文件里出现。新项目请用通用入口 scripts/deliver_v32.py，不要复制这份配置改路径。",
+ "project": "商用大数据",
+ "product": "车船物流可视化查询平台",
+ "input": "docs/collab/samples/cases-商用大数据-20261106-main.xlsx",
+ "out": "docs/collab/samples/cases-商用大数据-20261106-v32.xlsx",
+ "prd": "data/tmp/req_dual.md",
+ "map": "docs/collab/samples/v32-delivery-map-商用大数据-20261110.json",
+ "source_doc": "req_dual.md",
+ "version": "1106-main2 / V3.2 交付整改",
+ "model": "ygxnhzy:deepseek-chat",
+ "rag_hits": 6,
+ "env_note": "测试环境（入口地址与执行账号见项目环境档案 config/env_profile.json，不随交付稿公开）；需求版本 1106-main2（依据 req_dual.md）",
+ "kb_summary": [
+  {
+   "kind": "用例库",
+   "title": "命中 6 条全绿用例做写法参考（最高相关度 0.435）",
+   "source": "项目用例库"
+  },
+  {
+   "kind": "环境档案",
+   "title": "1 个角色 / 0 项数据 / 0 个依赖",
+   "source": "config/env_profile.json"
+  }
+ ],
+ "patches": [],
+ "add_cases": [],
+ "pending_extra": [
+  {
+   "question": "【口径】单车历史轨迹查询时段「开始时间早于回溯起点（6 个月之前）」时页面行为是什么：校验拦截、按可查范围截断后查询，还是按无数据处理？需求 3.1.1.1.2 只写「可查询最长轨迹数据：6 个月内（当前自然月起回溯）」，未写 UI 行为。",
+   "ref_title": "早于回溯起点",
+   "note": "漏测对标 G-5/X-1："
+  },
+  {
+   "question": "【口径】单车历史轨迹查询「结束时间早于开始时间」时页面行为是什么：校验反馈的具体文案，还是控件不允许选定该时段？批量模板侧（3.1.1.2.2）明确列有该校验，单车查询控件侧未写。",
+   "ref_title": "【异常】查询时段结束时间早于开始时间",
+   "note": "漏测对标 G-5/X-1："
+  },
+  {
+   "question": "【口径】真机已证实：填入合法 6 位号车牌会自动填充颜色「黄绿色」（2026-11-06 取证，见 v32-realui-evidence-20261106.md §2）。待确认：用户显式清空「车牌颜色」后提交，是重新自动填充、仍按必填拦截，还是允许空色提交？RT-005 现按拦截断言。",
+   "ref_title": "车牌颜色-为空时提交被拦截",
+   "note": "漏测对标 G-7/X-2："
+  }
+ ]
+}
