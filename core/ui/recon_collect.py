@@ -90,7 +90,8 @@ def _entry(item: dict, count: int) -> dict:
     out = {"role": str(item.get("role") or ""), "name": str(item.get("name") or ""),
            "count": int(count), "tag": str(item.get("tag") or "")}
     for key in ("label", "placeholder", "id", "name_attr", "aria_label", "href",
-                "cls", "panel", "kind", "name_src", "title", "file", "accept"):
+                "input_type", "maxlength", "required", "pattern", "min", "max",
+                "step", "cls", "panel", "kind", "name_src", "title", "file", "accept"):
         val = str(item.get(key) or "").strip()
         if val:
             out[key] = val

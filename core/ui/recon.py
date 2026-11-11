@@ -171,12 +171,12 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
     它出错不能把整个页面打成 500。
     force=False（默认）时，若该项目的映射表全部在有效期内，直接复用、不登录。
     """
-    if not url:
-        return {"ok": False, "error": "没有被测地址：请先填写测试地址"}
     if not force:
         state = selectors.summary(project)
         if state.get("ready") and not state.get("expired"):
-            return _cached_result(project)
+            return _cached_result(project)   # 缓存命中：零 token 复用，无需 url
+    if not url:
+        return {"ok": False, "error": "没有被测地址：请先填写测试地址"}
     started = time.time()
     try:
         from playwright.sync_api import sync_playwright

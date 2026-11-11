@@ -160,6 +160,11 @@ def scan_page(page, project: str, path: str, url: str) -> dict:
         settled_entries.get("tabs") or [], path, skip=(active,), restore=_restore)
     groups.extend(done)
 
+    # 状态探针开关：RECON_STATE_PROBE=off 时跳过全部只读探针（验证提示/动态文案），
+    # 只采「元素 + 下拉枚举 + 输入约束」，单次侦察耗时从分钟级降到秒级，便于大批量
+    # 先把结构事实落库、快速复跑用例；验证提示这类动态文案可后续单独补采。
+    _probe_on = os.environ.get("RECON_STATE_PROBE", "on").strip().lower() != "off"
+
     # 触发式采集：面板/弹窗里的控件默认不可见（批量查询面板、上传弹窗）。
     # 每个触发词按钮只点一次；没弹出面板记「未完成入口」，不整轮失败。
     # 先回到默认视图：tab 遍历结束时页面可能停在最后一个 tab 上，主页面里的
@@ -201,11 +206,12 @@ def scan_page(page, project: str, path: str, url: str) -> dict:
                                       roots=roots))
             # 面板内的动态文案（提示/校验反馈/统计）同样只在动作后出现：
             # 结构采完后就地跑一轮只读探针，作用域锁在浮层内。
-            st = _probe_states(page, project, path, merged, url,
-                               context=ctx, max_probes=PANEL_PROBES,
-                               root=roots)
-            if st:
-                panel_states.append(st)
+            if _probe_on:
+                st = _probe_states(page, project, path, merged, url,
+                                   context=ctx, max_probes=PANEL_PROBES,
+                                   root=roots)
+                if st:
+                    panel_states.append(st)
         except Exception as e:                     # noqa: BLE001
             skipped.append({"name": ctx, "reason": f"弹层采集失败：{type(e).__name__}"})
         try:
@@ -221,12 +227,14 @@ def scan_page(page, project: str, path: str, url: str) -> dict:
     # 先采完结构再动它。失败只记一句话，不影响本页结果。
     notes = [g["notes"] for g in groups if g.get("notes")]
     notes.extend(panel_states)
-    states = _probe_states(page, project, path, merged, url)
+    states = _probe_states(page, project, path, merged, url) if _probe_on else ""
     if states:
         notes.append(states)
     # 每个页签再各跑一轮：字段与提示完全不同（时间区间/阈值类口径只出现在页签里），
     # 只测默认页会漏掉最有价值的那部分文案。跑完一律回原页，别把状态留给下一页。
     for ctx_name in [g.get("context") for g in done if g.get("context")][:MAX_TAB_PROBES]:
+        if not _probe_on:
+            break
         if not _click(page, ctx_name, "tab"):
             continue
         settle(page)

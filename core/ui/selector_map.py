@@ -35,6 +35,9 @@ TIME_FMT = "%Y-%m-%d %H:%M:%S"
 # （JSON 的 true/false 是小写，直接 dumps 进脚本会 SyntaxError）。
 ENTRY_KEYS = ("role", "name", "label", "placeholder", "id", "name_attr",
               "aria_label", "href", "count", "tag", "context",
+              # 表单控件约束（2026-11-11 新增）：值级深探采集，生成器据此造边界值、
+              # 把「长度/格式/范围」类校验从【待确认】降级成可判定预期。空值不写（clean_entry 过滤）。
+              "input_type", "maxlength", "required", "pattern", "min", "max", "step",
               # 手工条目（manual=true）重跑侦察不覆盖；source 记「补侦察」在哪个页面抓到的。
               # cls/panel 是自定义下拉容器（u-select 等）的容器类与面板类型。
               # kind/name_src/title 是纯图标按钮的：kind=icon-btn + 显示名来源。
