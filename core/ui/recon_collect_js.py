@@ -181,6 +181,12 @@ RAW_JS = r"""
       aria_label: norm(el.getAttribute('aria-label')).slice(0, 60),
       href: norm(el.getAttribute('href')).slice(0, 120), ...fAttrs});
   }
+  // 表格列头（字段级断言的出处；真机上列头是动态渲染的，PRD 常常不写全）。
+  // 单字过滤：日期选择器的「日一二三四五六」也是 th，混进来会把星期当列名。
+  for (const el of all('th,[role=columnheader]')) {
+    const nm = txt(el).replace(/\s+/g, ' ').slice(0, 40);
+    if (nm.length >= 2 && nm.length <= 20) out.push({tag: 'th', role: 'columnheader', name: nm, kind: 'column'});
+  }
   // 仅有动态 id、没有任何可读名字的控件：绝不能生成 [id="u-id-…"]（下次刷新必失效），
   // 打上 kind=dyn-id-only 让 Python 侧记账，生成时这类字段只能落 TODO 喊人补定位器。
   for (const el of all('input,select,textarea,button')) {

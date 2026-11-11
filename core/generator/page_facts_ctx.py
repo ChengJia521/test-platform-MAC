@@ -122,6 +122,52 @@ def _menu_line(project: str, limit: int = 620, per_group: int = 0) -> str:
     return _MENU_HEAD + "、".join(parts) + ("等" if len(parts) < total else "")
 
 
+def _column_line(project: str, limit: int = 12) -> str:
+    """表格列头一行：列表页有哪些字段。
+
+    为什么值得注入：列头是真机动态渲染的，PRD 常只写"展示列表"，于是「列表包含
+    哪些字段」这类断言只能写"正常显示"——不可判定。列头来自真实采集，可以直接
+    当断言依据（2026-11-11 采集：单页 10~20 个列头）。
+    """
+    table, _m = _entries(project)
+    names: list[str] = []
+    for e in table.values():
+        if str(e.get("role") or "") == "columnheader":
+            n = str(e.get("name") or "").strip()
+            if n and n not in names:
+                names.append(n)
+    if not names:
+        return ""
+    shown = names[:limit]
+    return "- 列表字段（真机列头）：" + "、".join(shown) + ("等" if len(names) > limit else "")
+
+
+def _paging_line(project: str) -> str:
+    """分页事实：哪些页面有分页、翻页是否换数据。读 bsk_paging 的落盘产物。"""
+    try:
+        import json
+        import os
+        from core.ui import selector_map
+        proj = selector_map.safe_project(project or "")
+        d = os.path.dirname(selector_map.map_file(proj, "menu"))
+        p = os.path.join(d, "paging.json")
+        if not os.path.isfile(p):
+            return ""
+        with open(p, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:                        # noqa: BLE001
+        return ""
+    pages = [x for x in (data.get("pages") or []) if x.get("pager")]
+    if not pages:
+        return ""
+    names = [str(x.get("path") or "").strip("/") for x in pages[:4] if x.get("path")]
+    changed = sum(1 for x in pages if x.get("page_changed"))
+    sample = next((x.get("pager_text") for x in pages if x.get("pager_text")), "")
+    tail = ("，翻页后数据变化（%d 页验证）" % changed) if changed else ""
+    return ("- 分页：以下页面有分页控件（%s）%s%s"
+            % ("、".join(names), ("，页码形如 %s" % sample) if sample else "", tail))
+
+
 def facts(project: str, budget: int = BUDGET) -> str:
     """环境侦察事实文本（首轮指令注入用）；零侦察返回空串。
 
@@ -135,6 +181,12 @@ def facts(project: str, budget: int = BUDGET) -> str:
     for name, opts in enum_rows(project)[:_MAX_FIELDS]:
         lines.append(f"- 枚举字段「{name}」可选值：{'、'.join(opts[:8])}"
                      + ("等" if len(opts) > 8 else ""))
+    col = _column_line(project)
+    if col:
+        lines.append(col)
+    page_line = _paging_line(project)
+    if page_line:
+        lines.append(page_line)
     tabs: list[str] = []
     for e in table.values():
         if str(e.get("role") or "") == "tab":

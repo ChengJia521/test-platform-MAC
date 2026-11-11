@@ -26,7 +26,7 @@ import time
 from core.ui import recon_collect as rc
 from core.ui import selectors
 
-MAX_PAGES = 8
+MAX_PAGES = 40          # 显式传入的路由要全采（此前 8 会把 20 条路截成 8 页）
 NAV_TIMEOUT = "60s"
 LOGIN_WAIT_LOOPS = 36          # request-help 后最多等几分钟（每次 wait-ms 5s）
 _COLLECT_IIFE = "(%s)(null)" % rc.COLLECT_JS   # 可直接 evaluate 的成品脚本
@@ -172,6 +172,18 @@ def _collect_page(sid: str, project: str, path: str, base: str) -> dict:
         return {"path": path, "url": base + path, "count": 0, "table": {},
                 "error": "采集脚本无返回：%s" % (eval_err or "页面持续变化")[:120]}
     table, dropped, total = rc.build_table(_StubPage(), raw, project=project)
+    # 下拉枚举（2026-11-11 补齐）：playwright 链路有 recon_options，BSK 侧此前没有，
+    # 同一批页面用 BSK 重采会让枚举值归零。枚举是「零编造、可判定」的核心资产，
+    # 必须在采集现场补上。失败只记 notes，不拦本页。
+    n_opt = 0
+    try:
+        from core.ui import recon_bsk_options as _ro
+        got = _ro.collect(sid)
+        if got:
+            _ro.merge_into(table, got)
+            n_opt = sum(len(v) for v in got.values())
+    except Exception:                              # noqa: BLE001
+        n_opt = 0
     shot, _html = selectors.artifacts(project, path, "")
     try:
         os.makedirs(os.path.dirname(shot), exist_ok=True)
@@ -184,7 +196,7 @@ def _collect_page(sid: str, project: str, path: str, base: str) -> dict:
     return {"path": path, "url": base + path, "count": len(table),
             "table": table, "raw": total, "dropped": len(dropped),
             "shot": shot if os.path.isfile(shot) else "", "file": file,
-            "error": ""}
+            "options": n_opt, "error": ""}
 
 
 def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
