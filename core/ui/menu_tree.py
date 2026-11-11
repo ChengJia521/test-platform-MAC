@@ -70,7 +70,7 @@ def grouped(project: str) -> list[tuple[str, list[str]]]:
 
     直达页（顶部菜单没有子项）用采集到的**页内 Tab** 当功能层：真机上
     「一屏管全车」这类页没有侧栏子菜单，功能全在页内 Tab 里，只认侧栏
-    就整块查不到（轨迹类模块「页面名待确认」的根因）。
+    就整块查不到（功能类模块「页面名待确认」的根因）。
     """
     out: list[tuple[str, list[str]]] = []
     for group in (tree(project).get("topMenus") or []):
