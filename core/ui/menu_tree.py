@@ -114,16 +114,84 @@ def path_of(project: str, module: str) -> str:
     return cand[0] if len(cand) == 1 else ""
 
 
-def fill_pages(cases: list[dict], project: str) -> list[str]:
-    """给「页面菜单」为空的模块回填真机路径，返回被回填的模块名（举证用）。
+_SECTION_RE = re.compile(r"^(?:[（(]\s*\d+\s*[)）]|\d+(?:\.\d+)+)")
+_SEP_RE = re.compile(r"\s*(?:>|＞|→|/|｜)\s*")
 
-    只填空值，不覆盖模型自己写的页面（模型可能引用了 PRD 里更贴切的 Tab 名）。
+
+def normalize_path(value: str, product: str = "") -> str:
+    """把模型写的「页面菜单」整理成 `分组 > 功能` 的干净路径；判不出就返回空串。
+
+    三类脏值都是真机实测出来的（2026-11-11 冷链 240 条稿）：
+    1. **PRD 章节号当页面名**——「（6）字段与业务规则」这类是文档结构，不是菜单；
+    2. **路径重复拼接**——「系统管理 > 用户管理 > 系统管理 > 用户管理」，
+       模型把整条路径又套了一遍；
+    3. **产品名前缀**——交付时会再拼一次「产品 > 页面」，留着就变成两层产品名。
+
+    规则只认结构（章节号形态、重复段、与产品/模块同名），不认任何业务词。
+    """
+    s = str(value or "").strip()
+    if not s:
+        return ""
+    segs = [x.strip() for x in _SEP_RE.split(s) if x.strip()]
+    segs = [x for x in segs if not _SECTION_RE.match(x)]
+    if product:
+        segs = [x for x in segs if x != str(product).strip()]
+    # 周期性重复：A,B,A,B → A,B（只处理整段重复一次以上的情形）
+    for k in range(len(segs) // 2, 0, -1):
+        if segs[:k] == segs[k:2 * k]:
+            segs = segs[:k]
+            break
+    # 相邻重复（与模块同名按原样保留：模块名当页面是上一层的既有口径，
+    # 由交付侧的页面出处核对去判，不在本函数里替它下结论）。
+    out: list[str] = []
+    for x in segs:
+        if out and out[-1] == x:
+            continue
+        out.append(x)
+    return " > ".join(out)
+
+
+def render_path(product: str, page: str, module: str) -> str:
+    """拼交付稿「页面菜单」列的三级路径，相邻重复段只保留一次。
+
+    PRD 没给页面名时上层会拿模块名顶替页面，直接拼就是「X > 模块 > 模块」
+    （真机实测：240 条稿里 100+ 条），评审看着像页面与功能同名。
+    """
+    segs: list[str] = []
+    for part in (product, page, module):
+        for raw in _SEP_RE.split(str(part or "")):
+            seg = raw.strip()
+            if seg and (not segs or segs[-1] != seg):
+                segs.append(seg)
+    for k in range(len(segs) // 2, 0, -1):     # 「A > B > A > B」→「A > B」
+        if segs[:k] == segs[k:2 * k]:
+            segs = segs[:k]
+            break
+    uniq: list[str] = []                        # 同段出现两次只留第一次（页面层不会重名）
+    for seg in segs:
+        if seg not in uniq:
+            uniq.append(seg)
+    return " > ".join(uniq)
+
+
+def fill_pages(cases: list[dict], project: str,
+               product: str = "") -> list[str]:
+    """归一化「页面菜单」后，为仍为空的模块回填真机路径；返回被回填的模块名。
+
+    先清洗再回填：脏值（章节号/重复拼接）清空后正好可以按菜单树补上；
+    不脏的值不动（模型可能引用了 PRD 里更贴切的 Tab 名）。
     """
     filled: list[str] = []
     for c in cases or []:
-        if not isinstance(c, dict) or str(c.get("页面菜单") or "").strip():
+        if not isinstance(c, dict):
             continue
         mod = str(c.get("模块") or "").strip()
+        old = str(c.get("页面菜单") or "").strip()
+        new = normalize_path(old, product)
+        if old and new != old:
+            c["页面菜单"] = new
+        if new:
+            continue
         path = path_of(project, mod) if mod else ""
         if not path:
             continue
@@ -134,16 +202,20 @@ def fill_pages(cases: list[dict], project: str) -> list[str]:
 
 
 def pending_for_missing(cases: list[dict], project: str,
-                        pending: list[dict], new_pending) -> dict:
-    """先回填真机菜单，仍无出处的模块才登记 T-xx；返回 {模块: T 编号}。
+                        pending: list[dict], new_pending,
+                        product: str = "") -> dict:
+    """先清洗并回填真机菜单，仍无出处的模块才登记 T-xx；返回 {模块: T 编号}。
 
     `new_pending(question, ref)` 由交付层注入（编号续编规则在那边），
     本模块只负责「哪些模块真的没出处」这件事。
     """
-    fill_pages(cases, project)
+    fill_pages(cases, project, product)
     mods = sorted({str(c.get("模块") or "").strip() for c in cases or []
                    if str(c.get("模块") or "").strip()
-                   and not str(c.get("页面菜单") or "").strip()})
+                   and not str(c.get("页面菜单") or "").strip()
+                   # PRD 章节号被当成模块名时不问「这页在哪」：那不是页面，
+                   # 问出去产品也只能反问「你说的是第 4.2.6 节吗」。
+                   and not _SECTION_RE.match(str(c.get("模块") or "").strip())})
     out: dict[str, str] = {}
     for m in mods:
         out[m] = new_pending(

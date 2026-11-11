@@ -52,11 +52,12 @@ def _write(ws, cols: tuple[str, ...], rows: list[list], widths: dict) -> None:
 
 
 def page_path(module: str, cfg: dict) -> str:
-    """三级路径：产品 > PRD 明示的页面/Tab > 功能点（模块名）。"""
+    """三级路径：产品 > PRD 明示页面 > 功能点（去相邻重复段）。"""
     item = cfg["modules"].get(module)
     if not item:
         raise ValueError(f"模块未登记页面路径：{module}")
-    return f"{cfg['product']} > {item['page']} > {module}"
+    from core.ui import menu_tree as _mt
+    return _mt.render_path(cfg.get("product"), item.get("page"), module)
 
 
 def read_detail(src_wb, cfg: dict) -> list[dict]:
