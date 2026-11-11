@@ -164,17 +164,22 @@ RAW_JS = r"""
         continue;
       }
     }
-    out.push({
-      tag: tag,
-      role: role,
-      name: nameOf(el, role).slice(0, 80),
+    // 表单控件约束（2026-11-11 新增）：maxlength/required/pattern/min/max/step 是
+    // 「值级深探」的关键——生成器据此自动造边界值、把「长度/格式/范围」类校验从
+    // 【待确认】降级成可判定预期。只给 input/textarea/select，其余控件留空（_entry 过滤空值）。
+    const fAttrs = {};
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+      if (tag === 'input') fAttrs.input_type = norm(el.getAttribute('type')).toLowerCase().slice(0, 20);
+      for (const [k, lim] of [['maxlength', 12], ['pattern', 80], ['min', 40], ['max', 40], ['step', 20]])
+        fAttrs[k] = norm(el.getAttribute(k)).slice(0, lim);
+      if (el.hasAttribute('required')) fAttrs.required = '1';
+    }
+    out.push({tag: tag, role: role, name: nameOf(el, role).slice(0, 80),
       label: labelOf(el).slice(0, 40),
       placeholder: norm(el.getAttribute('placeholder')).slice(0, 60),
-      id: stableId(el),
-      name_attr: norm(el.getAttribute('name')).slice(0, 60),
+      id: stableId(el), name_attr: norm(el.getAttribute('name')).slice(0, 60),
       aria_label: norm(el.getAttribute('aria-label')).slice(0, 60),
-      href: norm(el.getAttribute('href')).slice(0, 120),
-    });
+      href: norm(el.getAttribute('href')).slice(0, 120), ...fAttrs});
   }
   // 仅有动态 id、没有任何可读名字的控件：绝不能生成 [id="u-id-…"]（下次刷新必失效），
   // 打上 kind=dyn-id-only 让 Python 侧记账，生成时这类字段只能落 TODO 喊人补定位器。
@@ -201,15 +206,10 @@ RAW_JS = r"""
     const img = scope2.querySelector && scope2.querySelector('img[alt]');
     const nm = norm(img && img.getAttribute('alt')) || txt(scope2).slice(0, 20)
       || norm(fi.getAttribute('name')) || '文件选择';
-    out.push({
-      tag: (host && host !== fi) ? host.tagName.toLowerCase() : 'input',
-      role: 'button',
-      name: nm.slice(0, 80),
-      kind: 'file-entry',
-      file: '1',
+    out.push({tag: (host && host !== fi) ? host.tagName.toLowerCase() : 'input',
+      role: 'button', name: nm.slice(0, 80), kind: 'file-entry', file: '1',
       cls: classOf(scope2).slice(0, 60),
-      accept: norm(fi.getAttribute('accept')).slice(0, 60),
-    });
+      accept: norm(fi.getAttribute('accept')).slice(0, 60)});
   }
   // 可点击的纯图标元素（🔍 查询是 <i class="plate-field__search">，不是 button）：
   // cursor:pointer 才当可点，过滤掉下拉箭头这类装饰图标；宿主是 button/a 的
@@ -233,16 +233,10 @@ RAW_JS = r"""
       nm = '搜索';
       src = 'class-btn';
     }
-    out.push({
-      tag: el.tagName.toLowerCase(),
-      role: 'button',
-      name: nm.slice(0, 80),
-      kind: 'icon-btn',
-      name_src: src,
-      cls: classOf(el).slice(0, 60),
-      title: norm(el.getAttribute('title')).slice(0, 60),
-      aria_label: norm(el.getAttribute('aria-label')).slice(0, 60),
-    });
+    out.push({tag: el.tagName.toLowerCase(), role: 'button',
+      name: nm.slice(0, 80), kind: 'icon-btn', name_src: src,
+      cls: classOf(el).slice(0, 60), title: norm(el.getAttribute('title')).slice(0, 60),
+      aria_label: norm(el.getAttribute('aria-label')).slice(0, 60)});
   }
   // uView / element 自定义下拉：可点容器是 div（u-select / el-select / ant-select），
   // 内层 input 常是 visibility:hidden —— 只收可见 input 会漏掉整个控件
