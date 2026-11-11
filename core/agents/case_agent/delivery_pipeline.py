@@ -184,6 +184,10 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     evidence += field_ev
     # 2b) 项目文案库能认出的占位文案直接填掉（认不出就留着继续问，不猜）
     evidence += cbook.fill(cases, project)
+    # 2c) 静默的不可判定表述 → 可追溯待确认（标题/占位/页名/弱断言/文案适用域）
+    from core.agents.case_agent import delivery_clarify as dcl
+    clarify_ev, _ = dcl.clean(cases, project, prd_text)
+    evidence += clarify_ev
 
     # 终局脱敏：前置四要素/补丁注入的环境口径可能在首道脱敏之后才写进正文
     # （env_note 自带内网地址时实测漏 126 处），所有注入完成后必须再过一遍
