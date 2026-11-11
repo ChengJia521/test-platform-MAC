@@ -1,0 +1,241 @@
+"""BSK（BrowserSkill）侦察后端：复用真实浏览器登录态做页面结构实采。
+
+定位（2026-11-11）：playwright 后端的**兜底通道**——登录态维护（会话过期 / SSO
+弹跳 / 重登限流）与自定义控件交互是 playwright 的两大死穴；BSK 跑在用户真实
+浏览器里，登录态永续有效，且 `evaluate` 能执行与 playwright **同一份**采集脚本
+（`recon_collect_js`），产出同一形状的映射表，下游零改动消费。
+
+成本边界：BSK 由 CLI 驱动、不调 LLM，token 成本为零；但依赖「本机有已登录的
+真实浏览器 + 浏览器扩展」（CI / 无人值守场景不可用），所以只做后端之一。
+
+前置：bsk CLI（默认 `~/.local/bin/bsk`）+ daemon 常驻（宿主会回收子进程时须
+`BSK_AUTO_START=0` 由外部拉起 `bsk daemon start --foreground`）+ 扩展已连接。
+登录未完成时走 `request-help` 交还给人（验证码 / 改密这类只有人能做的环节），
+平台侧只等待与轮询，绝不代填凭据。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+
+from core.ui import recon_collect as rc
+from core.ui import selectors
+
+MAX_PAGES = 8
+NAV_TIMEOUT = "60s"
+LOGIN_WAIT_LOOPS = 36          # request-help 后最多等几分钟（每次 wait-ms 5s）
+_COLLECT_IIFE = "(%s)(null)" % rc.COLLECT_JS   # 可直接 evaluate 的成品脚本
+_PWD_PROBE = "(() => document.querySelectorAll('input[type=password]').length)()"
+
+
+class _StubLoc:
+    """build_table 只用 page 做角色复核计数；BSK 侧没有 playwright 对象，恒回 1。"""
+
+    def count(self):
+        return 1
+
+
+class _StubPage:
+    def get_by_role(self, *args, **kwargs):
+        return _StubLoc()
+
+
+def _bsk() -> str:
+    path = shutil.which("bsk") or shutil.which("bsk.exe")
+    if path:
+        return path
+    home = os.path.expanduser("~")
+    for cand in (os.path.join(home, ".local", "bin", "bsk.exe"),
+                 os.path.join(home, ".local", "bin", "bsk")):
+        if os.path.isfile(cand):
+            return cand
+    return "bsk"
+
+
+def _run(args: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
+    """跑一条 bsk 命令。env 显式带上 BSK_HOME/BSK_AUTO_START：宿主回收子进程时
+    每次调用都要带，不能依赖前一次的 shell 导出。"""
+    env = dict(os.environ)
+    env.setdefault("BSK_HOME", os.path.join(os.path.expanduser("~"), ".bsk"))
+    env.setdefault("BSK_AUTO_START", "0")
+    env["BSK_AUTO_START"] = "0"
+    return subprocess.run([_bsk(), *args], env=env, timeout=timeout,
+                          capture_output=True, encoding="utf-8", errors="replace")
+
+
+def _json_of(cp: subprocess.CompletedProcess) -> dict:
+    """stdout → dict；失败返回 {error: …}，把 stderr 带回去。"""
+    try:
+        out = json.loads(cp.stdout or "{}")
+        return out if isinstance(out, dict) else {"_raw": out}
+    except Exception:                              # noqa: BLE001
+        return {"error": (cp.stderr or cp.stdout or "").strip()[:400]}
+
+
+def _nav(sid: str, url: str) -> dict:
+    """导航。文档被 SPA 替换后旧上下文失效，所以每次导航前先 sync 拿新
+    context/observation 并显式带上；--json 拿结构化结果。"""
+    synced = _sync(sid)
+    ctx, obs = _ids(synced)
+    args = ["navigate", url, "--session", sid, "--wait-until", "load",
+            "--timeout", NAV_TIMEOUT, "--json"]
+    if ctx:
+        args += ["--context", ctx]
+    if obs:
+        args += ["--observation", obs]
+    out = _json_of(_run(args))
+    if out.get("code") or out.get("error"):
+        return {"error": str(out.get("message") or out.get("error"))[:200]}
+    return out
+
+
+def _sync(sid: str) -> dict:
+    return _json_of(_run(["cooperate", "sync", "--session", sid, "--json"]))
+
+
+def _ids(synced: dict) -> tuple[str, str]:
+    """sync 回包 → (context_id, 顶层 observation_id)。顶层在前还是后不定，
+    observation.observation_id 永远嵌在里面——直接按字段路径取。"""
+    ctx = str(synced.get("context_id") or "")
+    obs = str(synced.get("observation_id") or "")
+    return ctx, obs
+
+
+def _evaluate(sid: str, expr: str, ctx: str, obs: str):
+    """返回 (值或 None, 报错串)。错误不吞——调用方重试并把最后一错带回证据。"""
+    cp = _run(["evaluate", expr, "--session", sid, "--context", ctx,
+               "--observation", obs, "--json"])
+    out = _json_of(cp)
+    if out.get("error"):
+        return None, str(out["error"])[:160]
+    for key in ("value", "result", "data"):
+        val = out.get(key)
+        if isinstance(val, (list, int, str)):
+            return val, ""
+    if isinstance(out.get("_raw"), list):
+        return out["_raw"], ""
+    m = re.search(r"\[.*\]", cp.stdout or "", re.S)
+    if m:
+        try:
+            return json.loads(m.group(0)), ""
+        except Exception:                          # noqa: BLE001
+            pass
+    return None, str(out.get("message") or cp.stdout or "")[:160]
+
+
+def _wait_login(sid: str, ctx: str, obs: str, what: str) -> bool:
+    """登录未完成：request-help 交还给人，轮询等密码框消失。True=已登录。"""
+    _run(["request-help", "--session", sid, "--message",
+          "请在弹出的浏览器窗口完成登录（%s），完成后我会继续采集" % what])
+    for _ in range(LOGIN_WAIT_LOOPS):
+        _run(["wait-ms", "5000", "--session", sid])
+        synced = _sync(sid)
+        ctx, obs = _ids(synced) or (ctx, obs)
+        if not ctx:
+            continue
+        n_pwd, _e = _evaluate(sid, _PWD_PROBE, ctx, obs)
+        if isinstance(n_pwd, int) and n_pwd == 0:
+            return True
+    return False
+
+
+def _collect_page(sid: str, project: str, path: str, base: str) -> dict:
+    """导航 → 同步 → evaluate 采集脚本 → 建表 → 截图 → 落盘。失败只带 error。"""
+    nav = _nav(sid, base + path)
+    if nav.get("error"):
+        return {"path": path, "url": base + path, "count": 0, "table": {},
+                "error": "打不开：%s" % str(nav.get("error"))[:120]}
+    time.sleep(2.0)                                # SPA 渲染/懒加载缓冲
+    raw: list | None = None
+    synced: dict = {}
+    ctx = obs = ""
+    eval_err = ""
+    reloaded = False
+    for _ in range(5):                             # 列表异步加载会刷新观察：
+        time.sleep(1.5)                            # sync→evaluate 直到页面稳定
+        synced = _sync(sid)
+        ctx, obs = _ids(synced)
+        if not ctx:
+            if not reloaded:                       # 空标签自愈：重载一次再试
+                reloaded = True
+                _run(["reload", "--session", sid], timeout=60)
+            continue
+        raw, eval_err = _evaluate(sid, _COLLECT_IIFE, ctx, obs)
+        if isinstance(raw, list):
+            break
+    if not isinstance(raw, list):
+        return {"path": path, "url": base + path, "count": 0, "table": {},
+                "error": "采集脚本无返回：%s" % (eval_err or "页面持续变化")[:120]}
+    table, dropped, total = rc.build_table(_StubPage(), raw, project=project)
+    shot, _html = selectors.artifacts(project, path, "")
+    try:
+        os.makedirs(os.path.dirname(shot), exist_ok=True)
+        _run(["screenshot", "--session", sid, "--context", ctx,
+              "--observation", obs, "--full-page", "--out", shot],
+             timeout=180)
+    except Exception:                              # noqa: BLE001  截图失败不拦采集
+        shot = ""
+    file = selectors.save_page(project, path, table, url=base + path)
+    return {"path": path, "url": base + path, "count": len(table),
+            "table": table, "raw": total, "dropped": len(dropped),
+            "shot": shot if os.path.isfile(shot) else "", "file": file,
+            "error": ""}
+
+
+def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
+          headed: bool = False, force: bool = True, **_kw) -> dict:
+    """跑一次 BSK 侦察。签名与 recon.recon 对齐，多余参数收进 **_kw 忽略。
+
+    无缓存（登录态在用户浏览器里，重跑无成本），force 参数仅为签名兼容。
+    """
+    started = time.time()
+    probe = _run(["status"])
+    if probe.returncode != 0:
+        return {"ok": False, "backend": "browser_skill",
+                "error": "daemon 未运行：请先在独立终端执行 `bsk daemon start`，"
+                         "并确认浏览器扩展已连接（bsk doctor 查看状态）"}
+    started_sess = _json_of(_run(["session", "start", "--no-focus", "--json"]))
+    sid = str(started_sess.get("session_id") or "")
+    if not sid:
+        return {"ok": False, "backend": "browser_skill",
+                "error": "会话启动失败：%s" % str(started_sess.get("error"))[:160]}
+    try:
+        nav = _nav(sid, url)
+        if nav.get("error"):
+            return {"ok": False, "backend": "browser_skill", "login": "error",
+                    "error": "打不开被测地址：%s" % str(nav.get("error"))[:120]}
+        time.sleep(2.0)
+        synced = _sync(sid)
+        ctx, obs = _ids(synced)
+        n_pwd, _e = _evaluate(sid, _PWD_PROBE, ctx, obs) if ctx else (1, "")
+        if isinstance(n_pwd, int) and n_pwd > 0:
+            if not _wait_login(sid, ctx, obs, url):
+                return {"ok": False, "backend": "browser_skill", "login": "failed",
+                        "error": "登录未完成（等待人工操作超时）"}
+        pages: list[dict] = []
+        landing = "/"
+        seen: set[str] = set()
+        queue = [landing] + [p if str(p).startswith("/") else "/" + str(p)
+                             for p in (paths or [])]
+        for path in queue[:MAX_PAGES]:
+            if path in seen:
+                continue
+            seen.add(path)
+            pages.append(_collect_page(sid, project, path, url.rstrip("/") or url))
+        ok_pages = [p for p in pages if not p.get("error")]
+        return {"ok": bool(ok_pages),
+                "error": "" if ok_pages else "没有采集到任何页面",
+                "backend": "browser_skill", "login": "bsk", "project": project,
+                "pages": pages, "entries": sum(p["count"] for p in ok_pages),
+                "map_files": [p["file"] for p in ok_pages if p.get("file")],
+                "elapsed": round(time.time() - started, 1)}
+    finally:
+        try:
+            _run(["session", "stop", sid], timeout=30)
+        except Exception:                          # noqa: BLE001
+            pass
