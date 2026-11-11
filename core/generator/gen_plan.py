@@ -27,7 +27,7 @@ BLOCK_CHARS = 1000       # 与 batch_split._CHAR_LIMIT 同源：一块 ≈ 一�
 MAX_TEXT = 60_000        # 单单元正文上限（防巨型章节吃干总预算）
 MAX_UNITS = 200          # 单元数安全阀（层级判错时不至于炸出 400 个单元）
 
-__all__ = ["build", "render", "unit_keys", "func_of", "hint_of", "units_of"]
+__all__ = ["build", "render", "unit_keys", "func_of", "hint_of", "page_of_entry"]
 
 # 正文里的入口名：「左侧菜单"用户个人中心-基础信息"进入页面」。
 # 只认「菜单/入口/页面/页签」紧邻引号这个结构标记，不依赖任何业务词；不这么限
@@ -156,6 +156,22 @@ def _assign_menus(project: str, units: list[dict], chapters: dict) -> None:
             used.add(cand[0])
 
 
+def page_of_entry(name: str) -> str:
+    """入口名 → 页面名：路径式取末段，级联式（菜单-子项）取首段。
+
+    PRD 里入口有两种写法：「A → B → C」整串是路径，页面取末段；「A-B」前面是
+    菜单、后面是子项名，页面取「A」——整串当页面名会写出不存在的页面（实测踩过）。
+    """
+    s = str(name or "").strip()
+    if not s:
+        return ""
+    # 单元重名时补的「(4.31)」是区分用的，不是页面名的一部分
+    s = re.sub(r"[（(]\d+(?:\.\d+)*[)）]$", "", s).strip() or s
+    if re.search(r"[→>＞]", s):
+        return re.split(r"[→>＞]", s)[-1].strip() or s
+    return re.split(r"[-－—]", s)[0].strip() or s
+
+
 def _unit_name(prefix: str, chapters: dict, keys: list[str], path: str) -> str:
     """单元名：功能层标题 → 正文入口名（区分度来自 PRD 原文）→ 菜单末段 → 章节号。
 
@@ -196,22 +212,6 @@ def hint_of(key: str, chapters: dict) -> str:
     name = _unit_name(prefix, chapters, unit_keys(chapters, prefix), "")
     _HINT[ck] = name if name != prefix else ""
     return _HINT[ck]
-
-
-def units_of(chapters: dict) -> list[dict]:
-    """[{key, name, keys}]：功能单元清单（按原顺序），供 CLI 选单元与全量对账。"""
-    lv = _level(chapters)
-    out: list[dict] = []
-    seen: set[str] = set()
-    for k in chapters:
-        p = func_of(k, chapters, lv)
-        if not p or p in seen:
-            continue
-        seen.add(p)
-        keys = unit_keys(chapters, p)
-        if keys:
-            out.append({"key": p, "name": _unit_name(p, chapters, keys, ""), "keys": keys})
-    return out
 
 
 def build(project: str) -> dict:

@@ -174,12 +174,27 @@ def render_path(product: str, page: str, module: str) -> str:
     return " > ".join(uniq)
 
 
+def _prd_page(project: str, module: str) -> str:
+    """真机菜单树查不到时的兜底：需求原文自带的入口名。
+
+    真机菜单树只采到顶部菜单，下拉里的入口（个人中心一类）采不到；而 PRD 往往
+    直接写着「左侧菜单"X-Y"进入页面」。这类页面名出处是**需求原文**，不该被判成
+    「无出处」再问产品一遍。表的出处与写入校验见 `core/ui/prd_pages.py`。
+    """
+    try:
+        from core.ui import prd_pages
+        return prd_pages.page_for(project, module)
+    except Exception:                       # noqa: BLE001  表坏了不拦交付
+        return ""
+
+
 def fill_pages(cases: list[dict], project: str,
                product: str = "") -> list[str]:
-    """归一化「页面菜单」后，为仍为空的模块回填真机路径；返回被回填的模块名。
+    """归一化「页面菜单」后，为仍为空的模块回填页面路径；返回被回填的模块名。
 
-    先清洗再回填：脏值（章节号/重复拼接）清空后正好可以按菜单树补上；
-    不脏的值不动（模型可能引用了 PRD 里更贴切的 Tab 名）。
+    出处优先级：真机菜单树（采集事实）> 需求原文自带的入口名（`prd_pages`）。
+    先清洗再回填：脏值（章节号/重复拼接）清空后正好可以补上；不脏的值不动
+    （模型可能引用了 PRD 里更贴切的 Tab 名）。
     """
     filled: list[str] = []
     for c in cases or []:
@@ -192,7 +207,7 @@ def fill_pages(cases: list[dict], project: str,
             c["页面菜单"] = new
         if new:
             continue
-        path = path_of(project, mod) if mod else ""
+        path = (path_of(project, mod) or _prd_page(project, mod)) if mod else ""
         if not path:
             continue
         c["页面菜单"] = path

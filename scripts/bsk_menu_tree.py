@@ -37,6 +37,10 @@ _NOISE = ("查询", "搜索", "重置", "刷新", "导出", "导入", "下载", 
           "提交", "删除", "新增", "编辑", "修改", "取消", "确定", "关闭", "返回",
           "收起菜单", "全屏", "批量", "打印", "复制", "查看", "选择")
 
+# 账号/头像入口的通用 UI 语义（不含任何业务名词）：这些入口的下拉里挂着
+# 「顶部菜单之外的页面」，只采顶部菜单会漏掉。
+_ACCOUNT_HINT = re.compile(r"用户|账户|账号|头像|个人|我的|登录人")
+
 
 def _menuitems(snapshot_text: str) -> list[tuple[int, str, str]]:
     """快照文本 → [(缩进, ref, 名称)]，只留 menuitem 行。"""
@@ -115,6 +119,48 @@ def _page_tabs(sid: str, ref: str, ctx: str) -> list[str]:
         return []
 
 
+def _account_menu(sid: str, ctx: str, seen: set[str],
+                  account: str) -> tuple[str, list[str]]:
+    """点开右上角账号/头像入口，采顶部菜单之外的下拉项（零 token，纯快照解析）。
+
+    真机实测（2026-11-11 冷链）：个人中心一类页面不在顶部菜单里，挂在前端的账号
+    下拉；只采顶部菜单会让一批功能单元查不到页面出处。判据只用通用 UI 语义
+    （账号/头像/我的…）与登录账号名本身，不认任何业务名词。
+    """
+    snap = rb._run(["snapshot", "--session", sid]).stdout
+    picked, label = "", ""
+    for line in str(snap or "").splitlines():
+        m = _BTN_RE.match(line.rstrip())
+        if not m:
+            continue
+        name = m.group(2).strip()
+        if (account and account.lower() in name.lower()) or _ACCOUNT_HINT.search(name):
+            ref = re.search(r"@e\d+", line)
+            if ref:
+                picked, label = ref.group(0), name
+                break
+    if not picked:
+        return "", []
+    try:
+        rb._run(["click", "--ref", picked, "--session", sid, "--context", ctx])
+        time.sleep(2.0)
+        rb._sync(sid)
+        items = [nm for _i, _r, nm in
+                 _menuitems(rb._run(["snapshot", "--session", sid]).stdout)
+                 if nm not in seen]
+        return label, items
+    except Exception:                          # noqa: BLE001  采不到就空着
+        return "", []
+
+
+def _account_of(project: str) -> str:
+    """登录账号名（用于在快照里认出「哪个按钮是账号入口」）；取不到返回空。"""
+    try:
+        return str(rb._creds(project)[0] or "")
+    except Exception:                          # noqa: BLE001
+        return ""
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="BSK 真机菜单树采集")
     ap.add_argument("project")
@@ -132,9 +178,13 @@ def main() -> int:
     try:
         rb._run(["navigate", base + "/", "--session", sid,
                  "--wait-until", "load", "--timeout", "60s"])
-        time.sleep(2.0)
-        synced = rb._sync(sid)
-        ctx, obs = rb._ids(synced)
+        ctx = obs = ""
+        for _ in range(6):                       # SPA 首屏慢：sync 到页面就绪
+            time.sleep(1.5)
+            synced = rb._sync(sid)
+            ctx, obs = rb._ids(synced)
+            if ctx:
+                break
         if not ctx:
             print("同步失败：%s" % synced.get("error"))
             return 1
@@ -156,10 +206,24 @@ def main() -> int:
         seen: set[str] = set(top_names)
         last_tabs: list[str] = []
         for _indent, ref, name in tops:
+            # 组间回到基线再展开：上一组若是「直达页」会被点进去，侧栏停留在
+            # 展开状态，它的子项就会被下一组当成自己的（真机实测：系统管理的
+            # 13 项串到了运营管理名下）。导航后 ref 全部失效，必须重新定位。
+            if tree:
+                rb._nav(sid, base + "/")
+                time.sleep(1.5)
+                fresh = {nm: r for _i, r, nm in _menuitems(
+                    rb._run(["snapshot", "--session", sid]).stdout)}
+                if name not in fresh:
+                    print("  %s（基线重置后找不到该菜单，跳过）" % name)
+                    continue
+                ref = fresh[name]
+            synced = rb._sync(sid)
+            ctx, obs = rb._ids(synced)
             items: list[str] = []
             for how in ("hover", "click"):
                 rb._run([how, "--ref", ref, "--session", sid, "--context", ctx])
-                time.sleep(1.5)
+                time.sleep(1.8)
                 synced = rb._sync(sid)
                 ctx, obs = rb._ids(synced)
                 sub = _menuitems(rb._run(["snapshot", "--session", sid]).stdout)
@@ -170,7 +234,7 @@ def main() -> int:
             if not items:                        # 直达页：采页内功能分区
                 tabs = _page_tabs(sid, ref, ctx)
                 if tabs and tabs == last_tabs:
-                    # 和上一页一样 = 点击没换页（真机实测：地图页点击无效），
+                    # 和上一页一样 = 点击没换页（真机实测：图形页点击无效），
                     # 记成空，别把上一页的功能挂到这一页名下。
                     tabs = []
                 last_tabs = tabs or last_tabs
@@ -178,6 +242,11 @@ def main() -> int:
                 seen.add(nm)
             tree.append({"top": name, "items": items, "tabs": tabs})
             print("  %s (子项 %d / 页内功能 %d)" % (name, len(items), len(tabs)))
+        acct_top, acct_items = _account_menu(sid, ctx, seen, _account_of(args.project))
+        if acct_items:
+            seen.update(acct_items)
+            tree.append({"top": acct_top or "账号菜单", "items": acct_items, "tabs": []})
+            print("  %s (账号下拉 %d)" % (acct_top or "账号菜单", len(acct_items)))
         out = os.path.join("data", "kb", "selectors",
                            state_facts.safe_project(args.project),
                            "bsk_menu_tree.json")

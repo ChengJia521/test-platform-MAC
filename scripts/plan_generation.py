@@ -33,6 +33,9 @@ def main() -> int:
     ap.add_argument("--json", default="", help="把计划写成 JSON（含每个单元的章节号）")
     ap.add_argument("--unit", default="", help="只看/导出某个功能单元的章节号")
     ap.add_argument("--limit", type=int, default=60, help="表格最多打印几行")
+    ap.add_argument("--save-pages", action="store_true",
+                    help="把「PRD 原文自带入口名」写进项目 prd_pages.json，"
+                         "交付时作为页面菜单的兜底出处（只写无真机菜单的单元）")
     args = ap.parse_args()
 
     from core.generator import gen_plan
@@ -41,6 +44,17 @@ def main() -> int:
     if not plan.get("ok"):
         print(plan.get("hint") or "无法生成计划")
         return 2
+
+    if args.save_pages:
+        from core.ui import prd_pages
+        mapping = {u["name"]: gen_plan.page_of_entry(u["name"])
+                   for u in plan["units"]
+                   if not u["menu"] and u["name"] and u["name"] != u["key"]}
+        n = prd_pages.save(args.project, mapping,
+                           source="PRD 需求原文入口名（gen_plan 按章节正文提取）")
+        print(f"[plan] 已写入 {n} 条 PRD 入口名（无真机菜单的单元），"
+              f"交付时作为页面菜单兜底出处")
+        return 0
 
     if args.unit:
         hit = [u for u in plan["units"]
