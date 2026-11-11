@@ -154,7 +154,30 @@ def main() -> int:
             bad = q.get("by_rule") or {}
             print(f"[gen] 格式自检={q.get('clean')}/{q.get('total')} 条合规"
                   + (f"，违规规则 {bad}" if bad else "，无违规"))
+    _coverage(args.project, job.get("draft_file"))
     return 0 if job.get("count") else 1
+
+
+def _coverage(project: str, draft_file) -> None:
+    """生成完立刻对账一次覆盖：真机功能清单里哪些还没用例。
+
+    零 token（只读菜单树与草稿）。以前没人对账，按章节批量生成时漏掉的功能
+    要到评审才被发现——真机 2026-11-11 实测：一个 240 条的批次只覆盖 24 项功能
+    里的 3 项，而人工/ego 稿覆盖了 28 个模块。
+    """
+    if not draft_file:
+        return
+    try:
+        from core.agents.case_agent import spec_io
+        from core.ui import menu_coverage
+        res = menu_coverage.check(project, spec_io.read_workbook(str(draft_file)))
+        print("[gen] 覆盖对账：" + (res.get("hint") or ""))
+        if res.get("missing"):
+            names = "、".join(n for n, _p in res["missing"][:12])
+            more = "等" if len(res["missing"]) > 12 else ""
+            print(f"[gen] 未覆盖功能：{names}{more}")
+    except Exception as e:                  # noqa: BLE001  对账失败不影响生成本身
+        print(f"[gen] 覆盖对账跳过：{type(e).__name__}: {e}")
 
 
 if __name__ == "__main__":
