@@ -35,6 +35,7 @@ from core.ui import state_facts             # noqa: E402  safe_project
 READONLY = ("查询", "搜索", "筛选", "查询结果")
 _GROUP_RE = re.compile(r'^(\s*)group "([^"]+)"')
 _BTN_RE = re.compile(r'^(\s*)@e\d+ button "([^"]+)"')
+_TAB_RE = re.compile(r'^\s*(?:@e\d+\s+)?tab "([^"]+)"')
 _NOISE = ("查询", "搜索", "重置", "刷新", "导出", "导入", "下载", "上传", "保存",
           "提交", "删除", "新增", "编辑", "修改", "取消", "确定", "关闭", "返回")
 
@@ -44,6 +45,12 @@ def _groups(snapshot_text: str) -> list[str]:
     out: list[str] = []
     depth = -1
     for line in str(snapshot_text or "").splitlines():
+        t = _TAB_RE.match(line.rstrip())      # 页签本身就是功能层，不依赖 group
+        if t:
+            name = t.group(1).strip()
+            if name and len(name) <= 16 and name not in _NOISE and name not in out:
+                out.append(name)
+            continue
         g = _GROUP_RE.match(line.rstrip())
         if g:
             depth = len(g.group(1))
@@ -66,7 +73,32 @@ def _groups(snapshot_text: str) -> list[str]:
     return out
 
 
-def _click_query(sid: str, ctx: str, label: str) -> str:
+def _fill(sid: str, ctx: str, pairs: list[str]) -> list[str]:
+    """按「控件关键字=值」填输入框；返回填成功的项（用于回显证据）。
+
+    关键字只做**字面包含**匹配（占位符/标签名），不认业务语义；填的值由调用方
+    通过 CLI 传入（真实测试数据优先，缺省不填）——脚本不造数。
+    """
+    done: list[str] = []
+    for pair in pairs:
+        if "=" not in pair:
+            continue
+        key, val = pair.split("=", 1)
+        snap = rb._run(["snapshot", "--session", sid]).stdout
+        for line in str(snap or "").splitlines():
+            low = line.lower()
+            if key in line and ("textbox" in low or "input" in low):
+                m = re.search(r"@e(\d+)", line)
+                if not m:
+                    continue
+                rb._run(["fill", "--ref", "@e" + m.group(1),
+                         "--text", val, "--session", sid])
+                done.append(f"{key}={val}")
+                break
+    return done
+
+
+def _query(sid: str, ctx: str, label: str) -> str:
     """点只读查询类按钮；返回实际点到的名字（没点到返回空串）。"""
     snap = rb._run(["snapshot", "--session", sid]).stdout
     want = [label] if label else list(READONLY)
@@ -89,6 +121,9 @@ def main() -> int:
     ap.add_argument("--top", required=True, help="该页所属一级菜单名（写进菜单树的分组）")
     ap.add_argument("--url", default="")
     ap.add_argument("--click", default="", help="指定要点的查询类按钮名（缺省按白名单找）")
+    ap.add_argument("--switch", default="", help="查询前先点这个按钮（切换查询方式等）")
+    ap.add_argument("--fill", action="append", default=[],
+                    help="填输入框，写法「控件关键字=值」，可多次；值用真实测试数据")
     args = ap.parse_args()
 
     base = args.url.rstrip("/")
@@ -125,7 +160,23 @@ def main() -> int:
                 return 1
             rb._sync(sid)
         before = _groups(rb._run(["snapshot", "--session", sid]).stdout)
-        clicked = _click_query(sid, ctx, args.click)
+        if args.switch:
+            # 切查询方式（如按车牌/按单号），真机不少功能只在切过去之后才渲染
+            for line in str(rb._run(["snapshot", "--session", sid]).stdout or "").splitlines():
+                if "button" in line and args.switch in line:
+                    m = re.search(r"@e(\d+)", line)
+                    if m:
+                        rb._run(["click", "--ref", "@e" + m.group(1),
+                                 "--session", sid, "--context", ctx])
+                    break
+            time.sleep(2.5)
+            rb._sync(sid)
+        filled = _fill(sid, ctx, args.fill)
+        if filled:
+            print("已填：%s" % "、".join(filled))
+        if filled or args.switch:
+            rb._sync(sid)
+        clicked = _query(sid, ctx, args.click)
         time.sleep(4.0)
         rb._sync(sid)
         after = _groups(rb._run(["snapshot", "--session", sid]).stdout)

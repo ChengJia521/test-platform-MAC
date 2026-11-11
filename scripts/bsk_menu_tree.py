@@ -29,6 +29,7 @@ from core.ui import state_facts             # noqa: E402  safe_project 落盘规
 _MENU_RE = re.compile(r'^(\s*)@e(\d+) menuitem "([^"]+)"')
 _GROUP_RE = re.compile(r'^(\s*)group "([^"]+)"')
 _BTN_RE = re.compile(r'^(\s*)@e\d+ button "([^"]+)"')
+_TAB_RE = re.compile(r'^\s*(?:@e\d+\s+)?tab "([^"]+)"')
 
 # 直达页里这些是**操作按钮**不是功能分区，混进菜单树会把「查询/刷新」当页面名。
 # 只收通用交互词，不含任何业务名词。
@@ -69,6 +70,12 @@ def _page_groups(snapshot_text: str) -> list[str]:
     items: list[str] = []
     group_indent = -1
     for line in str(snapshot_text or "").splitlines():
+        t = _TAB_RE.match(line.rstrip())          # 页签本身就是功能层
+        if t:
+            name = t.group(1).strip()
+            if name and len(name) <= 16 and name not in _NOISE and name not in items:
+                items.append(name)
+            continue
         g = _GROUP_RE.match(line.rstrip())
         if g:
             group_indent = len(g.group(1))
