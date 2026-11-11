@@ -75,7 +75,8 @@ def _seg(k: str, chapters: dict) -> str:
     真机实测（2026-11-11 冷链）：勾选的子章节若是「（6）字段与业务规则」这类
     模板结构节，模型会把它当模块名，交付稿「页面菜单」列就成了
     「产品 > （6）字段与业务规则」——评审找不到这个页面，用例也没法派出去。
-    这里只加一句归属提示，模块名由模型按功能取名，不替它改标题。
+    功能名由 `gen_plan.hint_of` 按章节号前缀还原（存量数据的功能层标题已被
+    解析器丢掉，但前缀关系还在），提示词只说归属，不替模型改标题。
     """
     ch = chapters.get(k) or {}
     title = str(ch.get("title", "") or "")
@@ -83,10 +84,10 @@ def _seg(k: str, chapters: dict) -> str:
     try:
         from core.generator import sections as _s
         if _s.is_section_title(title):
-            parent = chapters.get(k.rsplit(".", 1)[0]) or {}
-            pt = str(parent.get("title") or "").strip()
-            if pt and not _s.is_section_title(pt):
-                hint = f"（本节属于功能「{pt}」，模块名请用功能名，不要用本节标题）"
+            from core.generator import gen_plan as _gp
+            fn = _gp.hint_of(k, chapters)
+            if fn:
+                hint = f"（本节属于功能「{fn}」，模块名请用功能名，不要用本节标题）"
     except Exception:                     # noqa: BLE001  提示失败不影响拼装
         hint = ""
     return f"【{k} {title}{hint}】\n{ch.get('text', '')}"

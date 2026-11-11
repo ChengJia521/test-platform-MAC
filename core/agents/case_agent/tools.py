@@ -84,9 +84,12 @@ def parse_prd_chapters(source: str) -> str:
 
 
 def _chapters_from_text(text: str) -> dict[str, dict]:
-    """PRD 纯文本 → 章节字典。复用 docx_parser 的标题正则与清洗函数。"""
-    from core.parser.docx_parser import HEADING_RE, clean
+    """PRD 纯文本 → 章节字典（复用 docx_parser 的标题正则与清洗）。
 
+    父标题常只有子标题、无正文，以前被 body_len 滤掉导致功能层整层消失（真机实测
+    425 章全是模板子节），模型只能拿子节标题当模块名；现保留并标 title_only。
+    """
+    from core.parser.docx_parser import HEADING_RE, clean
     out: dict[str, dict] = {}
     current: dict | None = None
     for line in text.splitlines():
@@ -97,10 +100,13 @@ def _chapters_from_text(text: str) -> dict[str, dict]:
             out[current["number"]] = current
         elif current is not None:
             current["text"] += line.strip() + "\n"
-    for v in out.values():
+    for num, v in out.items():
         v["text"] = v["text"].strip()
         v["body_len"] = len(v["text"])
-    return {k: v for k, v in out.items() if v["body_len"]}
+        v["title_only"] = not v["body_len"]
+        cands = [num.rsplit(".", i)[0] for i in range(1, num.count(".") + 1)]
+        v["parent"] = next((p for p in cands if p in out), "")
+    return {k: v for k, v in out.items() if v["body_len"] or v.get("title_only")}
 
 
 # ---------------------------------------------------------------- 工具 2

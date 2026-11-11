@@ -60,6 +60,12 @@ def main() -> int:
     ap.add_argument("--no-auto-deps", action="store_true",
                     help="关闭自动依赖扩展（默认把选中章节正文里引用到的章节带为背景）")
     ap.add_argument("--list-chapters", action="store_true", help="列出项目已解析章节后退出")
+    ap.add_argument("--from-plan", action="store_true",
+                    help="按生成计划跑：覆盖 PRD 全部功能单元（含结构节的归属提示），"
+                         "先打印单元数/预估块数/真机缺口，再开始")
+    ap.add_argument("--units", default="",
+                    help="只跑这些功能单元（逗号分隔，名字可模糊匹配），从生成计划取章节；"
+                         "补漏时用它，比手写章节号省心也省钱")
     ap.add_argument("--dry-run", action="store_true",
                     help="只拼需求、打印切块与规模后退出，不调模型（省钱预览）")
     ap.add_argument("--timeout", type=int, default=2400, help="整体等待上限（秒）")
@@ -68,7 +74,7 @@ def main() -> int:
     from core.generator import chapter_scope
 
     keys_arg: list[str] = []
-    if args.list_chapters or args.chapters:
+    if args.from_plan or args.units or args.list_chapters or args.chapters:
         chapters = chapter_scope.load_chapters(args.project)
         if not chapters:
             print(f"[gen] 项目「{args.project}」没有已解析章节：请先在 web 端上传需求，"
@@ -79,10 +85,31 @@ def main() -> int:
             for k, v in chapters.items():
                 print(f"  {k}\t{v.get('title', '')}\t{len(v.get('text', ''))} 字")
             return 0
-        keys_arg = chapter_scope.normalize_keys(args.chapters, chapters)
-        if not keys_arg:
-            print("[gen] --chapters 里没有合法章节号；先 --list-chapters 看可用章节")
-            return 2
+        if args.from_plan or args.units:
+            from core.generator import gen_plan
+            plan = gen_plan.build(args.project)
+            if not plan.get("ok"):
+                print("[gen] " + (plan.get("hint") or "无法生成计划"))
+                return 2
+            print(gen_plan.render(plan))
+            if args.units:
+                want = [w.strip() for w in args.units.replace("，", ",").split(",") if w.strip()]
+                picked = [u for u in plan["units"]
+                          if any(w in u["name"] or w == u["key"] for w in want)]
+                if not picked:
+                    print("[gen] --units 没有匹配到任何单元（见上面计划表）")
+                    return 2
+                keys_arg = [k for u in picked for k in u["keys"]]
+                print(f"[gen] 按单元生成：{len(picked)} 个单元 / {len(keys_arg)} 章")
+            else:
+                keys_arg = [k for k in chapters
+                            if not (chapters.get(k) or {}).get("title_only")]
+                print(f"[gen] 按计划全覆盖：{len(keys_arg)} 章（含结构节归属提示）")
+        else:
+            keys_arg = chapter_scope.normalize_keys(args.chapters, chapters)
+            if not keys_arg:
+                print("[gen] --chapters 里没有合法章节号；先 --list-chapters 看可用章节")
+                return 2
         bg = chapter_scope.normalize_keys(args.background, chapters) if args.background else []
         bg += chapter_scope.load_default_background(args.project)
         req = chapter_scope.compose(keys_arg, chapters, extra="", change_text="",

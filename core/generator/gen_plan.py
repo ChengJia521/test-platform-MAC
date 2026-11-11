@@ -1,0 +1,289 @@
+# -*- coding: utf-8 -*-
+"""生成计划：PRD 章节树 → 覆盖真机功能清单的生成单元（跑之前就把「会漏什么」算清）。
+
+为什么需要（2026-11-11 对照 ego+V3.2 稿）：平台按人工勾选章节批量生成，章节没
+勾到的功能就静默漏掉——240 条只覆盖真机 24 项功能里的 3 项，而 ego 稿覆盖 28 个
+模块。补的办法不是「发现漏了再重跑」（每次都重烧一遍额度），而是**跑之前把映射
+算出来**：PRD 的功能级单元 → 每单元对应真机哪个菜单；哪些真机功能 PRD 没写
+（只能登记不测）；预估多少块（≈模型调用次数）。生成按单元全覆盖地跑一遍即可。
+
+口径：
+- 单元来自**章节树的功能层**（PRD 才是需求全集），菜单树只用来标归属、验证名字
+  是否真实存在、并报缺口——反过来以菜单树为准会漏掉「PRD 写了、菜单没采到」的功能；
+- 功能层从数据里判：有 `title_only` 父节点就用它（解析器已保留）；老数据（功能层
+  被丢）按章节号前缀重建，组名优先取正文里的入口名，且**必须命中真机菜单才算数**，
+  命不中就用章节号当占位并标「无出处」——绝不编一个菜单名出来；
+- 只搬运章节标题与采集到的菜单名，不造新名字；没采菜单树就只做章节侧计划。
+"""
+
+from __future__ import annotations
+
+import re
+
+from core.generator import sections
+from core.ui import menu_tree
+
+BLOCK_CHARS = 1000       # 与 batch_split._CHAR_LIMIT 同源：一块 ≈ 一次模型调用
+MAX_TEXT = 60_000        # 单单元正文上限（防巨型章节吃干总预算）
+MAX_UNITS = 200          # 单元数安全阀（层级判错时不至于炸出 400 个单元）
+
+__all__ = ["build", "render", "unit_keys", "func_of", "hint_of", "units_of"]
+
+# 正文里的入口名：「左侧菜单"用户个人中心-基础信息"进入页面」。
+# 只认「菜单/入口/页面/页签」紧邻引号这个结构标记，不依赖任何业务词；不这么限
+# 定就会把提示文案（「XX 暂无法被绑定」这类）当成功能名——真机实测踩过。
+_ENTRY = re.compile(r"(?:菜单|入口|页面|页签|标签)[^\n]{0,10}[\"“]([^\"”\n]{2,30})[\"”]")
+
+
+def _depth(key: str) -> int:
+    return str(key or "").count(".") + 1
+
+
+def _title(chapters: dict, key: str) -> str:
+    return str((chapters.get(key) or {}).get("title") or "").strip()
+
+
+def _is_struct(chapters: dict, key: str) -> bool:
+    """该章节标题是不是模板结构节（字段与业务规则/主流程/验收标准…）。"""
+    try:
+        return bool(sections.is_section_title(_title(chapters, key)))
+    except Exception:                    # noqa: BLE001  识别失败按普通章节处理
+        return False
+
+
+def _level(chapters: dict) -> int:
+    """功能层深度：优先解析器保留的 title_only 父节点，其次按前缀重建。"""
+    only = [k for k in chapters if (chapters.get(k) or {}).get("title_only")]
+    if only:
+        return min(_depth(k) for k in only)
+    depths = {_depth(k) for k in chapters}
+    return max(1, min(depths) - 1) if depths else 1
+
+
+def func_of(key: str, chapters: dict, level: int | None = None) -> str:
+    """章节 → 所属功能前缀（如 4.1.6 → 4.1）。"""
+    lv = _level(chapters) if level is None else level
+    parts = str(key or "").split(".")
+    return ".".join(parts[:lv]) if lv > 0 else str(key or "")
+
+
+def unit_keys(chapters: dict, prefix: str) -> list[str]:
+    """一个功能单元覆盖的章节号（含子节，剔除只有标题的父节点）。"""
+    pre = str(prefix or "")
+    return [k for k in chapters
+            if (k == pre or k.startswith(pre + "."))
+            and not (chapters.get(k) or {}).get("title_only")]
+
+
+_NAME_BAD = re.compile(r"[|｜;；。，,：:\n\t=＝、]")
+_NAME_HINT = re.compile(r"^(?:暂无|请|不支持|无法|该|此|无|若|如需|详见|参见)")   # 提示/条件文案
+
+
+def _name_ok(s: str) -> bool:
+    """能不能当功能名：结构判据（长度、标点、提示语开头），不认业务词。
+
+    真机实测踩到的脏值：表格行片段（`| 按条件过滤刷新树形列表；`）、空态文案
+    （`暂无字典数据`）、来源说明（`平台新增`）——都是「页面/标签」后面紧跟引号
+    造成的误取。
+    """
+    s = str(s or "").strip()
+    if not (2 <= len(s) <= 24):
+        return False
+    if _NAME_BAD.search(s) or _NAME_HINT.match(s):
+        return False
+    return True
+
+
+def _entry_names(text: str, limit: int = 8) -> list[str]:
+    """正文里的入口名候选（「菜单"X-Y"」里的整串 X-Y），按出现顺序去重。"""
+    out: list[str] = []
+    for raw in _ENTRY.findall(str(text or ""))[:limit]:
+        s = raw.strip()
+        if _name_ok(s) and s not in out:
+            out.append(s)
+    return out
+
+
+def _menu_for(project: str, prefix: str, chapters: dict, keys: list[str]) -> str:
+    """单元 → 真机菜单路径：标题 → 正文入口名（整串/拆段）。
+
+    名字一律拿采集到的菜单去验证（`path_of`），验证不过就当没有出处——这样
+    「页面菜单」列不会出现 PRD 里的任意引号词，也不会凭空造菜单。
+    """
+    if prefix in chapters:
+        name = str(sections.short_title(_title(chapters, prefix)) or "").strip()
+        if name:
+            path = menu_tree.path_of(project, name)
+            if path:
+                return path
+    blob = "\n".join(str((chapters.get(k) or {}).get("text") or "") for k in keys)
+    for cand in _entry_names(blob):
+        for seg in [cand] + [x.strip() for x in re.split(r"[-－—/｜|]", cand)]:
+            path = menu_tree.path_of(project, seg) if len(seg) >= 2 else ""
+            if path:
+                return path
+    return ""
+
+
+def _assign_menus(project: str, units: list[dict], chapters: dict) -> None:
+    """给单元分配真机菜单，**一个菜单项只给一个单元**。
+
+    为什么不能各算各的（2026-11-11 实测）：多个功能组正文里都引用了同一个页面
+    名（三个组都在「运营看板」页），各算各的会把三条用例挂到同一页面、且掩盖其
+    中两组其实没出处。这里两轮分配：
+    1. 入口名命中（强证据：正文写「菜单"X"」且 X 能在菜单树里查到）；
+    2. 正文出现的菜单名（弱证据），只在**唯一且未被占用**时才认。
+    两轮都拿不到就留空，交给交付侧登记 T-xx——宁可少写一个页面名，不写错的。
+    """
+    used: set[str] = set()
+    blades: dict[str, list[str]] = {}
+    for u in units:
+        blades[u["key"]] = [str((chapters.get(k) or {}).get("text") or "") for k in u["keys"]]
+    for u in units:                                   # 轮 1：入口名（强）
+        path = _menu_for(project, u["key"], chapters, u["keys"])
+        if path and path not in used:
+            u["menu"] = path
+            used.add(path)
+    pairs = menu_tree.paths(project)
+    for u in units:                                   # 轮 2：正文唯一的菜单名（弱）
+        if u["menu"]:
+            continue
+        blob = "\n".join(blades.get(u["key"]) or [])
+        cand = [p for n, p in pairs
+                if len(n) >= 3 and n in blob and p not in used]
+        if len(cand) == 1:
+            u["menu"] = cand[0]
+            used.add(cand[0])
+
+
+def _unit_name(prefix: str, chapters: dict, keys: list[str], path: str) -> str:
+    """单元名：功能层标题 → 正文入口名（区分度来自 PRD 原文）→ 菜单末段 → 章节号。
+
+    不用菜单名当单元名：同一页面下常有多个功能组（真机实测 3 组都在「运营看板」
+    页），拿菜单名命名会让三个单元同名，合并批次时被并成一个模块。
+    """
+    if prefix in chapters:
+        name = str(sections.short_title(_title(chapters, prefix)) or "").strip()
+        if name:
+            return name
+    blob = "\n".join(str((chapters.get(k) or {}).get("text") or "") for k in keys)
+    for cand in _entry_names(blob):
+        if _name_ok(cand):
+            return cand
+    # 正文里没有可用入口名：用真机菜单末段当名（有出处），仍无则退回章节号
+    tail = path.split(">")[-1].strip() if path else ""
+    return tail if _name_ok(tail) else str(prefix)
+
+
+_HINT: dict[tuple[int, str], str] = {}
+
+
+def hint_of(key: str, chapters: dict) -> str:
+    """该章节所属功能单元名（给提示词标归属用）；判不出返回空串。
+
+    为什么要这一层：章节标题是模板结构节（「（6）字段与业务规则」）时，模型会
+    拿它当模块名；而功能层标题在存量数据里已被解析器丢掉。这里按章节号前缀
+    还原功能单元并取名字，让提示词能说「本节属于功能「X」，模块名请用功能名」。
+    结果按 (chapters 对象, 前缀) 缓存——_seg 在拼装时每章都会调一次。
+    """
+    if not chapters:
+        return ""
+    lv = _level(chapters)
+    prefix = func_of(key, chapters, lv)
+    ck = (id(chapters), prefix)
+    if ck in _HINT:
+        return _HINT[ck]
+    name = _unit_name(prefix, chapters, unit_keys(chapters, prefix), "")
+    _HINT[ck] = name if name != prefix else ""
+    return _HINT[ck]
+
+
+def units_of(chapters: dict) -> list[dict]:
+    """[{key, name, keys}]：功能单元清单（按原顺序），供 CLI 选单元与全量对账。"""
+    lv = _level(chapters)
+    out: list[dict] = []
+    seen: set[str] = set()
+    for k in chapters:
+        p = func_of(k, chapters, lv)
+        if not p or p in seen:
+            continue
+        seen.add(p)
+        keys = unit_keys(chapters, p)
+        if keys:
+            out.append({"key": p, "name": _unit_name(p, chapters, keys, ""), "keys": keys})
+    return out
+
+
+def build(project: str) -> dict:
+    """算生成计划。返回 {ok, project, level, units, gaps, summary, hint}。"""
+    from core.generator import chapter_scope
+    chapters = chapter_scope.load_chapters(project)
+    if not chapters:
+        return {"ok": False, "project": project, "units": [], "gaps": [],
+                "summary": {}, "hint": "本项目没有已解析章节（prd_baseline_chapters）；"
+                                        "先在 web 端上传需求或改用 --prd 整份生成"}
+    lv = _level(chapters)
+    prefixes: list[str] = []
+    for k in chapters:
+        p = func_of(k, chapters, lv)
+        if p and p not in prefixes:
+            prefixes.append(p)
+    if not prefixes or len(prefixes) > MAX_UNITS:   # 层级判歪（一章一节）：退回最浅层
+        prefixes = sorted({k.rsplit(".", 1)[0] if "." in k else k for k in chapters},
+                          key=lambda x: [int(n) for n in re.findall(r"\d+", x)] or [0])
+    units: list[dict] = []
+    for p in prefixes:
+        keys = unit_keys(chapters, p)
+        if not keys:
+            continue
+        text = "\n".join(str((chapters.get(k) or {}).get("text") or "") for k in keys)[:MAX_TEXT]
+        units.append({"name": "", "key": p, "keys": keys, "chars": len(text),
+                      "blocks": max(1, -(-len(text) // BLOCK_CHARS)), "menu": ""})
+    _assign_menus(project, units, chapters)
+    for u in units:
+        u["name"] = _unit_name(u["key"], chapters, u["keys"], u["menu"])
+    # 同名单元会让合并批次把两组并成一个模块（真机实测：3 组都占位到同一页面名），
+    # 重名者补章节号区分——名字只用于区分，页面归属看 menu 列。
+    counts: dict[str, int] = {}
+    for u in units:
+        counts[u["name"]] = counts.get(u["name"], 0) + 1
+    for u in units:
+        if counts.get(u["name"], 0) > 1:
+            u["name"] = "%s(%s)" % (u["name"], u["key"])
+    covered = " ".join(u["name"] + " " + u["menu"] for u in units)
+    blob = " ".join(str((chapters.get(k) or {}).get("text") or "")[:3000]
+                    for k in chapters)
+    gaps = [p for n, p in menu_tree.paths(project)
+            if len(n) >= 2 and n not in covered and n not in blob]
+    ungrounded = [u["name"] for u in units if not u["menu"]]
+    blocks = sum(u["blocks"] for u in units)
+    chars = sum(u["chars"] for u in units)
+    return {
+        "ok": True, "project": project, "level": lv, "units": units,
+        "gaps": gaps, "ungrounded": ungrounded,
+        "summary": {"units": len(units), "chars": chars, "blocks": blocks,
+                    "grounded": len(units) - len(ungrounded), "gaps": len(gaps)},
+        "hint": ("%d 个生成单元 / %d 字 / 预估 %d 块（≈%d 次模型调用）；"
+                 "%d/%d 单元有真机菜单出处；真机有 %d 项功能 PRD 未写"
+                 % (len(units), chars, blocks, blocks,
+                    len(units) - len(ungrounded), len(units), len(gaps))),
+    }
+
+
+def render(plan: dict, limit: int = 60) -> str:
+    """给人看的计划表（单元 / 章节数 / 字数 / 块数 / 真机菜单）。"""
+    if not plan.get("ok"):
+        return plan.get("hint") or "无法生成计划"
+    lines = [plan["hint"], "",
+             "%-22s %4s %7s %4s  %s" % ("生成单元", "章节", "字数", "块", "真机菜单")]
+    for u in (plan.get("units") or [])[:limit]:
+        lines.append("%-22s %4d %7d %4d  %s"
+                     % (u["name"][:22], len(u["keys"]), u["chars"], u["blocks"],
+                        u["menu"] or "（无出处，需登记）"))
+    if len(plan.get("units") or []) > limit:
+        lines.append("… 其余 %d 个单元略" % (len(plan["units"]) - limit))
+    gaps = plan.get("gaps") or []
+    if gaps:
+        lines += ["", "真机有、PRD 未写（要么补需求，要么在交付说明写明本次不测）：",
+                  "  " + "、".join(gaps[:20]) + ("等" if len(gaps) > 20 else "")]
+    return "\n".join(lines)
