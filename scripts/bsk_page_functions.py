@@ -37,7 +37,23 @@ _GROUP_RE = re.compile(r'^(\s*)group "([^"]+)"')
 _BTN_RE = re.compile(r'^(\s*)@e\d+ button "([^"]+)"')
 _TAB_RE = re.compile(r'^\s*(?:@e\d+\s+)?tab "([^"]+)"')
 _NOISE = ("查询", "搜索", "重置", "刷新", "导出", "导入", "下载", "上传", "保存",
-          "提交", "删除", "新增", "编辑", "修改", "取消", "确定", "关闭", "返回")
+          "提交", "删除", "新增", "编辑", "修改", "取消", "确定", "关闭", "返回",
+          "关闭此标签", "复制", "打印")
+# 结果区里的**数据标签**（车牌号/单号）长得像「汉字+字母+数字」，不是功能名。
+# 真机实测（2026-11-11 冷链）：查询成功后把当前车牌「沪EHU537」当成新增功能抓了进来。
+_PLATE_LIKE = re.compile(
+    r"^(?:(?=.*[\u4e00-\u9fa5])(?=.*[A-Za-z])(?=.*\d)[\u4e00-\u9fa5A-Za-z0-9]{4,12}"
+    r"|(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9]{5,})$")
+
+
+def _is_function(name: str) -> bool:
+    """这个名字像不像功能项（不是数据标签/操作按钮）。"""
+    s = str(name or "").strip()
+    if not s or len(s) > 16 or s in _NOISE:
+        return False
+    if "v-if" in s or s.startswith(("请选择", "请输入", "请填写")):
+        return False
+    return not _PLATE_LIKE.match(s)
 
 
 def _groups(snapshot_text: str) -> list[str]:
@@ -48,7 +64,7 @@ def _groups(snapshot_text: str) -> list[str]:
         t = _TAB_RE.match(line.rstrip())      # 页签本身就是功能层，不依赖 group
         if t:
             name = t.group(1).strip()
-            if name and len(name) <= 16 and name not in _NOISE and name not in out:
+            if _is_function(name) and name not in out:
                 out.append(name)
             continue
         g = _GROUP_RE.match(line.rstrip())
@@ -64,11 +80,7 @@ def _groups(snapshot_text: str) -> list[str]:
             depth = -1
             continue
         name = b.group(2).strip()
-        if not name or len(name) > 16 or name in _NOISE:
-            continue
-        if "v-if" in name or name.startswith(("请选择", "请输入", "请填写")):
-            continue
-        if name not in out:
+        if _is_function(name) and name not in out:
             out.append(name)
     return out
 
@@ -122,6 +134,8 @@ def main() -> int:
     ap.add_argument("--url", default="")
     ap.add_argument("--click", default="", help="指定要点的查询类按钮名（缺省按白名单找）")
     ap.add_argument("--switch", default="", help="查询前先点这个按钮（切换查询方式等）")
+    ap.add_argument("--apply", action="store_true",
+                    help="确认写入菜单树；缺省只预览（防把数据标签当功能名）")
     ap.add_argument("--fill", action="append", default=[],
                     help="填输入框，写法「控件关键字=值」，可多次；值用真实测试数据")
     args = ap.parse_args()
