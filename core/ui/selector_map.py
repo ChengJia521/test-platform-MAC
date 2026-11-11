@@ -42,8 +42,10 @@ ENTRY_KEYS = ("role", "name", "label", "placeholder", "id", "name_attr",
               # cls/panel 是自定义下拉容器（u-select 等）的容器类与面板类型。
               # kind/name_src/title 是纯图标按钮的：kind=icon-btn + 显示名来源。
               # options 是下拉枚举值（C1 recon_options 合并进来），list[str]。
+              # dom_seq 是下拉容器在文档里的序位（表按保留优先级重排过，序位是
+              # 两侧唯一能对上「第几个下拉」的事实）。
               "manual", "source", "frame", "cls", "panel", "kind", "name_src",
-              "title", "options")
+              "title", "options", "dom_seq", "ctl")
 # 同名字段在不同 tab 下并存时的键后缀：「车牌号」与「车牌号@历史轨迹」。
 # 为什么不用嵌套结构：老表是扁平的、可手工编辑，改结构会让旧表读不出来；
 # 加后缀既能并存、又保持「键 → 条目」的原样形状（旧条目没有 context = 默认上下文）。
@@ -137,7 +139,7 @@ def clean_entry(entry: dict) -> dict:
             if k == "manual":
                 out[k] = bool(val)
             else:
-                out[k] = str(val) if k != "count" else int(val)
+                out[k] = str(val) if k not in ("count", "dom_seq") else int(val)
     return out
 
 

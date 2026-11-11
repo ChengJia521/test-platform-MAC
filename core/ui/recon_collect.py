@@ -20,11 +20,18 @@ import re
 
 from core import project_config as _cfg
 from core.ui.recon_collect_js import RAW_JS
+from core.ui.recon_cont_js import CONT_LIST_JS
 from core.ui.selector_map import base_key, scoped_key  # noqa: F401
 
 # 自定义下拉容器判定（单点）：主采集与选项采集共用同一份，两处漂移会点不开同一批容器。
 CONT_SEL = ".u-select,.u-picker,.el-select,.ant-select"
-COLLECT_JS = RAW_JS.replace("__CONT_SEL__", CONT_SEL)   # 对外仍是可直接 evaluate 的脚本
+# 两个占位符都由本模块注入：`__CONT_SEL__` 是容器选择器，`__CONT_LIST__` 是容器
+# 枚举函数（`recon_cont_js`，BSK 后端 evaluate 同一份，序位/名字才对得上）。
+# 枚举函数外层套一层 IIFE：它插在主采集脚本的函数体里，内部 `norm/txt` 等
+# 小工具与主脚本同名，直接内联会重复声明（真机报 'norm has already been declared'）。
+_CONT_LIST = "(() => %s)()" % CONT_LIST_JS.strip()
+COLLECT_JS = (RAW_JS.replace("__CONT_SEL__", CONT_SEL)
+              .replace("__CONT_LIST__", _CONT_LIST))            # 可直接 evaluate 的脚本
 
 # 关键控件优先收录：只放**界面动作词**（与业务无关），超量（默认 160 条）时先保这些。
 # 业务名词属于项目：写进平台词表等于默认「本项目长这样」，换个域就串味。项目要加
@@ -91,7 +98,8 @@ def _entry(item: dict, count: int) -> dict:
            "count": int(count), "tag": str(item.get("tag") or "")}
     for key in ("label", "placeholder", "id", "name_attr", "aria_label", "href",
                 "input_type", "maxlength", "required", "pattern", "min", "max",
-                "step", "cls", "panel", "kind", "name_src", "title", "file", "accept"):
+                "step", "cls", "panel", "kind", "name_src", "title", "file",
+                "accept", "dom_seq", "ctl"):
         val = str(item.get(key) or "").strip()
         if val:
             out[key] = val

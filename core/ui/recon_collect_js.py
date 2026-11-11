@@ -245,56 +245,11 @@ RAW_JS = r"""
       aria_label: norm(el.getAttribute('aria-label')).slice(0, 60)});
   }
   // uView / element 自定义下拉：可点容器是 div（u-select / el-select / ant-select），
-  // 内层 input 常是 visibility:hidden —— 只收可见 input 会漏掉整个控件
-  // （自定义下拉就是这种，2026-10-27 实测侦察收不到、_select_value 也点不开）。
+  // 内层 input 常是 visibility:hidden —— 只收可见 input 会漏掉整个控件（2026-10-27
+  // 实测侦察收不到、_select_value 也点不开）。**枚举实现只有一份**：容器枚举函数
+  // 由调用方注入 `recon_cont_js`（BSK 后端用同一份），容器序位/名字/占位文本才一致。
   const CONT_SEL = '__CONT_SEL__';
-  const nearLabel = (el) => {
-    let node = el;
-    for (let i = 0; node && i < 5; i++) {
-      let sib = node.previousElementSibling;
-      for (let j = 0; sib && j < 3; j++, sib = sib.previousElementSibling) {
-        if (/^(label|th|td)$/i.test(sib.tagName)
-            || /label/i.test(String(sib.className || ''))) {
-          const t = txt(sib);
-          if (t && t.length <= 20) return t;
-        }
-      }
-      const kid = node.querySelector && node.querySelector(
-        'label,.u-form-item__label,.el-form-item__label,th,td');
-      if (kid && !kid.contains(el)) {
-        const t = txt(kid);
-        if (t && t.length <= 20) return t;
-      }
-      node = node.parentElement;
-    }
-    return '';
-  };
-  for (const el of all(CONT_SEL)) {
-    if (!shown(el)) continue;
-    if (el.querySelector('select')) continue;   // 原生 select 已走上面的常规采集
-    const inner = el.querySelector('input,textarea,[placeholder]');
-    if (!inner) continue;                        // 没有输入位/占位文本的不当下拉容器
-    const lab = nearLabel(el);
-    // 占位文本优先取容器里渲染出来的那层（u-select__placeholder），uView 的
-    // 内层 input 常常没有 placeholder 属性，占位字是画在 div 里的。
-    const phEl = el.querySelector('.u-select__placeholder,.el-select__placeholder,'
-        + '.ant-select-selection-placeholder,[class*="placeholder"]');
-    const ph = norm(phEl
-      ? (phEl.getAttribute && phEl.getAttribute('placeholder')) || txt(phEl)
-      : (inner.getAttribute && inner.getAttribute('placeholder')));
-    const cn = String(el.className || '');
-    out.push({
-      tag: el.tagName.toLowerCase(),
-      role: 'select-container',
-      name: (lab || ph || classOf(el)).slice(0, 80),
-      label: lab.slice(0, 40),
-      placeholder: ph.slice(0, 60),
-      cls: classOf(el).slice(0, 60),
-      panel: /u-select/.test(cn) ? 'u-select'
-        : /el-select/.test(cn) ? 'el-select'
-        : /ant-select/.test(cn) ? 'ant-select' : '',
-    });
-  }
+  out.push.apply(out, (__CONT_LIST__)(all(CONT_SEL)));
   return out;
 }
 """

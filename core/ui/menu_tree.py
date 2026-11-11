@@ -28,7 +28,8 @@ FILES = ("bsk_menu_tree.json", "ego_menu_tree.json")   # 新采集优先，旧�
 MIN_LEN = 2            # 太短的名字（1 字）做包含匹配必然误伤
 _CACHE: dict[str, tuple[float, dict]] = {}
 
-__all__ = ["tree", "paths", "path_of", "fill_pages", "pending_for_missing"]
+__all__ = ["tree", "paths", "path_of", "fill_pages", "pending_for_missing",
+           "route_items"]
 
 
 def _read(path: str) -> dict:
@@ -83,8 +84,43 @@ def grouped(project: str) -> list[tuple[str, list[str]]]:
     return out
 
 
+def _dir(project: str) -> str:
+    return os.path.dirname(selector_map.map_file(selector_map.safe_project(project),
+                                                 "menu"))
+
+
+def route_items(project: str) -> list[str]:
+    """路由表里带标题的页面名（`bsk_routes.json`，`recon_routes` 落盘）。
+
+    为什么并进「页面事实」：菜单树只采得到展开过的菜单项，三级菜单和直达页常常
+    采不到（真机实测：菜单 24 项 vs 路由 54 条，含日志/规则/经济圈这些子页）。
+    路由标题是页面自己的名字，属于同等级别的第一手出处。
+    """
+    proj = selector_map.safe_project(project)
+    p = os.path.join(_dir(project), "bsk_routes.json")
+    try:
+        mt = os.path.getmtime(p)
+    except OSError:
+        return []
+    key = proj + "|routes"
+    hit = _CACHE.get(key)
+    if hit and hit[0] == mt:
+        return hit[1]
+    out: list[str] = []
+    for r in (_read(p).get("routes") or []):
+        name = re.sub(r"\s+", "", str((r or {}).get("menu") or ""))
+        if name and name not in out:
+            out.append(name)
+    _CACHE[key] = (mt, out)
+    return out
+
+
 def paths(project: str) -> list[tuple[str, str]]:
-    """[（菜单项名, 完整路径）]；路径形如「系统管理 > 用户管理」。"""
+    """[（功能名, 完整路径）]；路径形如「系统管理 > 用户管理」。
+
+    菜单树在前（有分组），路由表补在后（补菜单点不到的页面，没有分组信息就
+    只给名字）——同名的以菜单树那条为准。
+    """
     out: list[tuple[str, str]] = []
     seen: set[str] = set()
     for top, items in grouped(project):
@@ -93,6 +129,11 @@ def paths(project: str) -> list[tuple[str, str]]:
                 continue
             seen.add(name)
             out.append((name, f"{top} > {name}" if top else name))
+    for name in route_items(project):
+        if name in seen:
+            continue
+        seen.add(name)
+        out.append((name, name))
     return out
 
 

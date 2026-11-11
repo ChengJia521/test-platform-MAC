@@ -23,10 +23,12 @@ import shutil
 import subprocess
 import time
 
+from core.ui import bsk_lifecycle as lc
 from core.ui import recon_collect as rc
 from core.ui import selectors
 
-MAX_PAGES = 40          # 显式传入的路由要全采（此前 8 会把 20 条路截成 8 页）
+MAX_PAGES = 80          # 显式传入的路由要全采（此前 8 会把 20 条路截成 8 页；
+                        # 路由表法一次能拿到 50+ 条，40 也会截断）
 NAV_TIMEOUT = "60s"
 LOGIN_WAIT_LOOPS = 36          # request-help 后最多等几分钟（每次 wait-ms 5s）
 _COLLECT_IIFE = "(%s)(null)" % rc.COLLECT_JS   # 可直接 evaluate 的成品脚本
@@ -115,7 +117,9 @@ def _evaluate(sid: str, expr: str, ctx: str, obs: str):
         return None, str(out["error"])[:160]
     for key in ("value", "result", "data"):
         val = out.get(key)
-        if isinstance(val, (list, int, str)):
+        # dict 也要认：探针类脚本（读菜单/读容器）回的是 JSON 对象，早先只认
+        # list/int/str，对象直接被当成「无返回」吞掉，调用方只看到一句报错。
+        if isinstance(val, (list, dict, int, str)) and val != {}:
             return val, ""
     if isinstance(out.get("_raw"), list):
         return out["_raw"], ""
@@ -146,6 +150,14 @@ def _wait_login(sid: str, ctx: str, obs: str, what: str) -> bool:
 
 def _collect_page(sid: str, project: str, path: str, base: str) -> dict:
     """导航 → 同步 → evaluate 采集脚本 → 建表 → 截图 → 落盘。失败只带 error。"""
+    try:
+        return _collect_page_inner(sid, project, path, base)
+    except Exception as e:                         # noqa: BLE001  单页异常不拦整轮
+        return {"path": path, "url": base + path, "count": 0, "table": {},
+                "error": "采集异常：%s: %s" % (type(e).__name__, str(e)[:100])}
+
+
+def _collect_page_inner(sid: str, project: str, path: str, base: str) -> dict:
     nav = _nav(sid, base + path)
     if nav.get("error"):
         return {"path": path, "url": base + path, "count": 0, "table": {},
@@ -180,8 +192,7 @@ def _collect_page(sid: str, project: str, path: str, base: str) -> dict:
         from core.ui import recon_bsk_options as _ro
         got = _ro.collect(sid)
         if got:
-            _ro.merge_into(table, got)
-            n_opt = sum(len(v) for v in got.values())
+            n_opt = _ro.merge_into(table, got)
     except Exception:                              # noqa: BLE001
         n_opt = 0
     shot, _html = selectors.artifacts(project, path, "")
@@ -199,11 +210,22 @@ def _collect_page(sid: str, project: str, path: str, base: str) -> dict:
             "options": n_opt, "error": ""}
 
 
+def _renew(sid: str, base: str) -> str:
+    """换一个新会话并回到站内首页，返回新 session_id。"""
+    sid = lc.renew(_run, _json_of, sid)
+    _nav(sid, base + "/")
+    time.sleep(1.5)
+    return sid
+
+
 def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
-          headed: bool = False, force: bool = True, **_kw) -> dict:
+          headed: bool = False, force: bool = True, verbose: bool = False,
+          **_kw) -> dict:
     """跑一次 BSK 侦察。签名与 recon.recon 对齐，多余参数收进 **_kw 忽略。
 
     无缓存（登录态在用户浏览器里，重跑无成本），force 参数仅为签名兼容。
+    页面级自愈：单页失败且报的是浏览器侧错误 → 换新会话重试一次；另外每
+    `bsk_lifecycle.REFRESH_EVERY` 页主动换会话（原因见该模块注释）。
     """
     started = time.time()
     probe = _run(["status"])
@@ -211,11 +233,11 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
         return {"ok": False, "backend": "browser_skill",
                 "error": "daemon 未运行：请先在独立终端执行 `bsk daemon start`，"
                          "并确认浏览器扩展已连接（bsk doctor 查看状态）"}
-    started_sess = _json_of(_run(["session", "start", "--no-focus", "--json"]))
-    sid = str(started_sess.get("session_id") or "")
+    base = url.rstrip("/") or url
+    sid = lc.new_session(_run, _json_of)
     if not sid:
         return {"ok": False, "backend": "browser_skill",
-                "error": "会话启动失败：%s" % str(started_sess.get("error"))[:160]}
+                "error": "会话启动失败"}
     try:
         nav = _nav(sid, url)
         if nav.get("error"):
@@ -230,15 +252,25 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
                 return {"ok": False, "backend": "browser_skill", "login": "failed",
                         "error": "登录未完成（等待人工操作超时）"}
         pages: list[dict] = []
-        landing = "/"
         seen: set[str] = set()
-        queue = [landing] + [p if str(p).startswith("/") else "/" + str(p)
-                             for p in (paths or [])]
-        for path in queue[:MAX_PAGES]:
+        queue = ["/"] + [p if str(p).startswith("/") else "/" + str(p)
+                         for p in (paths or [])]
+        for i, path in enumerate(queue[:MAX_PAGES]):
             if path in seen:
                 continue
             seen.add(path)
-            pages.append(_collect_page(sid, project, path, url.rstrip("/") or url))
+            if i and i % lc.REFRESH_EVERY == 0:       # 主动换会话，防累积性卡死
+                sid = _renew(sid, base)
+            got = _collect_page(sid, project, path, base)
+            if got.get("error") and lc.is_dead(got["error"]):
+                sid = _renew(sid, base)               # 换新会话重试一次
+                again = _collect_page(sid, project, path, base)
+                got = again if not again.get("error") else got
+            pages.append(got)
+            if verbose:
+                print("  %-46s %s" % (path, got.get("error")
+                                      or "%d 条 / 枚举 %s" % (got.get("count"),
+                                                              got.get("options"))))
         ok_pages = [p for p in pages if not p.get("error")]
         return {"ok": bool(ok_pages),
                 "error": "" if ok_pages else "没有采集到任何页面",
@@ -247,7 +279,4 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
                 "map_files": [p["file"] for p in ok_pages if p.get("file")],
                 "elapsed": round(time.time() - started, 1)}
     finally:
-        try:
-            _run(["session", "stop", sid], timeout=30)
-        except Exception:                          # noqa: BLE001
-            pass
+        lc.stop_session(_run, sid)
