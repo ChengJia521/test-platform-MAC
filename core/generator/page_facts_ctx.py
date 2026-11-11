@@ -22,6 +22,8 @@ BUDGET = 900              # 注入文本字符预算（与 lesson 同量级，�
 _MAX_FIELDS = 12          # 最多列几个枚举字段
 _MAX_TABS = 8
 _MAX_PAGES = 6
+_MAX_MENUS = 16           # 真机菜单项上限（路径比裸名长，别挤掉枚举）
+_MENU_HEAD = "- 真机菜单（写「页面菜单」列时按此路径）："
 
 __all__ = ["has_recon", "facts", "load_enum_fields", "enum_rows"]
 
@@ -90,6 +92,36 @@ def has_recon(project: str) -> bool:
     return bool(table)
 
 
+def _menu_line(project: str, limit: int = 620, per_group: int = 0) -> str:
+    """真机侧栏菜单一行（「分组 > 菜单项」）；没采集过返回空串。
+
+    取样按**分组轮转**，每组上限 = 总上限均摊（至少 3 项）：直接截前 N 项会被
+    第一个分组吃光（真机实测：系统管理一个组就 13 项），其余分组一个都进不来，
+    模型照样写不出「运营管理 > …」的路径。字符预算兜住总长度。
+    """
+    try:
+        from core.ui import menu_tree
+        groups = menu_tree.grouped(project)
+    except Exception:                        # noqa: BLE001  菜单树坏了不拦生成
+        return ""
+    if not groups:
+        return ""
+    per_group = per_group or max(3, _MAX_MENUS // len(groups))
+    parts: list[str] = []
+    used = 0
+    for i in range(per_group):                # 第 i 轮：每组各取第 i 项
+        for top, items in groups:
+            if i >= len(items):
+                continue
+            path = f"{top} > {items[i]}" if top else items[i]
+            if len(parts) >= _MAX_MENUS or used + len(path) > limit:
+                return _MENU_HEAD + "、".join(parts) + "等"
+            parts.append(path)
+            used += len(path) + 1
+    total = sum(len(items) for _t, items in groups)
+    return _MENU_HEAD + "、".join(parts) + ("等" if len(parts) < total else "")
+
+
 def facts(project: str, budget: int = BUDGET) -> str:
     """环境侦察事实文本（首轮指令注入用）；零侦察返回空串。
 
@@ -112,6 +144,11 @@ def facts(project: str, budget: int = BUDGET) -> str:
     tabs = tabs[:_MAX_TABS]
     if tabs:
         lines.append(f"- 页签：{'、'.join(tabs)}")
+    # 真机侧栏菜单（BSK/ego 采集）：模型据此把「页面菜单」列写成真实路径，
+    # 而不是「（页面名待确认）」——这是澄清清单里「请提供页面/Tab 路径」的根。
+    menu = _menu_line(project)
+    if menu:
+        lines.append(menu)
     pages = [str(m.get("page")) for m in metas if m.get("page")][:_MAX_PAGES]
     if pages:
         lines.append(f"- 已侦察页面：{'、'.join(pages)}")

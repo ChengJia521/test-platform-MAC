@@ -105,6 +105,14 @@ class FactGuard:
                     v = entry.get(k)
                     if v:
                         parts.append(str(v))
+        # 真机侧栏菜单也是「页面上真实存在」的证据：页面/Tab 名取自菜单树时，
+        # 不该被判成凭空换页（此前这类名字只能靠 PRD，PRD 没写就登记待澄清）。
+        try:
+            from core.ui import menu_tree
+            for name, path in menu_tree.paths(project):
+                parts.extend((name, path))
+        except Exception:                # noqa: BLE001  菜单树坏了不拦生成
+            pass
         return _norm(" ".join(parts))
 
     # ---------------------------------------------------------------- 判定

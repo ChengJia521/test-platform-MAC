@@ -27,6 +27,14 @@ from core.ui import recon_bsk as rb          # noqa: E402  复用 CLI 封装与�
 from core.ui import state_facts             # noqa: E402  safe_project 落盘规则
 
 _MENU_RE = re.compile(r'^(\s*)@e(\d+) menuitem "([^"]+)"')
+_GROUP_RE = re.compile(r'^(\s*)group "([^"]+)"')
+_BTN_RE = re.compile(r'^(\s*)@e\d+ button "([^"]+)"')
+
+# 直达页里这些是**操作按钮**不是功能分区，混进菜单树会把「查询/刷新」当页面名。
+# 只收通用交互词，不含任何业务名词。
+_NOISE = ("查询", "搜索", "重置", "刷新", "导出", "导入", "下载", "上传", "保存",
+          "提交", "删除", "新增", "编辑", "修改", "取消", "确定", "关闭", "返回",
+          "收起菜单", "全屏", "批量", "打印", "复制", "查看", "选择")
 
 
 def _menuitems(snapshot_text: str) -> list[tuple[int, str, str]]:
@@ -48,6 +56,56 @@ def _base_url(project: str, url_arg: str) -> str:
             return str((json.load(fh) or {}).get("base_url") or "")
     except Exception:                              # noqa: BLE001
         return ""
+
+
+def _page_groups(snapshot_text: str) -> list[str]:
+    """快照 → 页内**功能分区里的按钮名**（直达页的功能层）。
+
+    真机实测（2026-11-11）：直达页没有 side menu，也没有 role=tab——功能是
+    `group "追踪功能"` 这类分区里的按钮（轨迹追踪 / 定位追踪 / 按车牌号追踪）。
+    所以按无障碍树的结构取：group 行之后、缩进更深的 button 才是功能项；
+    纯操作按钮（查询/刷新/导出…）按通用交互词剔掉。
+    """
+    items: list[str] = []
+    group_indent = -1
+    for line in str(snapshot_text or "").splitlines():
+        g = _GROUP_RE.match(line.rstrip())
+        if g:
+            group_indent = len(g.group(1))
+            continue
+        if group_indent < 0:
+            continue
+        b = _BTN_RE.match(line.rstrip())
+        if not b:
+            continue
+        if len(b.group(1)) <= group_indent:      # 缩进回退 = 离开该分区
+            group_indent = -1
+            continue
+        name = b.group(2).strip()
+        if not name or len(name) > 16 or any(w == name for w in _NOISE):
+            continue
+        # 无障碍树里的未渲染占位与输入框提示不是功能名（真机实测：`v-if v-if`、
+        # `请选择追踪号`），留着会把「请选择…」写成页面名。
+        if "v-if" in name or name.startswith(("请选择", "请输入", "请填写")):
+            continue
+        if name not in items:
+            items.append(name)
+    return items[:16]
+
+
+def _page_tabs(sid: str, ref: str, ctx: str) -> list[str]:
+    """点开直达页，读它**页内功能分区**的名字（零 token，只解析无障碍快照）。
+
+    慢一点没关系：只对「顶部菜单没有子项」的那几个页做，且失败就返回空——
+    菜单树多一列是增益，采不到不影响侧栏部分。
+    """
+    try:
+        rb._run(["click", "--ref", ref, "--session", sid, "--context", ctx])
+        time.sleep(3.0)
+        rb._sync(sid)
+        return _page_groups(rb._run(["snapshot", "--session", sid]).stdout)
+    except Exception:                          # noqa: BLE001  采不到就空着
+        return []
 
 
 def main() -> int:
@@ -89,6 +147,7 @@ def main() -> int:
         top_names = {name for _i, _r, name in tops}
         tree: list[dict] = []
         seen: set[str] = set(top_names)
+        last_tabs: list[str] = []
         for _indent, ref, name in tops:
             items: list[str] = []
             for how in ("hover", "click"):
@@ -100,10 +159,18 @@ def main() -> int:
                 items = [nm for _i, _r, nm in sub if nm not in seen]
                 if items:
                     break
+            tabs: list[str] = []
+            if not items:                        # 直达页：采页内功能分区
+                tabs = _page_tabs(sid, ref, ctx)
+                if tabs and tabs == last_tabs:
+                    # 和上一页一样 = 点击没换页（真机实测：地图页点击无效），
+                    # 记成空，别把上一页的功能挂到这一页名下。
+                    tabs = []
+                last_tabs = tabs or last_tabs
             for nm in items:
                 seen.add(nm)
-            tree.append({"top": name, "items": items})
-            print("  %s (%d)" % (name, len(items)))
+            tree.append({"top": name, "items": items, "tabs": tabs})
+            print("  %s (子项 %d / 页内功能 %d)" % (name, len(items), len(tabs)))
         out = os.path.join("data", "kb", "selectors",
                            state_facts.safe_project(args.project),
                            "bsk_menu_tree.json")

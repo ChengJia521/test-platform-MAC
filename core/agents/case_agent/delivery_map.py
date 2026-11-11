@@ -124,11 +124,22 @@ def build_map(project: str, modules: list[str], prd_text: str = "",
         if item["page"] == m:
             # PRD 没给页面/Tab 名，但项目可能已经用真机答案登记过「这模块在哪页」。
             # 有登记就用真实入口，不再把 sheet 名冒充页面名、也不再重复追问产品。
+            # 除人工登记表外，再查真机菜单树（BSK/ego 采集的侧栏）：真机里有这页，
+            # 就有了出处，不该继续问产品要路径。
             known = _registered_page(project, m, prd)
+            source = ("项目页面登记表已确认所属页面（有出处）；页面层用该"
+                      "真实入口，页内 Tab/面板见模块名")
+            if not known:
+                try:
+                    from core.ui import menu_tree
+                    known = menu_tree.path_of(project, m)
+                    source = ("真机菜单树（页面侦察采集）已确认所属页面：页面层用"
+                              "侧栏路径，页内 Tab/面板见模块名")
+                except Exception:           # noqa: BLE001  菜单树坏了不拖垮交付
+                    known = ""
             if known:
                 item["page"] = known
-                item["source"] = ("项目页面登记表已确认所属页面（有出处）；页面层用该"
-                                  "真实入口，页内 Tab/面板见模块名")
+                item["source"] = source
                 confirmed = True
         cfg["modules"][m] = item
         cfg["无独立章节的模块"][m] = {

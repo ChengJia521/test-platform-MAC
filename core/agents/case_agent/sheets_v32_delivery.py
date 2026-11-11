@@ -158,19 +158,17 @@ def new_pending(pending: list[dict], question: str, ref: str) -> str:
     return tid
 
 
-def menu_tids(cases: list[dict], pending: list[dict]) -> dict[str, str]:
-    """页面菜单查不到出处的模块：逐模块登记 T-xx。"""
-    mods = sorted({str(c.get("模块") or "").strip() for c in cases
-                   if str(c.get("模块") or "").strip()
-                   and not str(c.get("页面菜单") or "").strip()})
-    out: dict[str, str] = {}
-    for m in mods:
-        out[m] = new_pending(
-            pending,
-            f"【待确认】模块「{m}」的页面名/侧栏菜单名在需求原文与页面侦察快照里"
-            "均查不到出处，请提供该功能在产品中的页面/Tab 路径",
-            f"页面菜单层级 · {m}")
-    return out
+def menu_tids(cases: list[dict], pending: list[dict],
+              project: str = "") -> dict[str, str]:
+    """页面菜单查不到出处的模块：先回填真机菜单树，回填不了才逐模块登记 T-xx。
+
+    菜单树是 BSK/ego 采集的真实侧栏（`data/kb/selectors/<项目>/*_menu_tree.json`）：
+    真机有这页就不该再问产品要路径。没采集过的项目行为与改造前一致（全登记）。
+    """
+    from core.ui import menu_tree
+    return menu_tree.pending_for_missing(
+        cases, project, pending,
+        lambda q, r: new_pending(pending, q, r))
 
 
 def _style(ws, cols: tuple[str, ...], widths: dict[str, int] | None = None) -> None:
