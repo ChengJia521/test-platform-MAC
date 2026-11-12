@@ -68,23 +68,25 @@ _POPUP_JS = r"""
 __all__ = ["collect", "merge_into"]
 
 
-def _ev(sid: str, expr: str, tries: int = 3):
+def _ev(sid: str, expr: str, tries: int = 3, pause: float = 0.4):
     """sync → evaluate，异步渲染打回 observation_changed 时重试。返回 (值, ctx)。
 
     值可能合法地为 `[]`（本页没有下拉），所以「非空」只当可以早点收工。
+    pause 只在**失败重试**之间退避——成功/确认空不再盲睡（此前成功也睡 0.8s，
+    每页 8 个下拉 × 每个 4-5 次 evaluate，白白烧掉 ~30s，是侦察慢的大头之一）。
     """
     val, ctx = None, ""
     for _ in range(tries):
         ctx, obs = rb._ids(rb._sync(sid))
         if not ctx:
-            time.sleep(1.0)
+            time.sleep(pause)
             continue
         got, _err = rb._evaluate(sid, expr, ctx, obs)
         if got is not None:
             val = got
             if got:
                 return got, ctx
-        time.sleep(0.8)
+        time.sleep(pause)
     return val, ctx
 
 
@@ -95,14 +97,14 @@ def _click(sid: str, sel: str) -> bool:
     for _ in range(3):
         ctx, _obs = rb._ids(rb._sync(sid))
         if not ctx:
-            time.sleep(0.8)
+            time.sleep(0.4)
             continue
         cp = rb._run(["click", "--selector", sel, "--session", sid,
                       "--context", ctx, "--json"])
         out = rb._json_of(cp)
         if cp.returncode == 0 and not out.get("error") and not out.get("code"):
             return True
-        time.sleep(0.7)
+        time.sleep(0.3)
     return False
 
 
@@ -131,7 +133,7 @@ def _read(sid: str, expected: str) -> list[str]:
     控件的。树形下拉/级联的弹层 id 与 `aria-controls` 常常对不上，靠这条把它们的
     取值捞回来；同时因为「只有一层开着」这个前提，不会读到别人的弹层。
     """
-    pops, _c = _ev(sid, "(%s)()" % _POPUP_JS, tries=2)
+    pops, _c = _ev(sid, "(%s)()" % _POPUP_JS, tries=3)
     pops = [p for p in (pops or []) if isinstance(p, dict)]
     for p in pops:
         ctl = str(p.get("ctl") or "")
@@ -150,20 +152,31 @@ def _read(sid: str, expected: str) -> list[str]:
     return ro.normalize(got or [])
 
 
-def collect(sid: str, max_fields: int = MAX_FIELDS) -> list[dict]:
-    """采本页下拉的候选值：[{seq, ph, options, ctl}]。只点开不选择，读完收起。"""
+def collect(sid: str, max_fields: int = MAX_FIELDS,
+            budget: float = 30.0) -> list[dict]:
+    """采本页下拉的候选值：[{seq, ph, options, ctl}]。只点开不选择，读完收起。
+
+    budget：本页墙钟预算（秒）。真机实测一页 8 个下拉全流程可拖到 ~195s
+    （每个字段 5-8s，点不动的字段整轮重试 ×3），把侦察拖成「半天」。到点即停，
+    返回已采到的——枚举是增量资产，采到 5 个也比拖死整轮强。
+    """
     conts, _ctx = _ev(sid, "(%s)(%s)" % (CONT_LIST_JS.strip(), _LIST_SEL))
     out: list[dict] = []
+    deadline = time.time() + budget
     for c in (conts or [])[:max_fields]:
+        if time.time() >= deadline:
+            break
         seq = int(c.get("dom_seq") or 0)
         expected = str(c.get("ctl") or "")
         vals: list[str] = []
         for _try in range(3):              # 点击偶发不生效（弹层残留/context 过期）
+            if time.time() >= deadline:
+                break
             _close(sid)
             if not _click(sid, '[data-bsk-cont="%d"]' % seq):
                 continue
             try:
-                time.sleep(0.6)            # 弹层渲染
+                time.sleep(1.0)            # 弹层动画 + 选项异步加载（实测 <0.5s 会读空）
                 vals = _read(sid, expected)
             except Exception:              # noqa: BLE001  单字段失败不拦采集
                 vals = []

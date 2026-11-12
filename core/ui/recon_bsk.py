@@ -1,17 +1,13 @@
-"""BSK（BrowserSkill）侦察后端：复用真实浏览器登录态做页面结构实采。
+"""BSK（BrowserSkill）侦察后端：借用户真实浏览器登录态做页面结构实采。
 
-定位（2026-11-11）：playwright 后端的**兜底通道**——登录态维护（会话过期 / SSO
-弹跳 / 重登限流）与自定义控件交互是 playwright 的两大死穴；BSK 跑在用户真实
-浏览器里，登录态永续有效，且 `evaluate` 能执行与 playwright **同一份**采集脚本
-（`recon_collect_js`），产出同一形状的映射表，下游零改动消费。
+playwright 的死穴（SSO 弹跳 / 重登限流 / 隔离窗口里 SPA 白屏）在这里都不存在：
+跑在用户真实浏览器里、登录态永续，`evaluate` 执行与 playwright 同一份采集脚本
+（`recon_collect_js`），产出同形状映射表，下游零改动消费。零 token（CLI 驱动，
+不调 LLM）；代价是依赖本机已登录的真实浏览器（CI / 无人值守不可用），只做后端之一。
 
-成本边界：BSK 由 CLI 驱动、不调 LLM，token 成本为零；但依赖「本机有已登录的
-真实浏览器 + 浏览器扩展」（CI / 无人值守场景不可用），所以只做后端之一。
-
-前置：bsk CLI（默认 `~/.local/bin/bsk`）+ daemon 常驻（宿主会回收子进程时须
-`BSK_AUTO_START=0` 由外部拉起 `bsk daemon start --foreground`）+ 扩展已连接。
-登录未完成时走 `request-help` 交还给人（验证码 / 改密这类只有人能做的环节），
-平台侧只等待与轮询，绝不代填凭据。
+前置：bsk CLI + daemon 常驻（宿主回收子进程时 `BSK_AUTO_START=0` 由外部拉起
+`daemon start --foreground`）+ 扩展已连接。登录未完成走 `request-help` 交还给人
+（验证码 / 改密这类只有人能做的环节），平台侧只等待轮询，绝不代填凭据。
 """
 
 from __future__ import annotations
@@ -27,8 +23,7 @@ from core.ui import bsk_lifecycle as lc
 from core.ui import recon_collect as rc
 from core.ui import selectors
 
-MAX_PAGES = 80          # 显式传入的路由要全采（此前 8 会把 20 条路截成 8 页；
-                        # 路由表法一次能拿到 50+ 条，40 也会截断）
+MAX_PAGES = 80          # 显式路由全采（旧值 8/40 会把 50+ 条路由表截断）
 NAV_TIMEOUT = "60s"
 LOGIN_WAIT_LOOPS = 36          # request-help 后最多等几分钟（每次 wait-ms 5s）
 _COLLECT_IIFE = "(%s)(null)" % rc.COLLECT_JS   # 可直接 evaluate 的成品脚本
@@ -60,11 +55,10 @@ def _bsk() -> str:
 
 
 def _run(args: list[str], timeout: int = 120) -> subprocess.CompletedProcess:
-    """跑一条 bsk 命令。env 显式带上 BSK_HOME/BSK_AUTO_START：宿主回收子进程时
-    每次调用都要带，不能依赖前一次的 shell 导出。"""
+    """跑一条 bsk 命令。env 每次显式带 BSK_HOME/BSK_AUTO_START（宿主回收子进程，
+    不能依赖前一次 shell 导出）。"""
     env = dict(os.environ)
     env.setdefault("BSK_HOME", os.path.join(os.path.expanduser("~"), ".bsk"))
-    env.setdefault("BSK_AUTO_START", "0")
     env["BSK_AUTO_START"] = "0"
     return subprocess.run([_bsk(), *args], env=env, timeout=timeout,
                           capture_output=True, encoding="utf-8", errors="replace")
@@ -80,8 +74,7 @@ def _json_of(cp: subprocess.CompletedProcess) -> dict:
 
 
 def _nav(sid: str, url: str) -> dict:
-    """导航。文档被 SPA 替换后旧上下文失效，所以每次导航前先 sync 拿新
-    context/observation 并显式带上；--json 拿结构化结果。"""
+    """导航。SPA 换文档后旧上下文失效，每次导航前先 sync 拿新 context/observation。"""
     synced = _sync(sid)
     ctx, obs = _ids(synced)
     args = ["navigate", url, "--session", sid, "--wait-until", "load",
@@ -117,8 +110,8 @@ def _evaluate(sid: str, expr: str, ctx: str, obs: str):
         return None, str(out["error"])[:160]
     for key in ("value", "result", "data"):
         val = out.get(key)
-        # dict 也要认：探针类脚本（读菜单/读容器）回的是 JSON 对象，早先只认
-        # list/int/str，对象直接被当成「无返回」吞掉，调用方只看到一句报错。
+        # dict 也要认：探针脚本（读菜单/容器）回 JSON 对象，早先只认 list/int/str
+        # 会被当「无返回」吞掉
         if isinstance(val, (list, dict, int, str)) and val != {}:
             return val, ""
     if isinstance(out.get("_raw"), list):
@@ -138,26 +131,27 @@ def _wait_login(sid: str, ctx: str, obs: str, what: str) -> bool:
           "请在弹出的浏览器窗口完成登录（%s），完成后我会继续采集" % what])
     for _ in range(LOGIN_WAIT_LOOPS):
         _run(["wait-ms", "5000", "--session", sid])
-        synced = _sync(sid)
-        ctx, obs = _ids(synced) or (ctx, obs)
+        ctx, obs = _ids(_sync(sid)) or (ctx, obs)
         if not ctx:
             continue
         n_pwd, _e = _evaluate(sid, _PWD_PROBE, ctx, obs)
-        if isinstance(n_pwd, int) and n_pwd == 0:
+        if n_pwd == 0:
             return True
     return False
 
 
-def _collect_page(sid: str, project: str, path: str, base: str) -> dict:
+def _collect_page(sid: str, project: str, path: str, base: str,
+                  dialogs: bool = False) -> dict:
     """导航 → 同步 → evaluate 采集脚本 → 建表 → 截图 → 落盘。失败只带 error。"""
     try:
-        return _collect_page_inner(sid, project, path, base)
+        return _collect_page_inner(sid, project, path, base, dialogs=dialogs)
     except Exception as e:                         # noqa: BLE001  单页异常不拦整轮
         return {"path": path, "url": base + path, "count": 0, "table": {},
                 "error": "采集异常：%s: %s" % (type(e).__name__, str(e)[:100])}
 
 
-def _collect_page_inner(sid: str, project: str, path: str, base: str) -> dict:
+def _collect_page_inner(sid: str, project: str, path: str, base: str,
+                        dialogs: bool = False) -> dict:
     nav = _nav(sid, base + path)
     if nav.get("error"):
         return {"path": path, "url": base + path, "count": 0, "table": {},
@@ -165,8 +159,7 @@ def _collect_page_inner(sid: str, project: str, path: str, base: str) -> dict:
     time.sleep(1.0)                                # SPA 首屏缓冲；其余靠重试环自适应
     raw = None; ctx = obs = eval_err = ""; reloaded = False
     for _ in range(6):                             # sync→evaluate，空/被拦才退避重试
-        synced = _sync(sid)
-        ctx, obs = _ids(synced)
+        ctx, obs = _ids(_sync(sid))
         if not ctx:
             if not reloaded:                       # 空标签自愈：重载一次再试
                 reloaded = True
@@ -190,9 +183,11 @@ def _collect_page_inner(sid: str, project: str, path: str, base: str) -> dict:
             n_opt = _ro.merge_into(table, got)
     except Exception:                              # noqa: BLE001
         n_opt = 0
-    # 正文快照 + 弹窗字段采集（证据闸只认 *.html；有触发按钮才开弹窗流程）
+    # 正文快照便宜（1 次 evaluate，进证据闸）；开弹窗（snapshot+step）重操作，
+    # dialogs=True 且页面有触发按钮才做，常规侦察只靠页面正文（~6s/页）
     from core.ui import recon_bsk_dialog as _dlg
-    n_dlg = _dlg.collect_extras(sid, project, path, may_dialog=_dlg.has_trigger(table))
+    n_dlg = _dlg.collect_extras(sid, project, path,
+                                may_dialog=dialogs and _dlg.has_trigger(table))
     shot, _html = selectors.artifacts(project, path, "")
     try:
         os.makedirs(os.path.dirname(shot), exist_ok=True)
@@ -209,7 +204,7 @@ def _collect_page_inner(sid: str, project: str, path: str, base: str) -> dict:
 
 
 def _renew(sid: str, base: str) -> str:
-    """换一个新会话并回到站内首页，返回新 session_id。"""
+    """换新会话并回站内首页，返回新 session_id。"""
     sid = lc.renew(_run, _json_of, sid)
     _nav(sid, base + "/")
     time.sleep(1.5)
@@ -218,12 +213,11 @@ def _renew(sid: str, base: str) -> str:
 
 def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
           headed: bool = False, force: bool = True, verbose: bool = False,
-          **_kw) -> dict:
+          dialogs: bool = False, **_kw) -> dict:
     """跑一次 BSK 侦察。签名与 recon.recon 对齐，多余参数收进 **_kw 忽略。
 
-    无缓存（登录态在用户浏览器里，重跑无成本），force 参数仅为签名兼容。
-    页面级自愈：单页失败且报的是浏览器侧错误 → 换新会话重试一次；另外每
-    `bsk_lifecycle.REFRESH_EVERY` 页主动换会话（原因见该模块注释）。
+    无缓存（登录态在用户浏览器里，重跑无成本）。单页浏览器侧错误 → 换会话重试；
+    每 REFRESH_EVERY 页主动换会话（见 bsk_lifecycle）。
     """
     started = time.time()
     probe = _run(["status"])
@@ -236,8 +230,8 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
     if not sid:
         return {"ok": False, "backend": "browser_skill",
                 "error": "会话启动失败"}
-    # ego 式：借用户的真实标签页（Agent Window 里 SPA 是白屏，见 bsk_lifecycle）。
-    # 借入移动窗口后让扩展重新挂帧，立刻导航会报 frame not responding（实测）。
+    # ego 式：借用户真实标签页（Agent Window 里 SPA 白屏）；借入后停 1s 等扩展
+    # 重新挂帧，立刻导航会报 frame not responding（实测）
     borrowed = lc.borrow_user_tab(_run, _json_of, sid, base)
     if borrowed[0]:
         time.sleep(1.0)
@@ -249,16 +243,25 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
         if nav.get("error"): return {"ok": False, "backend": "browser_skill", "login": "error",
                                      "error": "打不开被测地址：%s" % str(nav.get("error"))[:120]}
         time.sleep(2.0)
-        synced = _sync(sid)
-        ctx, obs = _ids(synced)
-        n_pwd, _e = _evaluate(sid, _PWD_PROBE, ctx, obs) if ctx else (1, "")
-        if isinstance(n_pwd, int) and n_pwd > 0:
-            if not _wait_login(sid, ctx, obs, url):
-                return {"ok": False, "backend": "browser_skill", "login": "failed",
-                        "error": "登录未完成（等待人工操作超时）"}
+        ctx = obs = ""
+        for _ in range(3):                     # SPA 刷新会吃掉观察：sync 重试
+            ctx, obs = _ids(_sync(sid))
+            if ctx:
+                break
+        # 登录误判闸：sync 拿不到上下文 ≠ 要登录（默认不等）；/register 等
+        # 公开页自带密码框也不等（看 pathname，零项目词）
+        n_pwd = here = ""
+        if ctx:
+            n_pwd, _e = _evaluate(sid, _PWD_PROBE, ctx, obs)
+            here, _e = _evaluate(sid, "location.pathname", ctx, obs)
+        _need = (str(n_pwd).isdigit() and int(n_pwd or 0) > 0
+                 and not re.search(r"register|signup|sign-up", str(here)))
+        if _need and not _wait_login(sid, ctx, obs, url):
+            return {"ok": False, "backend": "browser_skill", "login": "failed",
+                    "error": "登录未完成（等待人工操作超时）"}
         pages: list[dict] = []
         seen: set[str] = set()
-        queue = ["/"] + [p if str(p).startswith("/") else "/" + str(p) for p in (paths or [])]
+        queue = [p if str(p).startswith("/") else "/" + str(p) for p in (paths or ["/"])]
 
         def _swap() -> None:
             # 换会话：借的标签页先还原再借回（Agent Window 随会话一起关）
@@ -277,7 +280,7 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
             seen.add(path)
             if i and i % lc.REFRESH_EVERY == 0:       # 主动换会话，防累积性卡死
                 _swap()
-            got = _collect_page(sid, project, path, base)
+            got = _collect_page(sid, project, path, base, dialogs=dialogs)
             if got.get("error") and lc.is_dead(got["error"]):
                 _swap()                               # 换新会话重试一次
                 again = _collect_page(sid, project, path, base)

@@ -28,12 +28,14 @@ def main() -> int:
     ap.add_argument("--force", action="store_true", help="强制重跑（忽略缓存）")
     ap.add_argument("--url", default="", help="被测地址（playwright 后端用）")
     ap.add_argument("--paths", default="", help="逗号分隔的额外路径")
+    ap.add_argument("--dialogs", action="store_true",
+                    help="弹窗深采（snapshot+step 重操作，每页可达分钟级；默认只采页面正文，~6s/页）")
     a = ap.parse_args()
 
     from core.ui import recon_dispatch as rd
     paths = [p.strip() for p in a.paths.split(",") if p.strip()] or None
     res = rd.dispatch(project=a.project, backend=a.backend, force=a.force,
-                      url=a.url, paths=paths)
+                      url=a.url, paths=paths, dialogs=a.dialogs)
 
     print("backend   :", res.get("backend"))
     print("token_cost:", res.get("token_cost"))

@@ -1,9 +1,10 @@
 """拆分后的模块边界（2026-11-01）：行数红线、门面完整性、无循环 import。
 
-拆文件的目的是让单个文件回到 300 行以内，但如果拆完没人守，**下一次改动又会涨回去**
+拆文件的目的是让单个文件回到上限以内，但如果拆完没人守，**下一次改动又会涨回去**
 （graph.py 就是这么从 200 多涨到 408 的）。所以这里把三件事钉死：
 
-1. `core/agents/case_agent` 包内所有 .py 都要 ≤300 行；
+1. `core/agents/case_agent` 包内所有 .py 都要 ≤400 行（2026-11-12 由 300 放宽，
+   反「为压行而压行」；上限拦失控巨石，不逼人抠注释）；
 2. 老入口一个都不能少：`graph.run` / `graph.TOOLS` / `graph._record_usage` /
    `spec.write_workbook` 这些被单测、页面、脚本直接引用的符号必须还在；
 3. 三层拆分不能有循环依赖——每个子模块要能被单独 import。
@@ -21,10 +22,10 @@ import core.agents.case_agent.graph_run as graph_run
 import core.agents.case_agent.spec as spec
 
 PKG = pathlib.Path(__file__).resolve().parents[1] / "core" / "agents" / "case_agent"
-MAX_LINES = 300
+MAX_LINES = 400
 
 
-def test_every_file_in_case_agent_within_300_lines():
+def test_every_file_in_case_agent_within_max_lines():
     over = []
     for f in sorted(PKG.glob("*.py")):
         n = len(f.read_text(encoding="utf-8").splitlines())
