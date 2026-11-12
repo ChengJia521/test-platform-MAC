@@ -16,8 +16,17 @@ def apply(cases: list[dict], project: str,
     - 预期具体化：只在原句尾部追加有出处的判据；追加后仍不可判定的不落地。
     - 控件名出处：只查**操作入口名**，查不到就标缺口并登记，不删用例。
     """
-    from core.generator import control_ground, expect_ground
+    from core.generator import control_ground, data_recovery, expect_ground, expect_vague
 
     cases, gstat = expect_ground.ground(cases or [], project)
+    # 空话预期（「页面元素正常」这类没有可核对对象）→ 澄清清单；不改用例内容、
+    # 不动步骤↔预期对应，只把「哪几句判不了」如实登记出来。
+    v_items, vstat = expect_vague.scan(cases)
+    # 写类用例补「数据恢复」备注：验证完要还原，不留脏数据（不改步骤/预期）。
+    cases, rstat = data_recovery.apply(cases)
     cases, items, cstat = control_ground.scan(cases, project, requirement)
-    return cases, items, [expect_ground.summary(gstat), control_ground.notice(cstat)]
+    items = list(v_items) + list(items)
+    return cases, items, [expect_ground.summary(gstat),
+                          expect_vague.summary(vstat),
+                          data_recovery.summary(rstat),
+                          control_ground.notice(cstat)]

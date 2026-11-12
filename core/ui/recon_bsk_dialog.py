@@ -24,12 +24,16 @@ import re
 import time
 
 # 正文 + 可见弹窗，一次 evaluate 全拿回：{page: outerHTML, dlg: [可见弹窗 HTML]}
-# 宽高阈值滤掉消息条/空容器。
+# 宽高阈值滤掉消息条/空容器；**只留最外层**——同一个弹窗在 DOM 里是 4 层嵌套
+# （u-overlay-modal → role=dialog → u-dialog → u-dialog__body，实测），全留下会把
+# 一份弹窗算成 4 份、把真变体挤掉。判据=「没有祖先也在匹配集里」。
 _EXTRAS_JS = ("JSON.stringify((()=>{const ds=[...document.querySelectorAll("
-              "'.el-dialog,.ant-modal,[role=dialog],[class*=modal],[class*=dialog]')];"
+              "'.el-dialog,.ant-modal,[role=dialog],[class*=modal],[class*=dialog]')]"
+              ".filter(d=>{const r=d.getBoundingClientRect();"
+              "return r.width>80&&r.height>60;});"
+              "const top=ds.filter(d=>!ds.some(o=>o!==d&&o.contains(d)));"
               "return {page:document.documentElement.outerHTML,"
-              "dlg:ds.filter(d=>{const r=d.getBoundingClientRect();"
-              "return r.width>80&&r.height>60;}).map(d=>d.outerHTML)};})())")
+              "dlg:top.map(d=>d.outerHTML)};})())")
 # 弹窗触发按钮的通用动作词（与 playwright 链路 _capture_dialogs 同一套）
 _TRIGGER_RE = re.compile(r"新增|新建|添加|编辑|修改")
 _TRIGGER_WORDS = ("新增", "新建", "添加", "编辑", "修改")
@@ -47,46 +51,49 @@ _DLG_SCOPE = "[role=dialog]"
 # 一个选项都取不到 —— 弹窗变体只落 1 份。
 _SEL_SEL = ("%s [role=combobox], [role=dialog] .u-select__wrapper,"
             " .el-dialog .el-select, .el-dialog .el-select__wrapper" % _DLG_SCOPE)
+# 作用域必须是**当前可见**的那个弹窗：页面上常驻多个隐藏弹窗（实测 10 个
+# role=dialog），取第一个会落到没下拉的隐藏框里，白跑一趟（返回 no-trigger）。
+_DLG_PICK = ("const vis=e=>{const r=e.getBoundingClientRect();"
+             "return !!e.getClientRects().length&&r.width>60&&r.height>40;};"
+             "const dlg=[...document.querySelectorAll('[role=dialog]')]"
+             ".filter(vis).pop()||document;")
 _OPEN_SEL_JS = (
-    "(()=>{const d=document.querySelector('[role=dialog]')||document;"
-    "const w=d.querySelector('.u-select__wrapper,.el-select__wrapper,"
+    "(()=>{%s"
+    "const w=dlg.querySelector('.u-select__wrapper,.el-select__wrapper,"
     ".ant-select-selector,[role=combobox]');"
     "if(!w)return 'no-trigger';"
     "for(const t of ['mousedown','mouseup','click'])"
-    "w.dispatchEvent(new MouseEvent(t,{bubbles:true}));return 'ok';})()")
-# 选项只在**可见的弹层容器**里找：全页找会把左侧导航的 dropdown 项也算进来，
-# 点一下就换页（实测 2 页跑成 6.5 分钟、还丢了弹窗快照）。
-_OPT_BOX_JS = (
-    "const box=[...document.querySelectorAll('.u-select-dropdown,.el-select-dropdown,"
-    ".ant-select-dropdown,[role=listbox],[class*=\"select-dropdown\"]')]"
-    ".filter(e=>{const r=e.getBoundingClientRect();"
-    "return !!e.getClientRects().length&&r.width>2&&r.height>2;}).pop();")
-_RADIO_N_JS = ("(()=>{const g=document.querySelector('[role=dialog] [role=radiogroup]');"
-               "return g?g.querySelectorAll('input[type=radio]').length:0;})()")
-_RADIO_CHECKED_JS = ("(()=>{const g=document.querySelector('[role=dialog] [role=radiogroup]');"
-                     "if(!g)return -1;return [...g.querySelectorAll('input[type=radio]')]"
-                     ".findIndex(r=>r.checked);})()")
-_CLICK_RADIO_JS = ("((k)=>{const g=document.querySelector('[role=dialog] [role=radiogroup]');"
-                   "if(!g)return 'no-group';"
-                   "const r=[...g.querySelectorAll('input[type=radio]')][k];"
-                   "if(!r)return 'no-radio';(r.closest('label')||r).click();return 'ok';})(%d)")
-_OPTS_JS = ("JSON.stringify((()=>{%s if(!box)return [];"
-            "return [...box.querySelectorAll('[role=option],li,[class*=\"item\"]')]"
+    "w.dispatchEvent(new MouseEvent(t,{bubbles:true}));return 'ok';})()" % _DLG_PICK)
+# 选项只认**三个组件库的具体条目类名 + ARIA option**（不再用「dropdown 里的 item」
+# 这种泛匹配）：泛匹配会把左侧导航的下拉项也算进来，点一下就换页（实测 2 页跑成
+# 6.5 分钟、还丢弹窗快照）。这几类类名本身只出现在选择器弹层里。
+_OPT_SEL = (".u-select-dropdown__item,.el-select-dropdown__item,"
+            ".ant-select-dropdown-menu-item,[role=option]")
+_OPTS_JS = ("JSON.stringify([...document.querySelectorAll('%s')]"
             ".filter(el=>{const r=el.getBoundingClientRect();"
             "return !!el.getClientRects().length&&r.width>2&&r.height>2;})"
             ".map(el=>String(el.innerText||'').trim())"
-            ".filter(t=>t&&t.length<=20).slice(0,6);})())" % _OPT_BOX_JS)
+            ".filter(t=>t&&t.length<=20).slice(0,6))" % _OPT_SEL)
 _CLICK_OPT_JS = ("((k)=>{const vis=el=>{const r=el.getBoundingClientRect();"
                  "return !!el.getClientRects().length&&r.width>2&&r.height>2;};"
-                 "%s if(!box)return 'no-box';"
-                 "const items=[...box.querySelectorAll('[role=option],li,[class*=\"item\"]')]"
-                 ".filter(vis);"
+                 "const items=[...document.querySelectorAll('%s')].filter(vis);"
                  "const el=items[k];if(!el)return 'no-option';"
                  "for (const t of ['mousedown','mouseup','click'])"
                  "el.dispatchEvent(new MouseEvent(t,{bubbles:true}));"
-                 "return 'ok';})(%%d)" % _OPT_BOX_JS)
-
-
+                 "return 'ok';})(%%d)" % _OPT_SEL)
+_RADIO_N_JS = ("(()=>{%s"
+               "const g=dlg.querySelector('[role=radiogroup]');"
+               "return g?g.querySelectorAll('input[type=radio]').length:0;})()" % _DLG_PICK)
+_RADIO_CHECKED_JS = ("(()=>{%s"
+                     "const g=dlg.querySelector('[role=radiogroup]');"
+                     "if(!g)return -1;return [...g.querySelectorAll('input[type=radio]')]"
+                     ".findIndex(r=>r.checked);})()" % _DLG_PICK)
+_CLICK_RADIO_JS = ("((k)=>{%s"
+                   "const g=dlg.querySelector('[role=radiogroup]');"
+                   "if(!g)return 'no-group';"
+                   "const r=[...g.querySelectorAll('input[type=radio]')][k];"
+                   "if(!r)return 'no-radio';(r.closest('label')||r).click();return 'ok';})(%%d)"
+                   % _DLG_PICK)
 def _trusted_click(sid: str, sel: str) -> bool:
     """daemon 可信点击（context 每次现取）。选不到元素返回 False。"""
     from core.ui import recon_bsk as B
@@ -237,8 +244,13 @@ def _fp(html: str) -> str:
     labs = re.findall(r'form-item__label[^>]*>(.*?)</label>', html, re.S)
     text = "|".join(re.sub(r"<[^>]+>", "", x).strip() for x in labs)
     vals = re.findall(r'value="([^"]{0,24})"', html)
-    return "%s#%d#%d#%s" % (text, html.count("<input"), html.count("is-checked"),
-                            "|".join(vals[:8]))
+    # 选中项的**文本**也要进指纹：u-ui 这类选择器把选中值放在 span 里，不写进
+    # value 属性 —— 只比 value 会把「换了选项」判成没变（实测 3 个取值被合成 1 份）。
+    picked = re.findall(r'class="[^"]*(?:selected|checked|chosen)[^"]*"[^>]*>'
+                        r'([^<]{1,24})<', html)
+    picked = [p.strip() for p in picked if p.strip()]
+    return "%s#%d#%d#%s#%s" % (text, html.count("<input"), html.count("is-checked"),
+                               "|".join(vals[:6]), "|".join(picked[:6]))
 
 
 def _grab(sid: str, seen: set) -> list[str]:
@@ -354,4 +366,11 @@ def collect_extras(sid: str, project: str, path: str,
             B._run(["reload", "--session", sid], timeout=60)   # 关弹窗复原页面
         except Exception:                       # noqa: BLE001
             pass
+    # ③ 页签 / 分页补采：只在切过去那一刻才渲染的面板与第 2 页数据，不采就永远
+    #    查无此词。只点只读不提交，失败静默（补采不拖垮主扫描）。
+    try:
+        from core.ui import recon_bsk_views as _vw
+        _vw.sweep(sid, kb, fname)
+    except Exception:                           # noqa: BLE001
+        pass
     return saved
