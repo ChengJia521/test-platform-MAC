@@ -272,9 +272,9 @@ def _run_batches(jid: str, chunks: list[str], project: str, kind: str,
                                   # 双文档模式下基线正文压根不在 chunks 里，拿切片当
                                   # 「出处」会把基线里的真实内容判成臆造（2026-11-03）。
                                   "requirement": fact_source or "\n".join(chunks)})
-        # 分批分片保留，不逐批删除：大批次跑批时逐文件删除会累计触发
-        # 平台批量删除保护（实测 49 批挂在确认上，整个生成进程停摆）。
-        # 分片本身是可追溯的中间稿，保留比删掉更有用。
+        # 逐批 os.remove 会触发平台批量删除保护（实测 49 批挂起），改走归档。
+        from core.agents.case_agent import batch_archive
+        batch_archive.archive(files[:-1])
     return {"cases": cases, "count": len(cases), "quality": quality,
             "end_reason": "error" if errors == total else end_reason,
             "timings": timings, "llm_elapsed": llm_elapsed, "file": path,

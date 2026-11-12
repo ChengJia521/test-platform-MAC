@@ -24,10 +24,11 @@ from __future__ import annotations
 import logging
 import time
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, SystemMessage
 from langgraph.graph import END, StateGraph
 from langgraph.prebuilt import ToolNode
 
+from core.agents.case_agent import empty_retry as er
 from core.agents.case_agent import fallback_flow
 from core.agents.case_agent import tools as agent_tools
 from core.agents.case_agent.graph_util import (_dump, _error_kind,  # noqa: F401
@@ -204,16 +205,9 @@ def _model_node(state: CaseState, max_iterations: int) -> dict:
             f"返回当前草稿 {len(state.get('draft_cases') or [])} 条")
         updates["end_reason"] = "max_iterations"
     elif not calls:
-        empty = not (state.get("draft_cases") or [])
-        if empty and iteration < max_iterations:
-            # 空产出不许结束：模型判断「可以结束」但一条用例都没落库时，
-            # 回填一条消息让它继续读章节并调 write_cases（Agent 执行循环里
-            # 「消息回填 → 继续」那一环）。轮次上限仍由 max_iterations 兜底，
-            # 不会死循环；零业务词，对所有项目一致。
-            updates["messages"].append(HumanMessage(content=(
-                "上一轮没有产出任何用例（草稿为空）。请继续读取需求章节，"
-                "并调用 write_cases 落库本批检查点；若确实没有可写的检查点，"
-                "仍需调用 write_cases 返回空结果并说明原因，不要直接结束。")))
+        if er.should_retry(state, max_iterations):
+            # 空产出不许结束：回填继续指令，让模型再读章节并落库。
+            updates["messages"].append(er.retry_message())
             updates["log"].append(
                 f"[{iteration}] 空产出，回填继续指令（{iteration}/{max_iterations}）")
         else:
@@ -251,13 +245,9 @@ def _route(state: CaseState, max_iterations: int) -> str:
     last = messages[-1] if messages else None
     wants_tools = isinstance(last, AIMessage) and bool(
         getattr(last, "tool_calls", None))
-    it = int(state.get("iteration", 0))
-    if wants_tools and it < max_iterations:
+    if wants_tools and int(state.get("iteration", 0)) < max_iterations:
         return "tools"
-    # 模型没要工具、也没产出用例：不能就这么结束（换模型后实测整批空转）。
-    # 回到 model 节点带回填消息再试一轮，轮次上限兜底。
-    if (not wants_tools and it < max_iterations
-            and not (state.get("draft_cases") or [])):
+    if er.should_retry(state, max_iterations):
         return "retry"
     return END
 
