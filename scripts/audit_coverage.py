@@ -105,7 +105,10 @@ def render(project: str, src: str, rows: list[dict], stat: dict, gaps: list) -> 
         total = d["items"]
         lines.append("| %s %s | %d | %d/%d | %d |"
                      % (code, name, d["on"], total - d["miss"], total, d["miss"]))
-    lines += ["", "## 二、模块 × 维度打勾表", "", cm.block(rows), ""]
+    table = cm.block(rows).split("\n")
+    if table and table[0].startswith("## "):      # block() 自带标题，报告里会重复
+        table = table[2:]
+    lines += ["", "## 二、模块 × 维度打勾表", ""] + table + [""]
     if gaps:
         lines += ["## 三、缺口清单（按缺项数降序）", ""]
         for mod, code, miss in gaps:
