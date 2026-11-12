@@ -60,11 +60,14 @@ def stamp(acts: list[tuple], seq: int = 0) -> tuple[list[tuple], list[str]]:
     tag = "%s%s%02d" % (STAMP_PREFIX, _now_stamp(), seq % 100)
     out: list[tuple] = []
     marks: list[str] = []
-    for kind, a, b in acts:
+    for act in acts:
+        # 动作是 (kind, 控件, 值, 步骤序号)；序号要原样带走，执行层靠它做
+        # 「步骤 i 做完立刻验第 i 条预期」
+        kind, a, b = act[0], act[1], act[2]
         if kind == "fill" and b and guard.match(b) and tag not in b:
             b = "%s-%s" % (b, tag)
             marks.append(b)
-        out.append((kind, a, b))
+        out.append(tuple(act[:2]) + (b,) + tuple(act[3:]))
     return out, marks
 
 

@@ -30,7 +30,12 @@ from core.ui.assertion_tokens import split_expect
 
 __all__ = ["triage", "run", "WRITE_HINT"]
 
-# 写类动作：v1 一律不跑（跑完要还原数据，留给下一版做 teardown）
+# 需要独立会话的用例：当前会话带着登录态，跑「未登录直接访问」永远看不到跳转，
+# 会得到一条必假失败（实测「未登录直接访问反馈列表」判 FAIL）。这类不是用例错，
+# 是执行环境缺一个干净会话——判需人工，等人配好再跑。
+_NOAUTH = re.compile(r"未登录|未登陆|登出|退出登录|会话过期|登录态失效|跳转登录")
+
+# 写类动作：默认不跑（跑完要还原数据）；开 --write 才跑，且必走 teardown
 WRITE_HINT = re.compile(r"保存|提交|新增|新建|创建|导入|上传|删除|移除|启用|停用|禁用|绑定|发布|审核|审批")
 
 _FILL = re.compile(r"[「『]([^」』]{1,20})[」』]\s*(?:输入框|文本框|搜索框)\s*"
@@ -89,14 +94,14 @@ def triage(cases: list[dict], project: str, allow_write: bool = False) -> list[d
         asserts = _asserts(case.get("预期结果"))
         acts = []
         bad = ""
-        for s in steps:
+        for si, s in enumerate(steps):
             m = _FILL.search(s)
             if m:
-                acts.append(("fill", m.group(1), m.group(2)))
+                acts.append(("fill", m.group(1), m.group(2), si))
                 continue
             m = _CLICK.search(s)
             if m:
-                acts.append(("click", m.group(1) or m.group(2), ""))
+                acts.append(("click", m.group(1) or m.group(2), "", si))
                 continue
             if _OPEN.search(s):
                 continue                      # 打开页面由用例的页面菜单统一处理
@@ -109,6 +114,9 @@ def triage(cases: list[dict], project: str, allow_write: bool = False) -> list[d
             state, reason = "需人工", "预期里有翻不成断言的句子"
         elif bad:
             state, reason = "需人工", "步骤解析不出动作：%s" % bad
+        elif _NOAUTH.search("".join(str(case.get(k) or "") for k in
+                                    ("用例标题", "测试步骤", "预期结果"))):
+            state, reason = "需人工", "需未登录/独立会话（当前会话带登录态）"
         else:
             # 写类判据看标题+步骤：「保存后被转义」这类写操作标题写了、步骤未必写
             is_write = bool(WRITE_HINT.search("".join(
@@ -170,43 +178,113 @@ _FIELD_VAL_JS = ("(()=>{const q=[...document.querySelectorAll('input,textarea')]
                  "return hit?String(hit.value):'__no__';})()")
 
 
+# 按钮同义词：用例写的是需求稿的叫法，真机常换一个（实测「点击【查询】」而真机
+# 按钮叫「搜索」，整批用例卡在第一步）。这不是猜业务——全是通用交互动词，
+# 换任何项目都成立。命中别名时**必须回写说明**，让评审看到「用例文案与真机不符」，
+# 而不是悄悄点过去了当没事。
+_ALIAS = (
+    ("查询", "搜索", "检索", "查找", "筛选"),
+    ("新增", "新建", "添加", "创建"),
+    ("保存", "提交", "确定", "确认"),
+    ("删除", "移除"),
+    ("修改", "编辑", "更新"),
+    ("导出", "下载"),
+    ("重置", "清空", "恢复默认"),
+    ("详情", "查看", "查看详情"),
+    ("关闭", "取消", "返回"),
+)
+
+
+def alias_of(text: str) -> list[str]:
+    """同义词表里除自己以外的候选（按表内顺序）。"""
+    for group in _ALIAS:
+        if text in group:
+            return [w for w in group if w != text]
+    return []
+
+
+def _click_any(sid: str, text: str) -> tuple[bool, str]:
+    """点按钮，失败时按同义词兜底。返回 (是否点到, 实际点到的文案)。"""
+    if _ev(sid, _CLICK_TEXT_JS % json.dumps(text, ensure_ascii=False)) == "ok":
+        return True, text
+    for alt in alias_of(text):
+        if _ev(sid, _CLICK_TEXT_JS % json.dumps(alt, ensure_ascii=False)) == "ok":
+            return True, alt
+    return False, ""
+
+
 def _ev(sid: str, js: str):
     from core.ui import recon_bsk_dialog as D
     return D._retry_eval(sid, js, rounds=3)
 
 
+def _check_one(sid: str, assert_: tuple) -> tuple[str, str]:
+    """验一条预期，返回 ('' | FAIL | 需人工, 说明)。"""
+    kind, a, b = assert_
+    if kind == "text":
+        ok = _ev(sid, _HAS_TEXT_JS % json.dumps(a, ensure_ascii=False))
+        if ok is not True:
+            return "FAIL", "页面上没有「%s」" % a[:30]
+    elif kind == "url":
+        here = _ev(sid, "location.href")
+        if not isinstance(here, str) or a not in here:
+            return "FAIL", "URL 不含 %s（实际 %s）" % (a, str(here)[:40])
+    else:
+        got = _ev(sid, _FIELD_VAL_JS % json.dumps(a, ensure_ascii=False))
+        if str(got) == "__no__":
+            return "需人工", "控件「%s」定位不到（无法取值）" % a
+        if str(got) != str(b):
+            return "FAIL", "「%s」取值 %r≠%r" % (a, str(got)[:20], str(b)[:20])
+    return "", ""
+
+
 def _run_one(sid: str, item: dict, base: str) -> tuple[str, str]:
-    """跑一条，返回 (PASS/FAIL, 说明)。"""
+    """跑一条，返回 (PASS/FAIL/需人工/环境问题, 说明)。
+
+    **步骤与预期交错执行**：预期第 i 句只在第 i 步做完后立刻验。以前是全部
+    步骤跑完再统一验断言——「查询区输入框默认为空」这种预期，等填完值再验永远
+    FAIL（实测把正常用例判成失败），而且步骤与预期本来就该一一对应。
+    """
     from core.ui import recon_bsk as B
     nav = B._nav(sid, base + item["route"])
     if nav.get("error"):
         return "环境问题", "打不开 %s：%s" % (item["route"], str(nav["error"])[:60])
     time.sleep(1.2)
-    for kind, a, b in item["acts"]:
+    notes: list[str] = []
+    asserts = list(enumerate(item["asserts"]))
+    # 页面打开 = 第 0 步已完成：对应「进入页面就能成立」的预期（如「输入框默认为空」）
+    # 必须在任何动作之前先验，否则等填完值再验，正常用例会被判成失败。
+    first = item["acts"][0][3] if item["acts"] else 0
+    while asserts and asserts[0][0] < first:
+        _, one = asserts.pop(0)
+        state, why = _check_one(sid, one)
+        if state:
+            return state, why
+    for act in item["acts"]:
+        kind, a, b, si = act
         if kind == "fill":
             got = _ev(sid, "%s(%s,%s)" % (_SET_JS, json.dumps(a, ensure_ascii=False),
                                           json.dumps(b, ensure_ascii=False)))
             if got != "ok":
                 return "需人工", "控件「%s」定位不到" % a
         else:
-            got = _ev(sid, _CLICK_TEXT_JS % json.dumps(a, ensure_ascii=False))
-            if got != "ok":
+            hit, used = _click_any(sid, a)
+            if not hit:
                 return "需人工", "按钮/入口「%s」找不到" % a
+            if used != a:
+                notes.append("用例写「%s」，真机为「%s」" % (a, used))
             time.sleep(0.8)
-    for kind, a, b in item["asserts"]:
-        if kind == "text":
-            ok = _ev(sid, _HAS_TEXT_JS % json.dumps(a, ensure_ascii=False))
-            if ok is not True:
-                return "FAIL", "页面上没有「%s」" % a[:30]
-        elif kind == "url":
-            here = _ev(sid, "location.href")
-            if not isinstance(here, str) or a not in here:
-                return "FAIL", "URL 不含 %s（实际 %s）" % (a, str(here)[:40])
-        else:
-            got = _ev(sid, _FIELD_VAL_JS % json.dumps(a, ensure_ascii=False))
-            if str(got) != str(b):
-                return "FAIL", "「%s」取值 %r≠%r" % (a, str(got)[:20], str(b)[:20])
-    return "PASS", ""
+        # 该步对应的预期（含前面没等到步骤的）现在可以验了
+        while asserts and asserts[0][0] <= si:
+            _, one = asserts.pop(0)
+            state, why = _check_one(sid, one)
+            if state:
+                return state, ("；".join(notes) + "；" if notes else "") + why
+    for _, one in asserts:                    # 剩下的预期（步骤比预期少时兜底）
+        state, why = _check_one(sid, one)
+        if state:
+            return state, ("；".join(notes) + "；" if notes else "") + why
+    return "PASS", "；".join(notes)
 
 
 def run(items: list[dict], project: str, base: str, limit: int = 20,

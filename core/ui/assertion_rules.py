@@ -182,7 +182,10 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
     # ③.0 动态复制文案 / 测试数据守卫 / 控件状态：确认框与 Toast 复制文案、录入
     #     的合成值、复选框/下拉/页签状态都是可断言目标，不因静态查无此词落 TODO。
     from core.ui import assertion_rules_dynamic as _dyn
-    hit = _dyn.dynamic_branch(src) or state_branch(src, step)
+    # 结构句优先于测试数据守卫：「「追踪号」输入框取值为「GJSQ99999999」」里
+    # 引号内确实是合成数据，但这是**控件取值**不是正文文案——守卫先跑会把
+    # 它翻成 to_contain_text(值)，输入框里的值根本不在 innerText 里，必假失败。
+    hit = state_branch(src, step) or _dyn.dynamic_branch(src)
     if hit:
         return hit
     # 否定期望的真值必须取「不展示」**之后**的内容：取到前半句的字段名，
@@ -250,7 +253,15 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
                     f"「{toks[0]}」页面查无此词但有字段别名 → 断任一叫法可见"
                     f"（{' / '.join(al)}）")
     if toks:
-        tok = toks[0]
+        # 取**最长**的那个字面量：一句话里常同时出现列名与值
+        #（「「页面名称」列的取值为「运踪授权管理」」），取第一个会断成列名本身
+        # ——对同一张表恒真，等于没断（实测这类假断言 30+ 句）。
+        tok = max(toks, key=len)
+        # 一位数（「列表「张三」记录仍为 1 条」）断「正文包含 1」在页面上恒真，
+        # 评审一眼就看出没判据。没有任何可断对象时老实留 TODO，不产假断言。
+        if len(tok) < 2 and tok.isdigit():
+            return ("# TODO: 需人工补断言（真值只有一位数，断「正文包含该数字」无判别力；"
+                    "应改断具体字段取值、条数或记录状态）", "todo", "短数字不可断正文")
         # 隐藏类句（「…字段隐藏」「不显示「X」」）：断「出现该词」正好与句子相反，
         # 是必假失败。要在弹窗容器内断不可见，容器范围得人工确认 → 老实留 TODO。
         # 2026-11-12 实测：C 稿 18 句被断成正向出现（评审一眼毙）。
