@@ -68,7 +68,8 @@ def prepare_pending(cases: list[dict], meta: dict,
     if str((meta or {}).get("id_style") or "") != "v32":
         return {}
     mts = _dv.menu_tids(cases, pending,
-                        str((meta or {}).get("project") or ""))
+                        str((meta or {}).get("project") or ""),
+                        str((meta or {}).get("product") or ""))
     req = str((meta or {}).get("requirement") or "")
     for code, name, kws in _MATRIX_DIMS:
         if _hit(req, kws) and not [c for c in cases if _hit(_blob(c), kws)]:

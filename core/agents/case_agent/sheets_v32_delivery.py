@@ -159,8 +159,8 @@ def new_pending(pending: list[dict], question: str, ref: str) -> str:
 
 
 def menu_tids(cases: list[dict], pending: list[dict],
-              project: str = "") -> dict[str, str]:
-    """页面菜单查不到出处的模块：先回填真机菜单树，回填不了才逐模块登记 T-xx。
+              project: str = "", product: str = "") -> dict[str, str]:
+    """页面菜单查不到出处的模块：先清洗脏值、回填真机菜单树，再登记 T-xx。
 
     菜单树是 BSK/ego 采集的真实侧栏（`data/kb/selectors/<项目>/*_menu_tree.json`）：
     真机有这页就不该再问产品要路径。没采集过的项目行为与改造前一致（全登记）。
@@ -168,7 +168,7 @@ def menu_tids(cases: list[dict], pending: list[dict],
     from core.ui import menu_tree
     return menu_tree.pending_for_missing(
         cases, project, pending,
-        lambda q, r: new_pending(pending, q, r))
+        lambda q, r: new_pending(pending, q, r), product)
 
 
 def _style(ws, cols: tuple[str, ...], widths: dict[str, int] | None = None) -> None:
