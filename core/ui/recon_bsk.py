@@ -74,19 +74,32 @@ def _json_of(cp: subprocess.CompletedProcess) -> dict:
 
 
 def _nav(sid: str, url: str) -> dict:
-    """导航。SPA 换文档后旧上下文失效，每次导航前先 sync 拿新 context/observation。"""
-    synced = _sync(sid)
-    ctx, obs = _ids(synced)
-    args = ["navigate", url, "--session", sid, "--wait-until", "load",
-            "--timeout", NAV_TIMEOUT, "--json"]
-    if ctx:
-        args += ["--context", ctx]
-    if obs:
-        args += ["--observation", obs]
-    out = _json_of(_run(args))
-    if out.get("code") or out.get("error"):
-        return {"error": str(out.get("message") or out.get("error"))[:200]}
-    return out
+    """导航。SPA 换文档后旧上下文失效，每次导航前先 sync 拿新 context/observation。
+
+    页面持续自刷新（轮询/websocket 的监控页实测）时严格观察几乎必然过期，
+    报 "The strict observation changed before this action" / permission_denied。
+    对策：`--wait-until commit`（不等 load，窗口更窄）+ 内层快重试 3 次，
+    实测第 2 次即成功。重试放在这里、不在调用方，所有导航点一起受益。
+    """
+    err = ""
+    for _ in range(3):
+        synced = _sync(sid)
+        ctx, obs = _ids(synced)
+        args = ["navigate", url, "--session", sid, "--wait-until", "load",
+                "--timeout", NAV_TIMEOUT, "--json"]
+        tid = lc.own_tab(sid)                  # 自开标签页：显式指定，避免打到空白活动标签
+        if tid:
+            args += ["--tab-id", tid]
+        if ctx:
+            args += ["--context", ctx]
+        if obs:
+            args += ["--observation", obs]
+        out = _json_of(_run(args))
+        if not (out.get("code") or out.get("error")):
+            return out
+        err = str(out.get("message") or out.get("error") or out.get("code"))[:200]
+        time.sleep(0.2)
+    return {"error": err}
 
 
 def _sync(sid: str) -> dict:
@@ -140,18 +153,36 @@ def _wait_login(sid: str, ctx: str, obs: str, what: str) -> bool:
     return False
 
 
+def _carry_options(project: str, path: str, table: dict) -> int:
+    """沿用上一轮已采的下拉枚举（默认不重采时的兜底，见调用处注释）。"""
+    try:
+        from core.ui import selector_map as sm
+        prev = sm.entries_of(sm.read_json(sm.map_file(project, path)))
+    except Exception:                              # noqa: BLE001
+        return 0
+    n = 0
+    for k, v in (table or {}).items():
+        old = prev.get(k) or {}
+        opts = list(old.get("options") or [])
+        if opts and not v.get("options"):
+            v["options"] = opts
+            n += len(opts)
+    return n
+
+
 def _collect_page(sid: str, project: str, path: str, base: str,
-                  dialogs: bool = False) -> dict:
+                  dialogs: bool = False, options: bool = False) -> dict:
     """导航 → 同步 → evaluate 采集脚本 → 建表 → 截图 → 落盘。失败只带 error。"""
     try:
-        return _collect_page_inner(sid, project, path, base, dialogs=dialogs)
+        return _collect_page_inner(sid, project, path, base, dialogs=dialogs,
+                                   options=options)
     except Exception as e:                         # noqa: BLE001  单页异常不拦整轮
         return {"path": path, "url": base + path, "count": 0, "table": {},
                 "error": "采集异常：%s: %s" % (type(e).__name__, str(e)[:100])}
 
 
 def _collect_page_inner(sid: str, project: str, path: str, base: str,
-                        dialogs: bool = False) -> dict:
+                        dialogs: bool = False, options: bool = False) -> dict:
     nav = _nav(sid, base + path)
     if nav.get("error"):
         return {"path": path, "url": base + path, "count": 0, "table": {},
@@ -159,39 +190,50 @@ def _collect_page_inner(sid: str, project: str, path: str, base: str,
     time.sleep(1.0)                                # SPA 首屏缓冲；其余靠重试环自适应
     raw = None; ctx = obs = eval_err = ""; reloaded = False
     best: list | None = None
-    for _ in range(6):                             # sync→evaluate，空/被拦才退避重试
+    prev_len = -1
+    t_start = time.time()
+    for _ in range(8):                             # sync→evaluate，空/被拦才退避重试
         ctx, obs = _ids(_sync(sid))
         if not ctx:
             if not reloaded:                       # 空标签自愈：重载一次再试
                 reloaded = True
                 _run(["reload", "--session", sid], timeout=60)
-            time.sleep(1.0)
+            time.sleep(0.5)
             continue
         got, eval_err = _evaluate(sid, _COLLECT_IIFE, ctx, obs)
-        # SPA 渲染是渐进的：过早的快照可能只有 1-2 个骨架元素（实测把 46 条的
-        # 页面采成 1 条）。<5 条当未挂载继续等；全程留最大的一份兜底。
+        # SPA 渐进渲染：过早的快照只有骨架（实测 46 条的页面采成 1 条）。判据=
+        # 条数与前一次一致（稳定）且 ≥5；虚拟滚动列表条数一直在变，用 5s 采样
+        # 上限兜住，取最大的一份，绝不无限等。
         if isinstance(got, list):
             if best is None or len(got) > len(best):
                 best = got
-            if len(got) >= 5:
+            if len(got) >= 5 and len(got) == prev_len:
                 raw = got
                 break
-        time.sleep(1.0)                            # 异步列表还在刷：退避后重试
+            prev_len = len(got)
+        if best and time.time() - t_start > 5.0:
+            break
+        time.sleep(0.5)                            # 异步列表还在刷：退避后重试
     if raw is None and best:
         raw = best                                 # 页面确实元素少：用最大那份
     if not isinstance(raw, list) or not raw:
         return {"path": path, "url": base + path, "count": 0, "table": {},
                 "error": "采集脚本无返回：%s" % (eval_err or "页面持续变化")[:120]}
     table, dropped, total = rc.build_table(_StubPage(), raw, project=project)
-    # 下拉枚举（playwright 链路有 recon_options，BSK 侧此前没有；失败只记 notes 不拦页）
+    # 下拉枚举：逐字段点开下拉是本链路最重的动作（实测单页 30-195s，占整页
+    # 耗时 80%）。枚举值几乎不随发布变化，所以默认不重采，直接沿用上一轮的
+    # 结果（--options 显式重采）。这样常规侦察回到 ~8s/页。
     n_opt = 0
-    try:
-        from core.ui import recon_bsk_options as _ro
-        got = _ro.collect(sid)
-        if got:
-            n_opt = _ro.merge_into(table, got)
-    except Exception:                              # noqa: BLE001
-        n_opt = 0
+    if options:
+        try:
+            from core.ui import recon_bsk_options as _ro
+            got = _ro.collect(sid)
+            if got:
+                n_opt = _ro.merge_into(table, got)
+        except Exception:                          # noqa: BLE001
+            n_opt = 0
+    else:
+        n_opt = _carry_options(project, path, table)
     # 正文快照便宜（1 次 evaluate，进证据闸）；开弹窗（snapshot+step）重操作，
     # dialogs=True 且页面有触发按钮才做，常规侦察只靠页面正文（~6s/页）
     from core.ui import recon_bsk_dialog as _dlg
@@ -222,7 +264,7 @@ def _renew(sid: str, base: str) -> str:
 
 def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
           headed: bool = False, force: bool = True, verbose: bool = False,
-          dialogs: bool = False, **_kw) -> dict:
+          dialogs: bool = False, options: bool = False, **_kw) -> dict:
     """跑一次 BSK 侦察。签名与 recon.recon 对齐，多余参数收进 **_kw 忽略。
 
     无缓存（登录态在用户浏览器里，重跑无成本）。单页浏览器侧错误 → 换会话重试；
@@ -239,19 +281,25 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
     if not sid:
         return {"ok": False, "backend": "browser_skill",
                 "error": "会话启动失败"}
-    # ego 式：借用户真实标签页（Agent Window 里 SPA 白屏）；借入后停 1s 等扩展
-    # 重新挂帧，立刻导航会报 frame not responding（实测）
+    # 准备标签页：同站点用户标签借用，没有就自己开（见 bsk_lifecycle）。
     borrowed = lc.borrow_user_tab(_run, _json_of, sid, base)
+    for _ in range(5):                     # 等扩展挂上帧（新开/借入都要等）
+        if _ids(_sync(sid))[0]:
+            break
+        time.sleep(1.5)
     if borrowed[0]:
-        time.sleep(1.0)
+        time.sleep(0.5)
     try:
-        for _ in range(3):                     # strict observation 会被 SPA 刷新抢走→重试
-            nav = _nav(sid, url)
-            if not nav.get("error"):
-                break
+        nav: dict = {}
+        if borrowed[0]:                    # 借的标签页停在别的页面 → 导航过去
+            for _ in range(3):             # strict observation 会被 SPA 刷新抢走→重试
+                nav = _nav(sid, url)
+                if not nav.get("error"):
+                    break
         if nav.get("error"): return {"ok": False, "backend": "browser_skill", "login": "error",
                                      "error": "打不开被测地址：%s" % str(nav.get("error"))[:120]}
-        time.sleep(2.0)
+        time.sleep(1.5)                    # 自开标签页已在 base，跳过首次导航（实测
+                                           # 新标签立刻 navigate 会报 no observable document）
         ctx = obs = ""
         for _ in range(3):                     # SPA 刷新会吃掉观察：sync 重试
             ctx, obs = _ids(_sync(sid))
@@ -289,7 +337,8 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
             seen.add(path)
             if i and i % lc.REFRESH_EVERY == 0:       # 主动换会话，防累积性卡死
                 _swap()
-            got = _collect_page(sid, project, path, base, dialogs=dialogs)
+            got = _collect_page(sid, project, path, base, dialogs=dialogs,
+                                options=options)
             if got.get("error") and lc.is_dead(got["error"]):
                 _swap()                               # 换新会话重试一次
                 again = _collect_page(sid, project, path, base)

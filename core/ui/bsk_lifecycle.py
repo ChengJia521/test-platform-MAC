@@ -21,7 +21,17 @@ DEAD_HINTS = ("not responding", "timed out", "timeout", "target closed",
 REFRESH_EVERY = 8          # 每采这么多页换一个新会话，别等它垮
 
 __all__ = ["DEAD_HINTS", "REFRESH_EVERY", "is_dead", "new_session",
-           "stop_session", "renew", "borrow_user_tab", "restore_tab"]
+           "stop_session", "renew", "borrow_user_tab", "restore_tab", "own_tab"]
+
+# sid -> 自己开的 tab id。navigate 不带 --tab-id 时打"活动标签"，新窗口里可能
+# 还是初始空白页（报 No observable document in this tab）——显式指定自己的 tab
+# 才是确定行为（2026-11-12 实测）。
+_OWN_TAB: dict[str, str] = {}
+
+
+def own_tab(sid: str) -> str:
+    """本会话自己开的标签页 id；借用用户标签页时为空（沿用默认行为）。"""
+    return _OWN_TAB.get(sid, "")
 
 
 def is_dead(err: str) -> bool:
@@ -39,6 +49,7 @@ def new_session(run, json_of) -> str:
 def stop_session(run, sid: str) -> None:
     if not sid:
         return
+    _OWN_TAB.pop(sid, None)
     try:
         run(["session", "stop", sid], timeout=30)
     except Exception:                          # noqa: BLE001  关不掉也不该拦主流程
@@ -52,43 +63,40 @@ def renew(run, json_of, sid: str) -> str:
 
 
 def borrow_user_tab(run, json_of, sid: str, base: str) -> tuple[str, str]:
-    """借一个用户真实标签页进来（ego 式：真实浏览器上下文里 SPA 才能挂载）。
+    """在 Agent Window 自己开一个标签页（**不借用户的标签页**）。
 
-    为什么必须借：Agent Window 是隔离窗口，SPA 在里面是白屏（2026-11-12 实测：
-    同一页面 Agent Window 里 DOM 仅 ~20 个骨架元素，借用户标签页后 ~1800 个
-    完整挂载）。优先借**已打开被测站点**的标签；没有就借一个非活动的用户标签，
-    不打断用户当前操作。借不到（没有用户标签页 / 用户拒绝了浏览器里的确认）
-    返回 ("", "")，调用方退回 Agent Window + 人工登录等待流程。
+    为什么不借（2026-11-12 实测教训）：
+    ① 借页要在浏览器里点确认，违反「别老让我点允许」；
+    ② 借来的标签页扩展帧挂接经常是坏态，evaluate/navigate 报
+       "frame is not responding" / "No observable document"；
+    ③ 找不到同站点标签时会退而借别人的页面（飞书/文档），导航走人页面，纯出错。
+    自己开：Agent Window 与用户窗口同浏览器 profile、**共享登录态**，实测同一
+    SPA 页面 2344 个元素完整挂载（此前"白屏 20 元素"是空标签没给 URL）。
+
+    返回值：恒为 ("", "")（自己开的，会话结束随窗口关闭，无需归还）。
     """
-    try:
-        cp = run(["tab", "list", "--session", sid, "--json"], timeout=60)
-        users = [t for t in (json_of(cp).get("tabs") or [])
-                 if str(t.get("scope") or "") == "user"]
-        if not users:
+    try:                                       # 自己在 Agent Window 开一个
+        cp = run(["tab", "create", "--session", sid, "--url", base, "--json"],
+                 timeout=90)
+        if cp.returncode == 0:
+            mine = str(json_of(cp).get("tab_id") or "")
+            if mine:
+                _OWN_TAB[sid] = mine           # navigate/evaluate 显式带上它
+            # 会话里可能还留着初始空白标签页（默认动作打"活动标签"，空白页会报
+            # "No observable document in this tab"）——只留自己开的这一个。
+            try:
+                lst = run(["tab", "list", "--session", sid, "--json"], timeout=60)
+                for t in (json_of(lst).get("tabs") or []):
+                    tid = str(t.get("tab_id") or "")
+                    if tid and tid != mine and str(t.get("scope") or "") != "user":
+                        run(["tab", "close", "--session", sid, tid], timeout=60)
+            except Exception:                  # noqa: BLE001
+                pass
+            time.sleep(2.0)
             return "", ""
-        m = re.match(r"^[a-zA-Z][\w+.-]*://([^/]+)", str(base or ""))
-        host = m.group(1) if m else ""
-        pick = (next((t for t in users
-                      if host and host in str(t.get("url") or "")), None)
-                or next((t for t in users if not t.get("active")), None)
-                or users[0])
-        tid = str(pick.get("tab_id") or "")
-        if not tid:
-            return "", ""
-        cp = run(["tab", "borrow", "--session", sid, tid, "--json"], timeout=90)
-        if cp.returncode != 0:
-            return "", ""
-        # 借入后扩展的帧挂接常处于坏态（后续 evaluate 全报 "frame is not
-        # responding"，实测页面看着正常但扩展注入不了）；reload 一次即恢复。
-        # 失败不拦——有的帧本来就是好的。
-        try:
-            run(["reload", "--session", sid], timeout=60)
-            time.sleep(2.0)                    # SPA 重挂 + 扩展重新注入
-        except Exception:                      # noqa: BLE001
-            pass
-        return tid, str(pick.get("url") or "")
-    except Exception:                          # noqa: BLE001  借不到就走原流程
-        return "", ""
+    except Exception:                          # noqa: BLE001
+        pass
+    return "", ""
 
 
 def restore_tab(run, sid: str, tab_id: str, original_url: str) -> None:

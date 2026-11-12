@@ -30,12 +30,14 @@ def main() -> int:
     ap.add_argument("--paths", default="", help="逗号分隔的额外路径")
     ap.add_argument("--dialogs", action="store_true",
                     help="弹窗深采（snapshot+step 重操作，每页可达分钟级；默认只采页面正文，~6s/页）")
+    ap.add_argument("--options", action="store_true",
+                    help="重采下拉枚举（逐字段点开下拉，单页 30-195s；默认沿用上一轮结果）")
     a = ap.parse_args()
 
     from core.ui import recon_dispatch as rd
     paths = [p.strip() for p in a.paths.split(",") if p.strip()] or None
     res = rd.dispatch(project=a.project, backend=a.backend, force=a.force,
-                      url=a.url, paths=paths, dialogs=a.dialogs)
+                      url=a.url, paths=paths, dialogs=a.dialogs, options=a.options)
 
     print("backend   :", res.get("backend"))
     print("token_cost:", res.get("token_cost"))
