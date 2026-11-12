@@ -188,6 +188,10 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     from core.agents.case_agent import delivery_clarify as dcl
     clarify_ev, _ = dcl.clean(cases, project, prd_text)
     evidence += clarify_ev
+    # 2d) 事实落地：预期具体化（只加有出处的判据）+ 控件名出处校验（登记不删）
+    from core.generator import ground_steps
+    cases, ghost_items, ground_ev = ground_steps.apply(cases, project, prd_text)
+    evidence += ground_ev
 
     # 终局脱敏：前置四要素/补丁注入的环境口径可能在首道脱敏之后才写进正文
     # （env_note 自带内网地址时实测漏 126 处），所有注入完成后必须再过一遍
@@ -197,7 +201,7 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     placeholders = [c for c in cases
                     if "以实测为准" in str(c.get("备注") or "")
                     or fixes.has_open_prompt(str(c.get("预期结果") or ""))]
-    extra: list[dict] = list(field_items)
+    extra: list[dict] = list(field_items) + list(ghost_items)
     if placeholders:
         extra.append({"question": PROMPT_QUESTION,
                       "ref": "、".join(str(c.get("用例编号") or "")

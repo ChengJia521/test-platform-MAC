@@ -77,8 +77,19 @@ def main() -> int:
     if args.from_plan or args.units or args.list_chapters or args.chapters:
         chapters = chapter_scope.load_chapters(args.project)
         if not chapters:
+            from core.generator import input_gaps
+            gaps = input_gaps.scan(args.project)
+            if args.dry_run:
+                # 薄输入是常态，不是错误：dry-run 只做体检，缺什么列什么，退出 0
+                print(f"[gen] 项目「{args.project}」缺需求原文，dry-run 按薄输入处理：")
+                for g in gaps:
+                    print(f"  - {g}")
+                print("[gen] 补齐后重跑；也可用 --prd <整份需求> 直接走整份生成。")
+                return 0
             print(f"[gen] 项目「{args.project}」没有已解析章节：请先在 web 端上传需求，"
                   f"或改用 --prd 走整份生成。")
+            for g in gaps:
+                print(f"  - {g}")
             return 2
         if args.list_chapters:
             print(f"[gen] 项目「{args.project}」已解析 {len(chapters)} 章：")
