@@ -2,13 +2,13 @@
 """生成计划：跑之前先算清「覆盖哪些功能、缺什么、要花多少块」。
 
     # 看计划（不调模型、不烧额度）
-    python scripts/plan_generation.py 冷链物流综合平台
+    python scripts/plan_generation.py <项目名>
 
     # 计划落盘（可交付评审，也可给下游按单元跑）
-    python scripts/plan_generation.py 冷链物流综合平台 --json plan.json
+    python scripts/plan_generation.py <项目名> --json plan.json
 
     # 只导出某个单元要用的章节号（直接喂 gen_cases --chapters）
-    python scripts/plan_generation.py 冷链物流综合平台 --unit 用户管理
+    python scripts/plan_generation.py <项目名> --unit <功能单元>
 
 为什么要有这个入口（2026-11-11 对照 ego+V3.2 稿）：覆盖不全是「章节没勾到」
 造成的，靠「发现漏了再重跑」补，每补一次都要重烧一遍额度。计划把这件事前移：
