@@ -158,6 +158,7 @@ def _collect_page_inner(sid: str, project: str, path: str, base: str,
                 "error": "打不开：%s" % str(nav.get("error"))[:120]}
     time.sleep(1.0)                                # SPA 首屏缓冲；其余靠重试环自适应
     raw = None; ctx = obs = eval_err = ""; reloaded = False
+    best: list | None = None
     for _ in range(6):                             # sync→evaluate，空/被拦才退避重试
         ctx, obs = _ids(_sync(sid))
         if not ctx:
@@ -166,10 +167,18 @@ def _collect_page_inner(sid: str, project: str, path: str, base: str,
                 _run(["reload", "--session", sid], timeout=60)
             time.sleep(1.0)
             continue
-        raw, eval_err = _evaluate(sid, _COLLECT_IIFE, ctx, obs)
-        if isinstance(raw, list) and raw:
-            break                                  # 采到即走，不等「页面完全稳定」
+        got, eval_err = _evaluate(sid, _COLLECT_IIFE, ctx, obs)
+        # SPA 渲染是渐进的：过早的快照可能只有 1-2 个骨架元素（实测把 46 条的
+        # 页面采成 1 条）。<5 条当未挂载继续等；全程留最大的一份兜底。
+        if isinstance(got, list):
+            if best is None or len(got) > len(best):
+                best = got
+            if len(got) >= 5:
+                raw = got
+                break
         time.sleep(1.0)                            # 异步列表还在刷：退避后重试
+    if raw is None and best:
+        raw = best                                 # 页面确实元素少：用最大那份
     if not isinstance(raw, list) or not raw:
         return {"path": path, "url": base + path, "count": 0, "table": {},
                 "error": "采集脚本无返回：%s" % (eval_err or "页面持续变化")[:120]}

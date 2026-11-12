@@ -34,6 +34,37 @@ _EXTRAS_JS = ("JSON.stringify((()=>{const ds=[...document.querySelectorAll("
 _TRIGGER_RE = re.compile(r"新增|新建|添加|编辑|修改")
 _TRIGGER_WORDS = ("新增", "新建", "添加", "编辑", "修改")
 
+# 条件弹窗变体扫掠（通用模式：管理后台弹窗几乎都有「类型」联动字段，切换类型
+# 才渲染出别的字段）。切弹窗内第一个下拉逐选项重采，**不点保存**，Escape 复原
+# ——全程无脏数据。el-select 靠 mousedown 开启（click 派发无效，实测），所以
+# 开下拉走 daemon 可信点击；选项条目响应 click，用 JS 派发即可。
+_SEL_SEL = ".el-dialog .el-select, .el-dialog [role=combobox]"
+_OPTS_JS = ("JSON.stringify([...document.querySelectorAll("
+            "'.el-select-dropdown__item,[role=option]')]"
+            ".filter(el=>{const r=el.getBoundingClientRect();return r.width>2&&r.height>2;})"
+            ".map(el=>String(el.innerText||'').trim())"
+            ".filter(t=>t&&t.length<=20).slice(0,6))")
+_CLICK_OPT_JS = ("((k)=>{const vis=el=>{const r=el.getBoundingClientRect();"
+                 "return r.width>2&&r.height>2;};"
+                 "const items=[...document.querySelectorAll("
+                 "'.el-select-dropdown__item,[role=option]')].filter(vis);"
+                 "const el=items[k];if(!el)return 'no-option';"
+                 "for (const t of ['mousedown','mouseup','click'])"
+                 "el.dispatchEvent(new MouseEvent(t,{bubbles:true}));"
+                 "return 'ok';})(%d)")
+
+
+def _trusted_click(sid: str, sel: str) -> bool:
+    """daemon 可信点击（context 每次现取）。选不到元素返回 False。"""
+    from core.ui import recon_bsk as B
+    ctx, _obs = B._ids(B._sync(sid))
+    if not ctx:
+        return False
+    cp = B._run(["click", "--selector", sel, "--session", sid,
+                 "--context", ctx, "--json"])
+    out = B._json_of(cp)
+    return cp.returncode == 0 and not out.get("error") and not out.get("code")
+
 
 def has_trigger(table: dict) -> bool:
     """采集到的元素表里有没有弹窗触发按钮（没有就整段跳过，省一轮往返）。"""
@@ -77,27 +108,38 @@ def _save_dialog(kb: str, fname: str, idx: int, text: str) -> int:
         return 0
 
 
+def _wait_trigger_ref(sid: str, tried: set) -> str:
+    """轮询快照直到出现没点过的触发按钮 ref（SPA 挂载完才有按钮，取太早是空树）。
+
+    最多 ~10s；超时回空串由调用方收尾。这是「等元素出现」而不是盲睡。
+    """
+    from core.ui import recon_bsk as B
+    for _ in range(5):
+        synced = B._sync(sid)
+        ctx, obs = B._ids(synced)
+        if ctx:
+            cp = B._run(["snapshot", "--session", sid, "--context", ctx,
+                         "--observation", obs, "--json"], timeout=120)
+            text = str(B._json_of(cp).get("text") or "")
+            for m in re.finditer(r'@(e\d+)\s+(?:button|menuitem|link)\s+"([^"]*)"', text):
+                if m.group(1) not in tried and _TRIGGER_RE.search(m.group(2)):
+                    return m.group(1)
+        time.sleep(2.0)
+    return ""
+
+
 def _open_dialogs(sid: str) -> list[str]:
     """全自动开弹窗：snapshot 找触发按钮 ref → step 点击 → 只读采 outerHTML。"""
     from core.ui import recon_bsk as B
     htmls: list[str] = []
     tried: set[str] = set()
     for _round in range(3):                     # 一页最多开 3 个不同触发按钮
-        synced = B._sync(sid)
-        ctx, obs = B._ids(synced)
-        if not ctx:
-            break
-        cp = B._run(["snapshot", "--session", sid, "--context", ctx,
-                     "--observation", obs, "--json"], timeout=120)
-        text = str(B._json_of(cp).get("text") or "")
-        ref = ""
-        for m in re.finditer(r'@(e\d+)\s+(?:button|menuitem|link)\s+"([^"]*)"', text):
-            if m.group(1) not in tried and _TRIGGER_RE.search(m.group(2)):
-                ref = m.group(1)
-                break
+        ref = _wait_trigger_ref(sid, tried)
         if not ref:
             break
         tried.add(ref)
+        synced = B._sync(sid)
+        ctx, obs = B._ids(synced)
         args = ["step", "--session", sid, "--action", "click",
                 "--params", json.dumps({"ref": "@" + ref}),
                 "--until-visible", ".el-dialog", "--json"]
@@ -110,6 +152,7 @@ def _open_dialogs(sid: str) -> list[str]:
         got = _dlg_of(probe)
         if got:
             htmls.extend(got)
+            htmls.extend(_sweep_variants(sid))  # 弹窗还开着 → 现在扫条件变体
         esc = B._run(["step", "--session", sid, "--action", "press",
                       "--params", json.dumps({"key": "Escape"}), "--json"],
                      timeout=60)
@@ -129,6 +172,38 @@ def _dlg_of(extras) -> list[str]:
     if isinstance(extras, dict):
         return [h for h in (extras.get("dlg") or []) if h]
     return []
+
+
+def _sweep_variants(sid: str) -> list[str]:
+    """切弹窗内第一个下拉的选项，每个变体重采一份弹窗 HTML（≤3 份，不保存）。
+
+    零业务词：只认「弹窗里第一个 select 形控件 + 可见 option」这个跨框架形态。
+    切换只改未提交的表单状态，Escape/reload 复原，页面无脏数据。
+    """
+    if not _trusted_click(sid, _SEL_SEL):
+        return []
+    time.sleep(0.8)                             # 下拉弹层动画
+    opts = _retry_eval(sid, _OPTS_JS)
+    try:
+        opts = json.loads(opts) if isinstance(opts, str) else (opts or [])
+    except Exception:                           # noqa: BLE001
+        opts = []
+    out: list[str] = []
+    seen: set[str] = set()
+    for k in range(min(len(opts or []), 3)):
+        clicked = _retry_eval(sid, _CLICK_OPT_JS % k)
+        if not (isinstance(clicked, str) and clicked == "ok"):
+            continue
+        time.sleep(0.8)                         # 条件字段 v-if 渲染
+        probe = _retry_eval(sid, _EXTRAS_JS, rounds=3)
+        for h in _dlg_of(probe):
+            if h not in seen:
+                seen.add(h)
+                out.append(h)
+        # 重开下拉准备切下一个选项
+        _trusted_click(sid, _SEL_SEL)
+        time.sleep(0.6)
+    return out
 
 
 def collect_extras(sid: str, project: str, path: str,
@@ -155,6 +230,7 @@ def collect_extras(sid: str, project: str, path: str,
         except OSError:
             pass
     # ② 弹窗：页面里已开的直接采；没有且有触发按钮才走全自动 snapshot→ref→step
+    #    （变体扫掠在 _open_dialogs 内、弹窗未关时做——关了就切不了类型下拉）
     htmls = _dlg_of(extras)
     if not htmls and may_dialog:
         htmls = _open_dialogs(sid)

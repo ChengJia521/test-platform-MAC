@@ -78,6 +78,14 @@ def borrow_user_tab(run, json_of, sid: str, base: str) -> tuple[str, str]:
         cp = run(["tab", "borrow", "--session", sid, tid, "--json"], timeout=90)
         if cp.returncode != 0:
             return "", ""
+        # 借入后扩展的帧挂接常处于坏态（后续 evaluate 全报 "frame is not
+        # responding"，实测页面看着正常但扩展注入不了）；reload 一次即恢复。
+        # 失败不拦——有的帧本来就是好的。
+        try:
+            run(["reload", "--session", sid], timeout=60)
+            time.sleep(2.0)                    # SPA 重挂 + 扩展重新注入
+        except Exception:                      # noqa: BLE001
+            pass
         return tid, str(pick.get("url") or "")
     except Exception:                          # noqa: BLE001  借不到就走原流程
         return "", ""
