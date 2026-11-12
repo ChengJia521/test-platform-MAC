@@ -41,6 +41,12 @@ def _track_canvas(src: str):
     return _TRACK_ASSERT
 
 
+def _tip_literal(src: str) -> str:
+    """提示关键词后紧邻的引号字面量（tokens 对带标点的 Toast 文案会抽空）。"""
+    m = re.search(r"(?:提示|报错)[^「『]{0,6}[「『]([^」』]{2,40})[」』]", src)
+    return m.group(1).strip() if m else ""
+
+
 def weak_branch(src: str, toks: list[str], neg: bool,
                 step: str = "") -> tuple[str, str, str] | None:
     """弱断言/数据依赖类规则，命中返回 (断言, 类别, 说明)，未命中返回 None。"""
@@ -87,6 +93,14 @@ def weak_branch(src: str, toks: list[str], neg: bool,
                     "weak", "「过渡提示」是过程态（页面无此文案）→ 弱断言：等批量查询结果反馈")
         return ('expect(page.locator("body")).to_contain_text("总里程", timeout=180000)',
                 "weak", "「过渡提示」是过程态（页面无此文案）→ 弱断言：结果区出轨迹统计")
+    # 「提示「X」」但 tokens 抽空（Toast 文案常带标点被 tokens 拒收）：从句子
+    # 直接取提示字面量，走同一条降级通道，不落无字面量 TODO。
+    if not toks and not neg and _TIP_RE.search(src) and not _TIP_EXCLUDE.search(src):
+        from core.ui import page_evidence as _ev
+        tok = _tip_literal(src)
+        if tok and _ev.check(tok) == "miss":
+            return ("_expect_error_region(page)", "weak",
+                    f"提示类文案「{tok}」页面查无此词 → 断结构：错误提示区域可见")
     if not (toks and not neg):
         # 例外：「N条轨迹」分支不依赖字面量抽取（渲染类预期常常没有引号段），
         # 与拆分前主链的守卫范围逐字一致，不能收窄。
@@ -105,6 +119,16 @@ def weak_branch(src: str, toks: list[str], neg: bool,
     hit = _track_canvas(src)
     if hit:
         return hit
+    # 「提示「X」」类：真值是「出现了错误反馈」，不是那句文档措辞。有证据就断文案
+    # （精确、能抓文案回归）；无证据说明页面根本没这么写 → 断结构（错误区域可见）。
+    # 只认「有快照但查无此词」（miss）：没侦察的项目（none）不动，免得不自信地降级。
+    # 排在「展示 X 片段」规则之前：提示句常带「显示」字样，被 view 规则抢走会落
+    # 「查无此词」TODO，降级断言才是它该有的归宿（2026-11-12 实测 7 条）。
+    if _TIP_RE.search(src) and not _TIP_EXCLUDE.search(src):
+        from core.ui import page_evidence as _ev
+        if _ev.check(toks[0]) == "miss":
+            return ("_expect_error_region(page)", "weak",
+                    f"提示类文案「{toks[0]}」页面查无此词 → 断结构：错误提示区域可见")
     # 「展示/显示 X」而 X 在页面查无此词：X 是需求文档的说法（「最新定位数据」），
     # 页面用的是别的词。断 X 必假失败，又不能就这么丢掉——取 X 里**页面真有的片段**
     # 来断（弱断言，注明是片段），一个片段都取不到才留 TODO。绝不臆造页面文案。
@@ -119,12 +143,4 @@ def weak_branch(src: str, toks: list[str], neg: bool,
                         f"「{toks[0]}」页面查无此词 → 弱断言：断页面实有片段「{frag}」")
             return (f"# TODO: 需人工补断言（「{toks[0]}」页面查无此词，也无可用片段）",
                     "todo", "文案无页面证据且取不到片段")
-    # 「提示「X」」类：真值是「出现了错误反馈」，不是那句文档措辞。有证据就断文案
-    # （精确、能抓文案回归）；无证据说明页面根本没这么写 → 断结构（错误区域可见）。
-    # 只认「有快照但查无此词」（miss）：没侦察的项目（none）不动，免得不自信地降级。
-    if _TIP_RE.search(src) and not _TIP_EXCLUDE.search(src):
-        from core.ui import page_evidence as _ev
-        if _ev.check(toks[0]) == "miss":
-            return ("_expect_error_region(page)", "weak",
-                    f"提示类文案「{toks[0]}」页面查无此词 → 断结构：错误提示区域可见")
     return None

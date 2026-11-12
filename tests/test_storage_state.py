@@ -96,7 +96,10 @@ def test_env_aliases_for_credentials():
 def test_recon_reuses_and_saves_storage(monkeypatch, tmp_path):
     """侦察：有登录态就直接带进 context；登录成功后落盘（登录 0 次的前提）。"""
     import core.ui.recon as recon
+    import core.ui.recon_env as recon_env
     src = open(recon.__file__, encoding="utf-8").read()
     assert "storage_state=" in src and "os.path.isfile(storage)" in src
     assert "ctx.storage_state(path=storage)" in src
-    assert "STORAGE_HELPERS" in src            # ns 里要 exec 登录态块
+    # 登录命名空间在 recon_env（2026-11-12 拆分）：ns 里要 exec 登录态块
+    env_src = open(recon_env.__file__, encoding="utf-8").read()
+    assert "STORAGE_HELPERS" in env_src

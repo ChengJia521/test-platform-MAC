@@ -193,26 +193,35 @@ def normalize_path(value: str, product: str = "") -> str:
 
 
 def render_path(product: str, page: str, module: str) -> str:
-    """拼交付稿「页面菜单」列的三级路径，相邻重复段只保留一次。
+    """拼交付稿「页面菜单」/「评审表.名称」列的三级路径（恰好 `> ` 两段）。
 
-    PRD 没给页面名时上层会拿模块名顶替页面，直接拼就是「X > 模块 > 模块」
-    （真机实测：240 条稿里 100+ 条），评审看着像页面与功能同名。
+    前两级（产品、页面）按分隔符解析可含层级；**第三级（模块名 / 用例标题）按
+    原子处理**——用例标题里常出现「http(s): > 开头」「××标识 > ××号 > ××
+    颜色」这类描述性文本，其中的「>」不是页面层级分隔符，必须压平成全角斜杠
+    「／」（不在 _SEP_RE 里，不会被二次拆分），否则拼出来会变成 4~5 级，触发
+    V3.2 交付稿「恰好三级」硬校验失败。
+
+    PRD 没给页面名时上层拿模块名顶替页面，直接拼就是「X > 模块 > 模块」
+    （真机实测：240 条稿里 100+ 条），评审看着像页面与功能同名；末级重复补齐
+    （菜单名均真实，不是编造）对齐 V3.2 的三级格式约定。
     """
-    segs: list[str] = []
-    for part in (product, page, module):
-        for raw in _SEP_RE.split(str(part or "")):
-            seg = raw.strip()
-            if seg and (not segs or segs[-1] != seg):
-                segs.append(seg)
-    for k in range(len(segs) // 2, 0, -1):     # 「A > B > A > B」→「A > B」
-        if segs[:k] == segs[k:2 * k]:
-            segs = segs[:k]
-            break
-    uniq: list[str] = []                        # 同段出现两次只留第一次（页面层不会重名）
-    for seg in segs:
-        if seg not in uniq:
-            uniq.append(seg)
-    return " > ".join(uniq)
+    # 第三级原子化：内部分隔符压成全角斜杠，杜绝污染层级
+    third = _SEP_RE.sub("／", str(module or "").strip())
+    if not third:
+        third = str(module or "") or "功能点"
+
+    head: list[str] = []
+    for raw in (product, page):
+        for seg in _SEP_RE.split(str(raw or "")):
+            seg = seg.strip()
+            if seg and (not head or head[-1] != seg):
+                head.append(seg)
+    segs = head[:2]          # 产品 + 页面最多两段，第三级交给原子 third
+    segs.append(third)
+    # 保底三级：真实系统多数模块只有「一级菜单 > 模块」两级，更细层级就是它自己
+    while len(segs) < 3:
+        segs.append(segs[-1] if segs else "功能点")
+    return " > ".join(segs)
 
 
 def _prd_page(project: str, module: str) -> str:

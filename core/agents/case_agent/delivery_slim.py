@@ -6,8 +6,7 @@ V3.2 机器码在最后一列，中间全是给人看的内容。评审表 / 追
 一律用人读编号引用；V3.2 码只留一列喂校验器。模块码与页面路径由调用方传
 配置字典（数据文件），本模块不含任何业务词。
 
-页间 join 键：用例编号(人读) / 关联流程(F-xx) / 关联待澄清(T-xx) /
-流程编号 / 需求段落编号范围 / 维度依据编号。
+页间 join 键：用例编号(人读) / 关联流程(F-xx) / 关联待澄清(T-xx) / 流程编号 / 需求段落编号范围 / 维度依据编号。
 """
 from __future__ import annotations
 
@@ -20,6 +19,7 @@ import openpyxl
 
 from core.agents.case_agent import sheets_v32 as _v32
 from core.agents.case_agent import sheets_v32_delivery as _dv
+from core.ui import menu_tree as _mt
 
 SHEET_NAMES = ("文档信息", "用例明细", "核心流程", "需求追溯表",
                "用例评审表", "待澄清清单", "通用覆盖矩阵自检")
@@ -54,9 +54,7 @@ def _write(ws, cols: tuple[str, ...], rows: list[list], widths: dict) -> None:
 def page_path(module: str, cfg: dict) -> str:
     """三级路径：产品 > PRD 明示页面 > 功能点（去相邻重复段）。"""
     item = cfg["modules"].get(module)
-    if not item:
-        raise ValueError(f"模块未登记页面路径：{module}")
-    from core.ui import menu_tree as _mt
+    if not item: raise ValueError(f"模块未登记页面路径：{module}")
     return _mt.render_path(cfg.get("product"), item.get("page"), module)
 
 
@@ -171,7 +169,9 @@ def _detail_rows(rows: list[dict], links: dict[str, list[str]]) -> list[list]:
 def _review_rows(rows: list[dict], cfg: dict) -> list[list]:
     out = []
     for row in rows:
-        path = f"{cfg['product']} > {cfg['modules'][row['模块']]['page']} > {row['用例标题']}"
+        # 评审表「名称」与明细「页面菜单」同源：三级路径、标题内 > 压平成原子
+        path = _mt.render_path(
+            cfg["product"], cfg["modules"][row["模块"]]["page"], row["用例标题"])
         tag = f"{row['模块']} / 平台编号：{row.get('_ui') or ''}"
         out.append([row["用例编号"], path, row.get("优先级", ""),
                     row["类型"], tag, row["V3.2码"]])

@@ -68,7 +68,38 @@ def _fill_login(page) -> str:
             posted.append(req.url)
     page.on("request", _watch)
     try:
-        for wait_ms in (8000, 15000):
+        # 配置驱动显式登录：env_profile.login 配了 password_selector 时走此分支，
+        # 立即填密码并点提交，规避「SPA 把登录页重定向到 SSO 登录页」的时序窗口
+        # （自定义登录按钮只在重定向前短暂有效）。无配置则走下方语义流（Casdoor 等）。
+        # 全程零项目词：是否启用、用哪个选择器，只由配置决定。
+        _cfg = globals().get("LOGIN_CFG") or {}
+        _p_sel = _cfg.get("password_selector")
+        if _p_sel:
+            try:
+                _wait_stable(page, timeout=1000)
+                _pwd = page.locator(_p_sel).first
+                if not (_pwd.count() and _pwd.is_visible()):
+                    return "no-form"
+                _u_sel = _cfg.get("username_selector")
+                if _u_sel and TEST_USER:
+                    try:
+                        page.locator(_u_sel).first.fill(TEST_USER)
+                    except Exception:
+                        pass
+                _pwd.fill(TEST_PASS)
+                _s_sel = _cfg.get("submit_selector")
+                if _s_sel:
+                    page.locator(_s_sel).first.click()
+                else:
+                    _click_submit(page)
+                if _wait_logged_in(page, timeout=8000):
+                    return "ok"
+                if _has_captcha(page):
+                    return "captcha"
+                return "rejected"
+            except Exception:
+                return "no-form"
+        for wait_ms in (8000, 15015):
             _wait_stable(page)
             # 验证码/二次验证：自动登录过不去，直接上报，不要白填两次把账号刷到限流。
             if _has_captcha(page):

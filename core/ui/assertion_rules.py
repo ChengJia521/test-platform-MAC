@@ -16,14 +16,16 @@ from __future__ import annotations
 import re
 
 from core.ui.assertion_tokens import (
-    _DETAIL_RE, _LOGIN_OK_RE, _LOGIN_RE, _NEG_RE, _NOISE, _STATUS_RE, _clean, tokens,
+    _DETAIL_RE, _LOGIN_OK_RE, _LOGIN_RE, _NEG_RE, _NOISE, _STATUS_RE, _TIP_RE,
+    _clean, tokens,
 )
 from core.ui.assertion_rules_value import value_branch  # noqa: F401  分支组1
 from core.ui.assertion_rules_weak import weak_branch    # noqa: F401  分支组2
 from core.ui.assertion_rules_nav import nav_branch      # noqa: F401  分支组3
+from core.ui.assertion_rules_state import state_branch  # noqa: F401  分支组4
 
-# 配对步骤里的控件主语：「在「订单号」输入框输入…」→ 订单号。
-# 步骤与预期一一对应是平台的硬约束，所以预期没写主语时借步骤的不算猜。
+# 配对步骤里的控件主语（「在「订单号」输入框输入…」→ 订单号）：步骤与预期一一
+# 对应是平台硬约束，预期没写主语时借步骤的不算猜。
 _STEP_FIELD_RE = re.compile(
     r"[「『]([^」』]{2,20})[」』]\s*(?:输入框|下拉框|文本框|选择框|字段|栏)")
 
@@ -176,6 +178,12 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
     hit = value_branch(src, step)
     if hit:
         return hit
+    # ③.0 动态复制文案 / 测试数据守卫 / 控件状态：确认框与 Toast 复制文案、录入
+    #     的合成值、复选框/下拉/页签状态都是可断言目标，不因静态查无此词落 TODO。
+    from core.ui import assertion_rules_dynamic as _dyn
+    hit = _dyn.dynamic_branch(src) or state_branch(src, step)
+    if hit:
+        return hit
     # 否定期望的真值必须取「不展示」**之后**的内容：取到前半句的字段名，
     # 就变成「断言页面上没有某字段」——页面明明有，必假失败。
     neg_m = _NEG_RE.search(src)
@@ -207,9 +215,10 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
         # 真值被整句吞掉，落 TODO（实测 3 条）。
         return (f'expect(page.locator("body")).to_contain_text("{m_pn.group(1)}")',
                 "text", f"提示文案「{m_pn.group(1)}」出现 → 校验已拦截，结果区不出数据")
-    if toks:
-        # 确定性抽到的字面量也要过证据闸：引号里可能就是菜单名/构件名，
-        # 断死它跨上下文必假失败。
+    if toks and (neg or not _TIP_RE.search(src)):
+        # 确定性抽到的字面量也要过证据闸：引号里可能就是菜单名/构件名，断死必假
+        # 失败。提示句例外（非否定）：「修改成功」这类状态话术会被滤掉，而提示
+        # 降级规则恰好要接这类 token（内部自带证据检查），滤掉它就永远落 TODO。
         from core.ui import page_evidence as _ev
         toks = [t for t in toks if not _ev.suspicious(t, module)] or toks[:0]
     if toks and neg:
@@ -272,10 +281,8 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
         # 文档话术、页面不展示 → 宁可留 TODO，也不制造假失败（实测 15 条）
         return (f"# TODO: 需人工补断言（状态文案「{src}」页面无可断证据）",
                 "todo", "文案无页面证据")
-    # 结构化句式：真值不在文案里，在页面结构里——弹窗可见/关闭、页签
-    # aria-selected、控件 value 为空、勾选计数、按钮存在性。放在这里是刻意的：
-    # 所有「猜字面量」的规则都已跑完，到这里还没转出的就是这批结构句。
-    # 放前面会抢掉确定性更高的规则。
+    # 结构化句式：真值在页面结构里（弹窗可见/页签选中/控件 value/按钮存在）。
+    # 刻意放在最后：所有「猜字面量」的规则跑完，还没转出的才是这批结构句。
     from core.ui import assertion_struct as _st
     code, kind, note = _st.structured(src, module=module, step=step)
     if kind != "todo":

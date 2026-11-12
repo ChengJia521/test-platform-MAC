@@ -19,51 +19,24 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import time
 
 from core.ui import recon_collect as rc
 from core.ui import recon_entries as entries_mod
 from core.ui import recon_scan as scan
 from core.ui import selectors
-from core.ui.login_template import LOGIN_HELPERS
+# 登录命名空间 / 环境档案在 recon_env（_login_ns 供脚本与 recon_fill 复用，此处再导出）；
+# 对话框字段捕获在 recon_dialog。侦察本体只留「调度 + 走查」。
+from core.ui.recon_dialog import _capture_dialogs
+from core.ui.recon_env import _Skip, _env_profile, _login_ns  # noqa: F401
 
 MAX_PAGES = 8           # 一次侦察最多几页：多页意味着多次导航，宁可分次跑
 MAX_MENU = 4            # 最多顺着侧边菜单再走几个页面（tab 遍历本身已经够慢）
 NAV_TIMEOUT = scan.NAV_TIMEOUT
 IDLE_TIMEOUT = scan.IDLE_TIMEOUT
-
-
-class _Skip(Exception):
-    """登录辅助里 pytest.skip 的替身：侦察阶段直接把原因抛上来。"""
-
-
-class _PytestStub:
-    """只提供 `pytest.skip`——LOGIN_HELPERS 里唯一的 pytest 依赖。"""
-
-    @staticmethod
-    def skip(msg=""):
-        raise _Skip(str(msg))
-
-
-def _login_ns(base_url: str, user: str, pwd: str) -> dict:
-    """把生成脚本里那份登录辅助 exec 进独立命名空间，返回可直接调 `_goto` 的字典。
-
-    注意执行顺序：CORE 段的头两行就是
-    `TEST_USER = os.environ.get("TEST_USER", "").strip()`，
-    exec 会把我预置的值**覆盖**掉——所以凭据必须在 exec **之后**写进去
-    （2026-10-27 踩过：预置的话登录辅助读到空账号，直接判「未提供账号」）。
-    """
-    ns = {"__name__": "recon_login", "os": os, "time": time,
-          "BASE_URL": base_url, "pytest": _PytestStub}
-    exec(compile(LOGIN_HELPERS, "<login_helpers>", "exec"), ns)  # noqa: S102
-    # 登录态复用：FLOW 里的 _save_storage/_drop_storage/_STORAGE_LOADED 都在这块。
-    from core.ui.storage_state import STORAGE_HELPERS as _ST
-    exec(compile(_ST, "<storage_helpers>", "exec"), ns)  # noqa: S102
-    ns["BASE_URL"] = base_url
-    ns["TEST_USER"] = user
-    ns["TEST_PASS"] = pwd
-    return ns
 
 
 def _targets(landing: str, paths) -> list[str]:
@@ -159,6 +132,14 @@ def _scan_path(page, project: str, path: str, url: str) -> dict:
     except Exception as e:                        # noqa: BLE001  注册表失败不拦侦察
         res["registry"] = 0
         res["registry_error"] = f"{type(e).__name__}: {e}"
+    # 真机侦察增强：把弹窗字段标签也采进证据库。对话框默认关闭、整页快照采不到，
+    # 这里顺手打开可开对话框、把字段标签 HTML 落盘——page_evidence 的 glob('*.html')
+    # 会自动纳入，弹窗字段的断言据此从「页面查无此词」翻成命中，不再落 TODO。
+    # 纯通用形态（点 新增/编辑→出现弹窗容器），任一环节失败静默跳过，不阻断主扫描。
+    try:
+        res["dialogs"] = _capture_dialogs(page, project, path)
+    except Exception:                             # noqa: BLE001
+        res["dialogs"] = 0
     return res
 
 
@@ -175,8 +156,25 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
         state = selectors.summary(project)
         if state.get("ready") and not state.get("expired"):
             return _cached_result(project)   # 缓存命中：零 token 复用，无需 url
-    if not url:
-        return {"ok": False, "error": "没有被测地址：请先填写测试地址"}
+    # 配置驱动解析（零项目词）：地址 / 登录入口 / 账号优先取 env_profile，
+    # 调用方显式传参时以其为准（便于临时覆盖）。任何项目只改配置不改代码。
+    cfg = _env_profile(project)
+    base_url = (url or "").strip() or str(cfg.get("base_url") or "").strip()
+    login_cfg = cfg.get("login") or {}
+    login_url = str(login_cfg.get("url") or "").strip() or base_url
+    # 登录选择器配置（username_selector/password_selector/submit_selector），
+    # 剔除 url/note 等非选择器字段，供 _fill_login 走配置驱动显式登录分支。
+    login_sel = {k: v for k, v in login_cfg.items()
+                 if k not in ("url", "note")}
+    acc = (cfg.get("accounts") or [{}])[0] if cfg.get("accounts") else {}
+    if not user:
+        user = str(acc.get("user") or acc.get("username")
+                   or acc.get("role") or "").strip()
+    if not pwd:
+        pwd = str(acc.get("password") or "").strip()
+    if not base_url:
+        return {"ok": False,
+                "error": "没有被测地址：请在 env_profile.base_url 或 --url 填写测试地址"}
     started = time.time()
     try:
         from playwright.sync_api import sync_playwright
@@ -199,9 +197,9 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
                     print("[storage] 侦察复用登录态 %s" % storage)
                 page = ctx.new_page()
                 page.set_default_timeout(15000)
-                ns = _login_ns(url, user, pwd)
+                ns = _login_ns(base_url, user, pwd, login_sel)
                 try:
-                    ns["_goto"](page, url)
+                    ns["_goto"](page, login_url)
                 except _Skip as e:              # 登录辅助主动放弃（限流/验证码/无账号）
                     return {"ok": False, "login": "skip",
                             "error": f"登录未完成：{e}"}
@@ -220,7 +218,7 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
                     except Exception as e:      # noqa: BLE001
                         print("[storage] 侦察登录态保存失败 %s: %s"
                               % (type(e).__name__, e))
-                pages_result = _walk_site(page, project, url, paths, follow_menus)
+                pages_result = _walk_site(page, project, base_url, paths, follow_menus)
             finally:
                 browser.close()                 # 用完就关：不留孤儿 Chromium
     except Exception as e:                      # noqa: BLE001

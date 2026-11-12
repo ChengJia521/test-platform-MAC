@@ -115,6 +115,24 @@ def build_map(project: str, modules: list[str], prd_text: str = "",
         for i, m in enumerate(mods):
             if m not in cfg["modules"]:
                 cfg["modules"][m] = _module_entry(m, _code(i), pages, prd)
+            else:
+                # 刷新仍缺父级或仍带层级的页面路径：已有 map 里写死的同名回退项、
+                # 或 path_of 留下的两级「top > item」，用真机菜单树反推所属一级
+                # 菜单补成单级真实路径（保证 V3.2 三级格式）；人工精修过的字段
+                # 若已是单级真实页面名则不动。
+                it = cfg["modules"][m]
+                if it.get("page") == m or ">" in str(it.get("page") or ""):
+                    try:
+                        from core.ui import menu_tree_top
+                        t = menu_tree_top.top_of(project, m)
+                        if t:
+                            it["page"] = t
+                            it["source"] = ("真机菜单树（页面侦察采集）已确认所属"
+                                            "一级菜单：页面层用该顶部菜单名")
+                        else:
+                            it["page"] = m   # 仍无父级：保持模块名，render_path 兜底重复末级
+                    except Exception:       # noqa: BLE001
+                        pass
         return cfg, gaps
 
     missing: list[str] = []
@@ -124,18 +142,31 @@ def build_map(project: str, modules: list[str], prd_text: str = "",
         if item["page"] == m:
             # PRD 没给页面/Tab 名，但项目可能已经用真机答案登记过「这模块在哪页」。
             # 有登记就用真实入口，不再把 sheet 名冒充页面名、也不再重复追问产品。
-            # 除人工登记表外，再查真机菜单树（BSK/ego 采集的侧栏）：真机里有这页，
-            # 就有了出处，不该继续问产品要路径。
+            # 除人工登记表外，再查真机菜单树：先用路由嵌套 + 菜单分组反推所属
+            # 一级菜单（单级父名，保证 V3.2 三级路径恰好三级），查不到才退回
+            # 两级侧栏路径（原逻辑）。
             known = _registered_page(project, m, prd)
             source = ("项目页面登记表已确认所属页面（有出处）；页面层用该"
                       "真实入口，页内 Tab/面板见模块名")
             if not known:
                 try:
-                    from core.ui import menu_tree
-                    known = menu_tree.path_of(project, m)
-                    source = ("真机菜单树（页面侦察采集）已确认所属页面：页面层用"
-                              "侧栏路径，页内 Tab/面板见模块名")
+                    from core.ui import menu_tree_top
+                    known = menu_tree_top.top_of(project, m)
+                    source = ("真机菜单树（页面侦察采集）已确认所属一级菜单："
+                              "页面层用该顶部菜单名，页内功能见模块名")
                 except Exception:           # noqa: BLE001  菜单树坏了不拖垮交付
+                    known = ""
+            if not known:
+                try:
+                    from core.ui import menu_tree
+                    p = menu_tree.path_of(project, m)
+                    # 只取一级菜单名，保证 page 是单级（V3.2 三级路径要求「产品 >
+                    # 页面 > 功能点」恰好三级；path_of 返回的两级「top > item」
+                    # 直接拼会变成四级，这里降回单级顶部菜单名）。
+                    known = p.split(" > ")[0] if p else ""
+                    source = ("真机菜单树（页面侦察采集）已确认所属一级菜单："
+                              "页面层用该顶部菜单名，页内功能见模块名")
+                except Exception:           # noqa: BLE001
                     known = ""
             if known:
                 item["page"] = known

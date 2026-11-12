@@ -47,13 +47,23 @@ def dispatch(project: str, *, backend: str | None = None, force: bool = False,
 
     backend=playwright（默认）：跑 recon.recon，其自带缓存（force=False 不重跑）。
     backend=ego：复用已摄入的 ego 产物（零 token）；未摄入如实提示。
-    backend=auto：已摄入 ego 产物则用 ego，否则 playwright。
+    backend=auto：**真实浏览器会话优先**（学 ego：根本不登录，天然免疫 SSO/验证码/
+    限流）→ daemon 不在再看 ego 产物 → 最后才是 playwright 自动登录（CI 场景）。
 
     token_cost 字段明示本次是否消耗 token：cached=零 token 复用；browser=跑了浏览器；
     n/a=需要 agent 侧先跑 ego 脚本（那一步才烧 token）。
     """
     b = _backend_choice(backend)
     if b == "auto":
+        # 学 ego（2026-11-12 定调）：真实浏览器会话优先，零登录、零项目词；
+        # daemon 未运行时 recon_bsk 廉价返回 ok=False，自动降级，无需额外探测。
+        from core.ui import recon_bsk
+        fb = recon_bsk.recon(project, url=url, paths=paths, user=user, pwd=pwd,
+                             force=force, **kwargs)
+        if fb.get("ok"):
+            fb["backend"] = "browser_skill"
+            fb["token_cost"] = "browser"
+            return fb
         b = "ego" if _ego_ready(project) else "playwright"
 
     if b == "browser_skill":
@@ -83,4 +93,21 @@ def dispatch(project: str, *, backend: str | None = None, force: bool = False,
                        force=force, **kwargs)
     res["backend"] = "playwright"
     res["token_cost"] = "cached" if res.get("cached") else "browser"
+    # 自动兜底（2026-11-12，对应「任何项目任何测试环境都能侦察到位」）：
+    # playwright 必须模拟登录，遇到 SSO 重定向 / 重登限流 / 验证码 等场景会落不了地；
+    # 这时复用用户真实浏览器会话（browser_skill，与 ego 同原理、零登录）继续侦察。
+    # 逻辑零项目词——是否兜底只看 playwright 有没有拿到页面，BSK 是否可用由它自己判断。
+    if not res.get("ok") or not res.get("pages"):
+        try:
+            from core.ui import recon_bsk
+            fb = recon_bsk.recon(project, url=url, paths=paths,
+                                 user=user, pwd=pwd, force=force, **kwargs)
+            if fb.get("ok"):
+                fb["backend"] = "browser_skill(fallback)"
+                fb["token_cost"] = "browser"
+                fb["fallback_from"] = "playwright:%s" % (
+                    res.get("login") or res.get("error") or "no-pages")
+                return fb
+        except Exception:                      # BSK 不可用（未装/未连）：不动原结果
+            pass
     return res

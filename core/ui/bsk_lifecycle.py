@@ -14,12 +14,14 @@
 
 from __future__ import annotations
 
+import re
+
 DEAD_HINTS = ("not responding", "timed out", "timeout", "target closed",
               "frame was detached", "session closed", "observation changed")
 REFRESH_EVERY = 8          # 每采这么多页换一个新会话，别等它垮
 
 __all__ = ["DEAD_HINTS", "REFRESH_EVERY", "is_dead", "new_session",
-           "stop_session", "renew"]
+           "stop_session", "renew", "borrow_user_tab", "restore_tab"]
 
 
 def is_dead(err: str) -> bool:
@@ -47,3 +49,46 @@ def renew(run, json_of, sid: str) -> str:
     """换一个新会话（老的先关掉），返回新 id；开不出来就沿用老的。"""
     stop_session(run, sid)
     return new_session(run, json_of) or sid
+
+
+def borrow_user_tab(run, json_of, sid: str, base: str) -> tuple[str, str]:
+    """借一个用户真实标签页进来（ego 式：真实浏览器上下文里 SPA 才能挂载）。
+
+    为什么必须借：Agent Window 是隔离窗口，SPA 在里面是白屏（2026-11-12 实测：
+    同一页面 Agent Window 里 DOM 仅 ~20 个骨架元素，借用户标签页后 ~1800 个
+    完整挂载）。优先借**已打开被测站点**的标签；没有就借一个非活动的用户标签，
+    不打断用户当前操作。借不到（没有用户标签页 / 用户拒绝了浏览器里的确认）
+    返回 ("", "")，调用方退回 Agent Window + 人工登录等待流程。
+    """
+    try:
+        cp = run(["tab", "list", "--session", sid, "--json"], timeout=60)
+        users = [t for t in (json_of(cp).get("tabs") or [])
+                 if str(t.get("scope") or "") == "user"]
+        if not users:
+            return "", ""
+        m = re.match(r"^[a-zA-Z][\w+.-]*://([^/]+)", str(base or ""))
+        host = m.group(1) if m else ""
+        pick = (next((t for t in users
+                      if host and host in str(t.get("url") or "")), None)
+                or next((t for t in users if not t.get("active")), None)
+                or users[0])
+        tid = str(pick.get("tab_id") or "")
+        if not tid:
+            return "", ""
+        cp = run(["tab", "borrow", "--session", sid, tid, "--json"], timeout=90)
+        if cp.returncode != 0:
+            return "", ""
+        return tid, str(pick.get("url") or "")
+    except Exception:                          # noqa: BLE001  借不到就走原流程
+        return "", ""
+
+
+def restore_tab(run, sid: str, tab_id: str, original_url: str) -> None:
+    """把借的标签页导航回原页并归还；失败静默（绝不把用户页面弄丢）。"""
+    try:
+        if original_url:
+            run(["navigate", original_url, "--session", sid,
+                 "--wait-until", "load", "--timeout", "30000"], timeout=60)
+        run(["tab", "return", "--session", sid, tab_id], timeout=60)
+    except Exception:                          # noqa: BLE001
+        pass

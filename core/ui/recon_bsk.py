@@ -162,31 +162,26 @@ def _collect_page_inner(sid: str, project: str, path: str, base: str) -> dict:
     if nav.get("error"):
         return {"path": path, "url": base + path, "count": 0, "table": {},
                 "error": "打不开：%s" % str(nav.get("error"))[:120]}
-    time.sleep(2.0)                                # SPA 渲染/懒加载缓冲
-    raw: list | None = None
-    synced: dict = {}
-    ctx = obs = ""
-    eval_err = ""
-    reloaded = False
-    for _ in range(5):                             # 列表异步加载会刷新观察：
-        time.sleep(1.5)                            # sync→evaluate 直到页面稳定
+    time.sleep(1.0)                                # SPA 首屏缓冲；其余靠重试环自适应
+    raw = None; ctx = obs = eval_err = ""; reloaded = False
+    for _ in range(6):                             # sync→evaluate，空/被拦才退避重试
         synced = _sync(sid)
         ctx, obs = _ids(synced)
         if not ctx:
             if not reloaded:                       # 空标签自愈：重载一次再试
                 reloaded = True
                 _run(["reload", "--session", sid], timeout=60)
+            time.sleep(1.0)
             continue
         raw, eval_err = _evaluate(sid, _COLLECT_IIFE, ctx, obs)
-        if isinstance(raw, list):
-            break
-    if not isinstance(raw, list):
+        if isinstance(raw, list) and raw:
+            break                                  # 采到即走，不等「页面完全稳定」
+        time.sleep(1.0)                            # 异步列表还在刷：退避后重试
+    if not isinstance(raw, list) or not raw:
         return {"path": path, "url": base + path, "count": 0, "table": {},
                 "error": "采集脚本无返回：%s" % (eval_err or "页面持续变化")[:120]}
     table, dropped, total = rc.build_table(_StubPage(), raw, project=project)
-    # 下拉枚举（2026-11-11 补齐）：playwright 链路有 recon_options，BSK 侧此前没有，
-    # 同一批页面用 BSK 重采会让枚举值归零。枚举是「零编造、可判定」的核心资产，
-    # 必须在采集现场补上。失败只记 notes，不拦本页。
+    # 下拉枚举（playwright 链路有 recon_options，BSK 侧此前没有；失败只记 notes 不拦页）
     n_opt = 0
     try:
         from core.ui import recon_bsk_options as _ro
@@ -195,6 +190,9 @@ def _collect_page_inner(sid: str, project: str, path: str, base: str) -> dict:
             n_opt = _ro.merge_into(table, got)
     except Exception:                              # noqa: BLE001
         n_opt = 0
+    # 正文快照 + 弹窗字段采集（证据闸只认 *.html；有触发按钮才开弹窗流程）
+    from core.ui import recon_bsk_dialog as _dlg
+    n_dlg = _dlg.collect_extras(sid, project, path, may_dialog=_dlg.has_trigger(table))
     shot, _html = selectors.artifacts(project, path, "")
     try:
         os.makedirs(os.path.dirname(shot), exist_ok=True)
@@ -207,7 +205,7 @@ def _collect_page_inner(sid: str, project: str, path: str, base: str) -> dict:
     return {"path": path, "url": base + path, "count": len(table),
             "table": table, "raw": total, "dropped": len(dropped),
             "shot": shot if os.path.isfile(shot) else "", "file": file,
-            "options": n_opt, "error": ""}
+            "options": n_opt, "dialogs": n_dlg, "error": ""}
 
 
 def _renew(sid: str, base: str) -> str:
@@ -238,11 +236,18 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
     if not sid:
         return {"ok": False, "backend": "browser_skill",
                 "error": "会话启动失败"}
+    # ego 式：借用户的真实标签页（Agent Window 里 SPA 是白屏，见 bsk_lifecycle）。
+    # 借入移动窗口后让扩展重新挂帧，立刻导航会报 frame not responding（实测）。
+    borrowed = lc.borrow_user_tab(_run, _json_of, sid, base)
+    if borrowed[0]:
+        time.sleep(1.0)
     try:
-        nav = _nav(sid, url)
-        if nav.get("error"):
-            return {"ok": False, "backend": "browser_skill", "login": "error",
-                    "error": "打不开被测地址：%s" % str(nav.get("error"))[:120]}
+        for _ in range(3):                     # strict observation 会被 SPA 刷新抢走→重试
+            nav = _nav(sid, url)
+            if not nav.get("error"):
+                break
+        if nav.get("error"): return {"ok": False, "backend": "browser_skill", "login": "error",
+                                     "error": "打不开被测地址：%s" % str(nav.get("error"))[:120]}
         time.sleep(2.0)
         synced = _sync(sid)
         ctx, obs = _ids(synced)
@@ -253,17 +258,28 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
                         "error": "登录未完成（等待人工操作超时）"}
         pages: list[dict] = []
         seen: set[str] = set()
-        queue = ["/"] + [p if str(p).startswith("/") else "/" + str(p)
-                         for p in (paths or [])]
+        queue = ["/"] + [p if str(p).startswith("/") else "/" + str(p) for p in (paths or [])]
+
+        def _swap() -> None:
+            # 换会话：借的标签页先还原再借回（Agent Window 随会话一起关）
+            nonlocal sid, borrowed
+            if borrowed[0]:
+                lc.restore_tab(_run, sid, *borrowed)
+                borrowed = ("", "")
+            sid = _renew(sid, base)
+            nb = lc.borrow_user_tab(_run, _json_of, sid, base)
+            if nb[0]:
+                borrowed = nb
+
         for i, path in enumerate(queue[:MAX_PAGES]):
             if path in seen:
                 continue
             seen.add(path)
             if i and i % lc.REFRESH_EVERY == 0:       # 主动换会话，防累积性卡死
-                sid = _renew(sid, base)
+                _swap()
             got = _collect_page(sid, project, path, base)
             if got.get("error") and lc.is_dead(got["error"]):
-                sid = _renew(sid, base)               # 换新会话重试一次
+                _swap()                               # 换新会话重试一次
                 again = _collect_page(sid, project, path, base)
                 got = again if not again.get("error") else got
             pages.append(got)
@@ -279,4 +295,6 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
                 "map_files": [p["file"] for p in ok_pages if p.get("file")],
                 "elapsed": round(time.time() - started, 1)}
     finally:
+        if borrowed[0]:
+            lc.restore_tab(_run, sid, *borrowed)   # 先还原用户页面再关会话
         lc.stop_session(_run, sid)
