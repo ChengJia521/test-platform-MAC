@@ -1,0 +1,137 @@
+"""写类用例的 teardown：自建数据打标识 → 跑完按标识删 → 复查消失。
+
+用户红线（2026-11-12 明确）：验证完必须恢复环境、不留脏数据；**删除只能删
+自己刚新增的数据**。这两条合起来只有一种实现方式——自己造的数据必须能唯一定位。
+所以执行前把用例里「合成的测试值」改写成 `原值+AT<时间戳><序号>`，teardown
+时按这个标识搜索、删除、再搜索确认消失。
+
+三条纪律（写进代码，不靠人记）：
+1. 只认**带标识**的行：删除动作只在「行文本含标识」的容器内找按钮，找不到就
+   放弃并报脏数据——绝不点列表里别人的行（宁可留一条脏数据，也不能删错）。
+2. 删不掉/复查仍在 → 返回失败并给出标识，由报告显式列出「脏数据残留」。
+   静默失败比留脏数据更糟：下一次跑批会把残留当基线。
+3. 标识只加在**测试数据**上（`test_data_guard` 认得的合成值），用户给的真实
+   数据一字不改——改了就不是在测真实数据。
+
+零业务词：只认「查询/删除/确定」这类通用交互词与表格/行容器形态。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+
+from core.ui import test_data_guard as guard
+
+__all__ = ["stamp", "cleanup", "STAMP_PREFIX"]
+
+STAMP_PREFIX = "AT"
+_CONFIRM = ("确定", "确认", "是", "删除")
+_SEARCH = ("查询", "搜索", "检索")
+# 行容器：表格行或卡片行。取最深的那个（避免整表被当成一行）
+_ROW_JS = ("(()=>{const mark=%s;const vis=e=>{const r=e.getBoundingClientRect();"
+           "return !!e.getClientRects().length&&r.width>2&&r.height>2;};"
+           "const rows=[...document.querySelectorAll('tr,[role=row],[class*=row]')]"
+           ".filter(e=>vis(e)&&String(e.innerText||'').indexOf(mark)>=0);"
+           "if(!rows.length)return -1;"
+           "const deep=rows.filter(e=>!rows.some(o=>o!==e&&e.contains(o)));"
+           "window.__atRow=deep[0]||rows[0];return 1;})()")
+_DEL_JS = ("(()=>{const r=window.__atRow;if(!r)return 'no-row';"
+           "const t='删除';"
+           "const cand=[...r.querySelectorAll('button,[role=button],a,[class*=btn],span,i')]"
+           ".filter(e=>String(e.innerText||e.getAttribute('title')||'').indexOf(t)>=0);"
+           "if(!cand.length)return 'no-del';"
+           "const el=cand[0].closest('button,[role=button],a,[class*=btn]')||cand[0];"
+           "for(const k of ['pointerdown','mousedown','pointerup','mouseup','click'])"
+           "el.dispatchEvent(new MouseEvent(k,{bubbles:true,cancelable:true}));"
+           "return 'ok';})()")
+
+
+def _now_stamp() -> str:
+    return time.strftime("%m%d%H%M%S")
+
+
+def stamp(acts: list[tuple], seq: int = 0) -> tuple[list[tuple], list[str]]:
+    """给合成测试值加唯一标识。返回 (新动作, 标识列表)。
+
+    只动 `guard.match()` 认得的合成值（车牌/手机号/测试X/字母编号…）；真实
+    数据、给定文案、纯数字枚举一律不改。
+    """
+    tag = "%s%s%02d" % (STAMP_PREFIX, _now_stamp(), seq % 100)
+    out: list[tuple] = []
+    marks: list[str] = []
+    for kind, a, b in acts:
+        if kind == "fill" and b and guard.match(b) and tag not in b:
+            b = "%s-%s" % (b, tag)
+            marks.append(b)
+        out.append((kind, a, b))
+    return out, marks
+
+
+def _ev(sid: str, js: str):
+    from core.ui import recon_bsk_dialog as D
+    return D._retry_eval(sid, js, rounds=3)
+
+
+def _click(sid: str, text: str) -> bool:
+    from core.run_bsk import _CLICK_TEXT_JS
+    got = _ev(sid, _CLICK_TEXT_JS % json.dumps(text, ensure_ascii=False))
+    return got == "ok"
+
+
+def _search(sid: str, mark: str) -> bool:
+    """把标识填进查询区第一个可见输入框，再触发查询。
+
+    查询框绝大多数没有 label，只能按形态取「弹窗之外的第一个可见文本框」。
+    这在管理后台是稳定形态；取不到就返回 False，走「残留」分支而不是瞎点。
+    """
+    got = _ev(sid, ("(()=>{const vis=e=>{const r=e.getBoundingClientRect();"
+                    "return !!e.getClientRects().length&&r.width>2&&r.height>2;};"
+                    "const q=[...document.querySelectorAll('input')]"
+                    ".filter(e=>vis(e)&&e.type!=='hidden'"
+                    "&&!e.closest('[role=dialog],[class*=modal]'));"
+                    "if(!q.length)return 'no-box';const e=q[0];"
+                    "const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;"
+                    "set.call(e,%s);for(const t of ['input','change'])"
+                    "e.dispatchEvent(new Event(t,{bubbles:true}));return 'ok';})()"
+                    % json.dumps(mark, ensure_ascii=False)))
+    if got != "ok":
+        return False
+    time.sleep(0.3)
+    for word in _SEARCH:
+        if _click(sid, word):
+            time.sleep(1.2)
+            return True
+    return False
+
+
+def cleanup(sid: str, marks: list[str]) -> tuple[bool, str]:
+    """按标识删掉自建数据。返回 (是否干净, 说明)。
+
+    只删「行文本含标识」的那一行；删完再查一次确认消失。任何一步失败都
+    返回 False + 残留标识，交给报告如实列出。
+    """
+    if not marks:
+        return True, ""
+    left: list[str] = []
+    for mark in marks:
+        if not _search(sid, mark):
+            left.append(mark)
+            continue
+        if _ev(sid, _ROW_JS % json.dumps(mark, ensure_ascii=False)) != 1:
+            left.append(mark)                     # 查询后仍找不到行 → 可能本就没建成
+            continue
+        if _ev(sid, _DEL_JS) != "ok":
+            left.append(mark)
+            continue
+        time.sleep(0.8)
+        for word in _CONFIRM:                     # 二次确认弹窗
+            if _click(sid, word):
+                time.sleep(1.0)
+                break
+        _search(sid, mark)                        # 复查
+        if _ev(sid, _ROW_JS % json.dumps(mark, ensure_ascii=False)) == 1:
+            left.append(mark)
+    if left:
+        return False, "脏数据残留：%s" % "、".join(left[:4])
+    return True, "已恢复（删除自建数据 %d 条）" % len(marks)

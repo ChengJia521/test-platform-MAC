@@ -49,6 +49,8 @@ def main() -> int:
     ap.add_argument("--url", default="")
     ap.add_argument("--limit", type=int, default=20)
     ap.add_argument("--out", default="")
+    ap.add_argument("--write", action="store_true",
+                    help="连写类用例一起跑；跑完按标识删掉自建数据（teardown）")
     a = ap.parse_args()
 
     base = a.url.strip()
@@ -60,7 +62,7 @@ def main() -> int:
         return 2
 
     cases = _read(a.cases)
-    items = run_bsk.triage(cases, a.project)
+    items = run_bsk.triage(cases, a.project, allow_write=a.write)
     stat = {}
     for it in items:
         stat[it["state"]] = stat.get(it["state"], 0) + 1
@@ -87,8 +89,14 @@ def main() -> int:
     out = a.out or os.path.splitext(a.cases)[0] + "-result.xlsx"
     wb.save(out)
     ok = sum(1 for v in done if v["result"] == "PASS")
+    dirt = [v for v in done if v.get("cleanup") and "残留" in str(v["cleanup"])]
     print("已执行 %d 条：PASS %d / 其它 %d；结果写入 %s"
           % (len(done), ok, len(done) - ok, out))
+    if done:
+        print("环境恢复：%d 条写类已 teardown，%d 条脏数据残留"
+              % (sum(1 for v in done if v.get("cleanup")), len(dirt)))
+        for v in dirt:
+            print("  残留 %s：%s" % (v["case"].get("用例标题", "")[:26], v["cleanup"]))
     return 0
 
 

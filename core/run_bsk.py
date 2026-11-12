@@ -24,6 +24,7 @@ import json
 import re
 import time
 
+from core.run_teardown import stamp as _stamp
 from core.ui import assertion_rules as rules
 from core.ui.assertion_tokens import split_expect
 
@@ -74,8 +75,13 @@ def _asserts(expect: str) -> list[tuple[str, str, str]]:
     return out
 
 
-def triage(cases: list[dict], project: str) -> list[dict]:
-    """每条用例判三态。返回 [{case, state, reason, route, steps, asserts}]。"""
+def triage(cases: list[dict], project: str, allow_write: bool = False) -> list[dict]:
+    """每条用例判三态。返回 [{case, state, reason, route, acts, asserts, kind}]。
+
+    `allow_write` 决定写类用例算「可执行」还是「需人工」：默认关，因为写类要
+    走 teardown（自建数据打标识→跑完删掉），没开就在执行层拦下，绝不为了
+    「跑得多」而在环境里留脏数据。
+    """
     out = []
     for case in cases or []:
         page = str(case.get("页面菜单") or case.get("模块") or "")
@@ -103,39 +109,60 @@ def triage(cases: list[dict], project: str) -> list[dict]:
             state, reason = "需人工", "预期里有翻不成断言的句子"
         elif bad:
             state, reason = "需人工", "步骤解析不出动作：%s" % bad
-        elif WRITE_HINT.search("".join(str(case.get(k) or "") for k in
-                                      ("用例标题", "测试步骤"))):
-            # 写类判据看标题+步骤：「保存后被转义」这类写操作标题写了、步骤未必写
-            state, reason = "需人工", "写类用例（v1 不跑，避免留脏数据）"
         else:
-            state, reason = "可执行", ""
+            # 写类判据看标题+步骤：「保存后被转义」这类写操作标题写了、步骤未必写
+            is_write = bool(WRITE_HINT.search("".join(
+                str(case.get(k) or "") for k in ("用例标题", "测试步骤"))))
+            if is_write and not allow_write:
+                state, reason = "需人工", "写类用例（未开 --write，避免留脏数据）"
+            else:
+                state, reason = "可执行", ""
         out.append({"case": case, "state": state, "reason": reason,
-                    "route": route, "acts": acts, "asserts": asserts})
+                    "route": route, "acts": acts, "asserts": asserts,
+                    "kind": "write" if WRITE_HINT.search(
+                        "".join(str(case.get(k) or "") for k in
+                                ("用例标题", "测试步骤"))) else "read"})
     return out
 
 
-_SET_JS = ("((f,v)=>{const q=[...document.querySelectorAll('input,textarea')]"
-           ".filter(e=>{const r=e.getBoundingClientRect();"
-           "return !!e.getClientRects().length&&r.width>2;});"
-           "const hit=q.find(e=>{const t=(e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')"
-           "+' '+(e.id||'')+' '+(e.name||'');return t.indexOf(f)>=0;})"
-           "||q.find(e=>(e.closest('.u-form-item,div')||{}).innerText"
-           "&&String((e.closest('.u-form-item')||e.parentElement||{}).innerText||'').indexOf(f)>=0);"
+# 填值：优先在**当前可见弹窗**内找，且 label 用精确匹配——页面常驻同名输入框
+# （查询区的「菜单名称」与弹窗里的「菜单名称」），先到先得会把值填到查询区。
+_SET_JS = ("((f,v)=>{const vis=e=>{const r=e.getBoundingClientRect();"
+           "return !!e.getClientRects().length&&r.width>2;};"
+           "const norm=x=>String(x||'').replace(/\\s+/g,'');"
+           "const dlg=[...document.querySelectorAll('[role=dialog],[class*=modal]')].filter(vis).pop();"
+           "const pick=(root)=>{const q=[...root.querySelectorAll('input,textarea')].filter(vis);"
+           "const near=e=>String((e.closest('[class*=form-item],[class*=form__item]')"
+           "||e.parentElement||{}).innerText||'');"
+           "return q.find(e=>norm(e.placeholder||'')===norm(f))"
+           "||q.find(e=>norm(e.getAttribute('aria-label'))===norm(f))"
+           "||q.find(e=>norm((e.labels&&e.labels[0]&&e.labels[0].innerText)||'')===norm(f))"
+           "||q.find(e=>norm(near(e))===norm(f))"
+           "||q.find(e=>near(e).indexOf(f)>=0)"
+           "||q.find(e=>norm(e.id||'').indexOf(norm(f))>=0)"
+           "||q.find(e=>norm(e.name||'').indexOf(norm(f))>=0);};"
+           "const hit=(dlg&&pick(dlg))||pick(document);"
            "if(!hit)return 'no-field';"
-           "const set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;"
-           "set.call(hit,v);for(const t of ['input','change'])"
+           "const proto=hit.tagName==='TEXTAREA'?window.HTMLTextAreaElement:window.HTMLInputElement;"
+           "const set=Object.getOwnPropertyDescriptor(proto.prototype,'value').set;"
+           "set.call(hit,v);for(const t of ['input','change','blur'])"
            "hit.dispatchEvent(new Event(t,{bubbles:true}));return 'ok';})")
+# 点击：优先**最内层**匹配节点，再冒泡到最近的 button/a —— 以前取 candidates 的
+# 最后一个，遇到列表末尾的隐藏项就点空（实测「查询」按钮点 3 次全 no-effect）。
+# 文案去空白比对（按钮常渲染成「查 询」），并兜 title / aria-label。
 _CLICK_TEXT_JS = ("((t)=>{const vis=e=>{const r=e.getBoundingClientRect();"
                   "return !!e.getClientRects().length&&r.width>2&&r.height>2;};"
-                  "const norm=x=>String(x||'').replace(/\\s+/g,'');"
-                  # 按钮文案常带空格（「查 询」「登 录」）或图标前后留白：去空白再比，
-                  # 再兜 title/aria-label（只有图标的按钮靠这两个才认得出）
-                  "const els=[...document.querySelectorAll('button,a,span,div')]"
-                  ".filter(e=>vis(e)&&(norm(e.innerText)===norm(t)"
-                  "||e.getAttribute('title')===t||e.getAttribute('aria-label')===t));"
-                  "if(!els.length)return 'no-el';const el=els[els.length-1];"
-                  "for(const k of ['mousedown','mouseup','click'])"
-                  "el.dispatchEvent(new MouseEvent(k,{bubbles:true}));return 'ok';})(%s)")
+                  "const norm=x=>String(x||'').replace(/\\s+/g,'').replace(/\\u00a0/g,'');"
+                  "const all=[...document.querySelectorAll('button,[role=button],a,"
+                  "[class*=btn],span,div,li,i')].filter(e=>vis(e)"
+                  "&&(norm(e.innerText)===norm(t)||e.getAttribute('title')===t"
+                  "||e.getAttribute('aria-label')===t));"
+                  "if(!all.length)return 'no-el';"
+                  "const deep=all.find(e=>!all.some(o=>o!==e&&e.contains(o)))||all[0];"
+                  "const el=deep.closest('button,[role=button],a,[class*=btn]')||deep;"
+                  "for(const k of ['pointerdown','mousedown','pointerup','mouseup','click'])"
+                  "el.dispatchEvent(new MouseEvent(k,{bubbles:true,cancelable:true}));"
+                  "return 'ok';})(%s)")
 _HAS_TEXT_JS = "document.body.innerText.indexOf(%s)>=0"
 _FIELD_VAL_JS = ("(()=>{const q=[...document.querySelectorAll('input,textarea')];"
                  "const f=%s;const hit=q.find(e=>String((e.placeholder||'')+"
@@ -187,6 +214,7 @@ def run(items: list[dict], project: str, base: str, limit: int = 20,
     """只执行 state=可执行 的用例；返回带结果的行。"""
     from core.ui import bsk_lifecycle as lc
     from core.ui import recon_bsk as B
+    import core.run_teardown as td
     todo = [x for x in items if x["state"] == "可执行"][:limit]
     if not todo:
         return []
@@ -197,8 +225,21 @@ def run(items: list[dict], project: str, base: str, limit: int = 20,
     time.sleep(2.0)
     done = []
     try:
-        for item in todo:
+        for idx, item in enumerate(todo):
+            marks: list[str] = []
+            if item.get("kind") == "write":
+                # 写类必做：先给自建数据打唯一标识，跑完才能按标识删回来
+                item["acts"], marks = td.stamp(item["acts"], idx)
             state, why = _run_one(sid, item, base)
+            if marks:
+                clean, detail = td.cleanup(sid, marks)
+                item["cleanup"] = detail
+                if not clean:
+                    # 恢复失败不能吞：报告要显式列出脏数据标识，下次跑批才不会
+                    # 把残留当基线（静默失败比留脏数据更糟）
+                    why = (why + " | " + detail).strip(" |")
+                elif verbose:
+                    print("         还原：%s" % detail)
             item["result"] = state
             item["why"] = why
             done.append(item)
