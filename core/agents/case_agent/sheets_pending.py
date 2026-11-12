@@ -125,15 +125,23 @@ def generic_question(title: str) -> str:
     return f"{t}：该用例引用的口径 PRD 未定义，需产品确认"
 
 
+# 交付层 E5 修复注入的是**内部标记**，不是产品可答的问题：完整问题已由
+# delivery_dangling 的 items 单独登记。不剔的话 question() 会把「需产品确认：」
+# 当问题起点，切出「具体目标态/取值，见待澄清清单）」抄进清单首行
+# （2026-11-12 交付预演实测 T-01）。只作用于抽取，不改用例正文。
+_FIX_MARK = re.compile(
+    r"[（(]需产品确认：[^（）()]*?见待澄清清单[）)]")
+
+
 def question(case: dict) -> str:
     """待确认问题：要能直接拿去问产品，不是把用例标题抄一遍。
 
     模型实际写法有三种（都见过）：备注「T-01 缺：…，需产品确认」、
     备注/预期「待产品确认：…」、预期里就地标「…【待确认】」。
     """
-    title = str(case.get("用例标题") or "")
-    note = str(case.get("备注") or "")
-    expect = str(case.get("预期结果") or "")
+    title = _FIX_MARK.sub("", str(case.get("用例标题") or ""))
+    note = _FIX_MARK.sub("", str(case.get("备注") or ""))
+    expect = _FIX_MARK.sub("", str(case.get("预期结果") or ""))
     from core import pending_mark as _pm
     # 备注最贴题，其次占位标题里的那句话，最后才看预期（预期的「需产品确认」常是泛指）。
     for text in (note, title, expect):
