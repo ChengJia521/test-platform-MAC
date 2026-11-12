@@ -41,7 +41,26 @@ _TRIGGER_WORDS = ("新增", "新建", "添加", "编辑", "修改")
 # el-select 靠 mousedown 开启（click 派发无效，实测），所以开下拉走 daemon 可信
 # 点击；单选/选项条目响应原生 click，JS 派发即可（不触发文档级副作用）。
 _DLG_SCOPE = "[role=dialog]"
-_SEL_SEL = "%s [role=combobox], .el-dialog .el-select" % _DLG_SCOPE
+# 下拉触发器 + 选项：只认 ARIA 与**跨库通用**形态（u-ui / Element / Ant 的
+# option 类名各异，所以用「dropdown 容器里的 item」这个共同结构兜底）。
+# 旧写法只认 `.el-select`，遇到 u-ui（本机实测 u-select 50 处、el-select 0 处）
+# 一个选项都取不到 —— 弹窗变体只落 1 份。
+_SEL_SEL = ("%s [role=combobox], [role=dialog] .u-select__wrapper,"
+            " .el-dialog .el-select, .el-dialog .el-select__wrapper" % _DLG_SCOPE)
+_OPEN_SEL_JS = (
+    "(()=>{const d=document.querySelector('[role=dialog]')||document;"
+    "const w=d.querySelector('.u-select__wrapper,.el-select__wrapper,"
+    ".ant-select-selector,[role=combobox]');"
+    "if(!w)return 'no-trigger';"
+    "for(const t of ['mousedown','mouseup','click'])"
+    "w.dispatchEvent(new MouseEvent(t,{bubbles:true}));return 'ok';})()")
+# 选项只在**可见的弹层容器**里找：全页找会把左侧导航的 dropdown 项也算进来，
+# 点一下就换页（实测 2 页跑成 6.5 分钟、还丢了弹窗快照）。
+_OPT_BOX_JS = (
+    "const box=[...document.querySelectorAll('.u-select-dropdown,.el-select-dropdown,"
+    ".ant-select-dropdown,[role=listbox],[class*=\"select-dropdown\"]')]"
+    ".filter(e=>{const r=e.getBoundingClientRect();"
+    "return !!e.getClientRects().length&&r.width>2&&r.height>2;}).pop();")
 _RADIO_N_JS = ("(()=>{const g=document.querySelector('[role=dialog] [role=radiogroup]');"
                "return g?g.querySelectorAll('input[type=radio]').length:0;})()")
 _RADIO_CHECKED_JS = ("(()=>{const g=document.querySelector('[role=dialog] [role=radiogroup]');"
@@ -51,19 +70,21 @@ _CLICK_RADIO_JS = ("((k)=>{const g=document.querySelector('[role=dialog] [role=r
                    "if(!g)return 'no-group';"
                    "const r=[...g.querySelectorAll('input[type=radio]')][k];"
                    "if(!r)return 'no-radio';(r.closest('label')||r).click();return 'ok';})(%d)")
-_OPTS_JS = ("JSON.stringify([...document.querySelectorAll("
-            "'.el-select-dropdown__item,[role=option]')]"
-            ".filter(el=>{const r=el.getBoundingClientRect();return r.width>2&&r.height>2;})"
+_OPTS_JS = ("JSON.stringify((()=>{%s if(!box)return [];"
+            "return [...box.querySelectorAll('[role=option],li,[class*=\"item\"]')]"
+            ".filter(el=>{const r=el.getBoundingClientRect();"
+            "return !!el.getClientRects().length&&r.width>2&&r.height>2;})"
             ".map(el=>String(el.innerText||'').trim())"
-            ".filter(t=>t&&t.length<=20).slice(0,6))")
+            ".filter(t=>t&&t.length<=20).slice(0,6);})())" % _OPT_BOX_JS)
 _CLICK_OPT_JS = ("((k)=>{const vis=el=>{const r=el.getBoundingClientRect();"
-                 "return r.width>2&&r.height>2;};"
-                 "const items=[...document.querySelectorAll("
-                 "'.el-select-dropdown__item,[role=option]')].filter(vis);"
+                 "return !!el.getClientRects().length&&r.width>2&&r.height>2;};"
+                 "%s if(!box)return 'no-box';"
+                 "const items=[...box.querySelectorAll('[role=option],li,[class*=\"item\"]')]"
+                 ".filter(vis);"
                  "const el=items[k];if(!el)return 'no-option';"
                  "for (const t of ['mousedown','mouseup','click'])"
                  "el.dispatchEvent(new MouseEvent(t,{bubbles:true}));"
-                 "return 'ok';})(%d)")
+                 "return 'ok';})(%%d)" % _OPT_BOX_JS)
 
 
 def _trusted_click(sid: str, sel: str) -> bool:
@@ -108,11 +129,21 @@ def _kb_dir(project: str) -> str:
     return d
 
 
-def _clear_dialogs(kb: str, fname: str) -> None:
-    """清掉该路由上一轮的弹窗快照（本轮重采后旧变体不该继续当证据）。"""
+def _clear_dialogs(kb: str, fname: str, keep: int = 0) -> None:
+    """清掉该路由上一轮**多余的**弹窗快照（本轮写了几份就留几份）。
+
+    注意顺序：只在**本轮采到东西之后**才清——以前先清后采，本轮失败就把上一轮
+    的好证据一起删了（2026-11-12 /system/user 实测丢过一次）。
+    """
     try:
         for name in os.listdir(kb):
-            if name.startswith(fname + ".dialog.") and name.endswith(".html"):
+            if not (name.startswith(fname + ".dialog.") and name.endswith(".html")):
+                continue
+            try:
+                idx = int(name[len(fname) + 8:-5])
+            except ValueError:
+                continue
+            if idx > keep:
                 os.remove(os.path.join(kb, name))
     except OSError:
         pass
@@ -197,12 +228,17 @@ def _dlg_of(extras) -> list[str]:
 
 
 def _fp(html: str) -> str:
-    """弹窗结构指纹：字段标签 + 控件个数。忽略随机 id / 行内样式 / 时间戳——
-    同一状态下重复渲染的 HTML 全文不同（实测 u-id-xxx 每次都变），全文比对会
-    把同一状态采成多份、把真变体挤出去。"""
+    """弹窗结构指纹：字段标签 + 控件个数 + 控件取值/选中态。
+
+    忽略随机 id / 行内样式（实测 u-id-xxx 每次渲染都变，全文比对会把同一状态
+    采成多份）；但**必须**带上取值与选中态——「同一组字段、只是下拉选的值不同」
+    也是一份有效变体（实测用户弹窗 4 个变体被旧指纹合并成 1 份）。
+    """
     labs = re.findall(r'form-item__label[^>]*>(.*?)</label>', html, re.S)
     text = "|".join(re.sub(r"<[^>]+>", "", x).strip() for x in labs)
-    return "%s#%d#%d" % (text, html.count("<input"), html.count("<textarea"))
+    vals = re.findall(r'value="([^"]{0,24})"', html)
+    return "%s#%d#%d#%s" % (text, html.count("<input"), html.count("is-checked"),
+                            "|".join(vals[:8]))
 
 
 def _grab(sid: str, seen: set) -> list[str]:
@@ -251,7 +287,9 @@ def _sweep_variants(sid: str, seed=()) -> list[str]:
     """
     seen: set = {_fp(h) for h in seed}
     out = _sweep_radios(sid, seen)              # 类型/分组单选：字段增减的主因
-    if not _trusted_click(sid, _SEL_SEL):
+    # 开下拉：JS 派发（跨库通用，u-ui/Element 都吃 mousedown）；个别库只认真实
+    # 事件时退回 daemon 可信点击（同一 trigger 选择器）。
+    if _retry_eval(sid, _OPEN_SEL_JS) != "ok" and not _trusted_click(sid, _SEL_SEL):
         return out
     time.sleep(0.8)                             # 下拉弹层动画
     opts = _retry_eval(sid, _OPTS_JS)
@@ -266,7 +304,7 @@ def _sweep_variants(sid: str, seed=()) -> list[str]:
         time.sleep(0.8)                         # 条件字段 v-if 渲染
         out += _grab(sid, seen)
         # 重开下拉准备切下一个选项
-        _trusted_click(sid, _SEL_SEL)
+        _retry_eval(sid, _OPEN_SEL_JS)             # 重开下拉准备切下一个选项
         time.sleep(0.6)
     return out
 
@@ -299,7 +337,6 @@ def collect_extras(sid: str, project: str, path: str,
     htmls = _dlg_of(extras)
     if not htmls and may_dialog:
         htmls = _open_dialogs(sid)
-    _clear_dialogs(kb, fname)                   # 旧变体先清：避免新旧两批混在证据里
     saved = 0
     seen: set = set()
     for html in htmls:
@@ -311,6 +348,7 @@ def collect_extras(sid: str, project: str, path: str,
         if saved >= 8:                          # 弹窗×(类型单选+下拉变体)，留 8 份
             break
     if saved:
+        _clear_dialogs(kb, fname, keep=saved)   # 采到了才清旧：本轮失败不能删旧证据
         from core.ui import recon_bsk as B
         try:
             B._run(["reload", "--session", sid], timeout=60)   # 关弹窗复原页面

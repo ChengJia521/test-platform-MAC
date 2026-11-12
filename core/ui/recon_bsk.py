@@ -203,6 +203,8 @@ def _collect_page_inner(sid: str, project: str, path: str, base: str,
         return {"path": path, "url": base + path, "count": 0, "table": {},
                 "error": "打不开：%s" % str(nav.get("error"))[:120]}
     time.sleep(1.0)                                # SPA 首屏缓冲；其余靠重试环自适应
+    from core.ui import recon_bsk_tree as _tree
+    _tree.expand(sid)                              # 树形/懒加载子节点先展开再采
     raw = None; ctx = obs = eval_err = ""; reloaded = False
     best: list | None = None
     prev_len = -1
