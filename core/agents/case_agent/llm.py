@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from core import model_config
+from core import model_config, model_headers
 
 # 兼容变量：脚本可以 `llm_mod.AGENT_MODEL = "glm:glm-4.5-air"` 临时换模型
 # （scripts/demo_agent.py 就是这么用的）。这里存 import 时的快照，_agent_model()
@@ -38,10 +38,14 @@ def get_llm(model: str | None = None):
 
     cfg = model_config.generation()
     provider, name = _split_model(model or _agent_model())
+    # 与 case_generator.chat 共用同一份端点差异配置：有的网关除 Authorization
+    # 还要会话 ID / 自定义 UA。这里不带的话，平台层直连能通、Agent 生成链路
+    # 却会整批 400（2026-11-12 换主模型时实测踩到）。
     return ChatOpenAI(
         model=name,
         base_url=PROVIDERS[provider],
         api_key=_key(provider),
+        default_headers=model_headers.headers(provider),
         temperature=cfg["temperature"],
         max_tokens=cfg["max_tokens"],
         # 软窗口启用时取小值：网关对单请求另有窗口，等到本地 600s 早就被 504 了。
