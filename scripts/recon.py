@@ -20,6 +20,32 @@ if _REPO not in sys.path:
     sys.path.insert(0, _REPO)
 
 
+def _unmangle(paths):
+    """还原 Git Bash（MSYS）把 `/system/user` 改写成 `D:\\…\\PortableGit\\system\\user`。
+
+    实测（2026-11-12）：CLI 传 `--paths /system/menu`，Git Bash 会按 POSIX→Windows
+    规则把以 `/` 开头的参数拼成真实盘符路径，侦察于是打开一个不存在的地址、
+    只采到 1 个元素（看似成功、数据全废）。幂等：正常路由原样返回。
+    """
+    import re as _re
+    out = []
+    for p in (paths or []):
+        q = str(p or "").strip()
+        if _re.match(r"^[A-Za-z]:[\\/]", q):
+            parts = [x for x in _re.split(r"[\\/]+", q) if x]
+            for i in range(len(parts) - 1, 0, -1):     # 由深到浅找存在的目录前缀
+                head = "\\".join(parts[:i])
+                if os.path.isdir(head):
+                    tail = "/" + "/".join(parts[i:])
+                    print("warn: 路径参数被 shell 改写（%s），已按 %s 继续；"
+                          "可用 MSYS2_ARG_CONV_EXCL='*' 关闭改写" % (q[:60], tail),
+                          file=sys.stderr)
+                    q = tail
+                    break
+        out.append(q)
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="统一侦察：深浅开关 + 缓存优先")
     ap.add_argument("--project", required=True)
@@ -37,6 +63,7 @@ def main() -> int:
 
     from core.ui import recon_dispatch as rd
     paths = [p.strip() for p in a.paths.split(",") if p.strip()] or None
+    paths = _unmangle(paths)
     res = rd.dispatch(project=a.project, backend=a.backend, force=a.force,
                       url=a.url, paths=paths, dialogs=a.dialogs, options=a.options)
 
