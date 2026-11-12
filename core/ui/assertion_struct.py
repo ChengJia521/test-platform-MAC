@@ -79,9 +79,11 @@ def _dialog_open(src: str, module: str, step: str):
     if not m:
         return None
     title = _clean(m.group(1))
-    # 「打开「批量查询-实时位置」文件上传页面」是**页面跳转**不是弹窗：
-    # 句尾是「页面/界面/页」的一律不归弹窗管。
-    if re.search(r"(?:页面|界面|页)$", src.strip()) or "页面" in src:
+    # 「打开「批量查询-实时位置」文件上传页面」是**页面跳转**不是弹窗：句尾是
+    # 「页面/界面/页」的一律不归弹窗管。只看**句尾**，不看整句含「页面」——
+    # 「页面弹出「添加菜单」弹窗」句尾是弹窗，整句却含「页面」，按整句判会全漏
+    # （2026-11-12 实测 28 句栽在这一条上）。
+    if re.search(r"(?:页面|界面|页)$", src.strip()):
         return None
     note = "弹窗出现 → 断 role=dialog 可见（快照有 role=dialog 证据）"
     # 为什么不断标题：真机实测（2026-11-01 vehicle-query）弹窗的 inner_text 是
@@ -158,13 +160,25 @@ def _button_visible(src: str, module: str, step: str):
     """
     if "按钮" not in src:
         return None
-    names = [n for n in (_clean(x) for x in _BTN.findall(src)) if n]
-    if not names:
+    lines: list[str] = []
+    for m in _BTN.finditer(src):
+        name = _clean(m.group(1))
+        if not name:
+            continue
+        # 否定语境（「操作列不展示【X】按钮」）必须断**不存在**，断可见就是必假失败
+        head = src[max(0, m.start() - 16):m.start()]
+        if _NEG_NEAR.search(head) or _NEG_NEAR.search(src[m.end():m.end() + 8]):
+            lines.append(f'expect(page.get_by_role("button", name="{name}"))'
+                         f'.to_have_count(0)')
+        else:
+            lines.append(f'expect(page.get_by_role("button", name="{name}"))'
+                         f'.to_be_visible()')
+        if len(lines) >= 4:
+            break
+    if not lines:
         return None
-    lines = [f'expect(page.get_by_role("button", name="{n}")).to_be_visible()'
-             for n in names[:4]]
     return ("\n".join(lines), "det",
-            "按钮存在性 → 按 role=button 断可见（文案断言对按钮恒真）")
+            "按钮存在性 → 按 role=button 断可见/不存在（文案断言对按钮恒真）")
 
 
 def _replay(src: str, module: str, step: str):
@@ -189,6 +203,23 @@ _PAGE_OPEN = re.compile(r"[「『\"]([^」』\"，。；、]{2,16})[」』\"]\s*
 _TAB_ON = re.compile(r"[「『\"]([^」』\"，。；、]{2,16})[」』\"]\s*"
                      r"(?:标签|页签|标签页|table|Table|Tab)\s*"
                      r"(?:为|处于|呈)?\s*选中")
+
+
+def _explicit_path(src: str, module: str, step: str):
+    """「页面地址为「/xxx」」→ 断 URL 含该路径（作者已点名路径，无需名字→路径映射）。
+
+    `_nav_assert` 只在**单页项目**才敢把名字翻成路径；本句路径是明写的，任何
+    项目都能断，属于零猜测。2026-11-12 实测：「页面地址为「/system/menu」」这类
+    分句以前一律落 TODO（29 句）。
+    """
+    m = _EXPLICIT_PATH.search(src)
+    if not m:
+        return None
+    path = m.group(1).strip()
+    if not _PATH_LIKE.match(path) or len(path) < 2:
+        return None
+    return (f'expect(page).to_have_url(re.compile(r"{re.escape(path)}"))', "det",
+            f"页面地址明写为 {path} → 断 URL 含该路径")
 
 
 def _nav_page(src: str, module: str, step: str):
@@ -247,8 +278,69 @@ def _result_set(src: str, module: str, step: str):
     return _rs(src, module, step)
 
 
+# 控件存在性：「查询区展示「A」输入框与「B」下拉框」——真值是**控件在不在**，
+# 不是「A」这两个字在不在正文里（前者点了名，后者断文案会假通过）。
+_CTRL = re.compile(r"[「『]([^」』]{2,16})[」』]\s*(输入框|文本框|搜索框|下拉框|选择框)")
+_CTRL_HIDE = re.compile(r"不展示|不显示|均不展示|隐藏|不可见|不出现|没有该")
+# 控件名后面紧跟「为/显示/取值 + 引号值」的是**取值句**，归取值分支，不是存在性。
+_CTRL_VALUE = re.compile(
+    r"(?:输入框|下拉框|文本框|选择框|字段)[^，。；]{0,8}"
+    r"(?:为|是|显示|展示|回填|取值)[^，。；]{0,4}[「『]")
+# 页面地址明写：「页面地址为「/xxx」」/「URL 为「https://…」」
+_EXPLICIT_PATH = re.compile(
+    r"(?:页面地址|地址栏|地址|URL|url|链接)\s*(?:为|是|指向|跳转至|跳转到)?\s*"
+    r"[「『]([^」』]{2,80})[」『]")
+_PATH_LIKE = re.compile(r"^(?:https?://|/)")
+# 「有/可见」类动词：控件存在性断言的判据（只在这些分句里认控件名）
+_SHOW = re.compile(r"展示|显示|出现|可见|呈现|存在")
+# 否定语境（按钮/控件不该出现）：只有紧邻名词的这一小段才算否定，# 免得把「保存成功后不展示【删除】按钮」之外的肯定句也判反
+_NEG_NEAR = re.compile(r"不展示|不显示|隐藏|没有|不存在|去掉|移除|不可见")
+
+
+def _control_visible(src: str, module: str, step: str):
+    """「X」输入框/下拉框 可见 → 按 label 断控件可见（走 `_field` 定位链）。
+
+    只在**句子里点名了控件类型**时生效；含隐藏/不展示类否定的整句不归这里管
+    （那是「字段联动隐藏」断言，另一条路）。名字查无证据的不硬断——
+    控件名可能是文档措辞，宁缺勿假。
+    """
+    if _CTRL_HIDE.search(src):
+        return None
+    if _CTRL_VALUE.search(src):              # 取值句：存在性盖不住，留给取值分支
+        return None
+    # 只在**描述「有/可见」的分句**里认控件名：「焦点定位到「X」输入框」「在「X」
+    # 输入框输入…」是步骤/位置描述，断控件可见等于白送一条恒真断言。
+    from core.ui import assertion_rules_compound as _cp
+    names: list[tuple[str, str]] = []
+    for part in _cp.parts(src):
+        if not _SHOW.search(part):
+            continue
+        for m in _CTRL.finditer(part):
+            name = _clean(m.group(1))
+            if not name or any(name == n for n, _k in names):
+                continue
+            kind = "select" if m.group(2) in ("下拉框", "选择框") else "text"
+            names.append((name, kind))
+    if not names:
+        return None
+    try:
+        from core.ui import page_evidence as _ev
+        names = [(n, k) for n, k in names if _ev.check(n) != "miss"]
+    except Exception:                        # noqa: BLE001  无证据上下文：按句式放行
+        pass
+    if not names:
+        return None
+    lines = []
+    for name, kind in names[:4]:
+        arg = '"%s"' % name if kind == "text" else '"%s", "select"' % name
+        lines.append(f"expect(_field(page, {arg})).to_be_visible()")
+    return ("\n".join(lines), "det",
+            "控件存在性 → 按 label 断控件可见（「%s」）" % "」「".join(n for n, _k in names[:4]))
+
+
 _RULES = (_dialog_close, _dialog_open, _tab_switch, _field_empty,
-          _button_visible, _nav_page, _result_set, _replay)
+          _button_visible, _explicit_path, _nav_page, _result_set,
+          _control_visible, _replay)
 
 
 def structured(text: str, module: str = "", step: str = "") -> tuple[str, str, str]:

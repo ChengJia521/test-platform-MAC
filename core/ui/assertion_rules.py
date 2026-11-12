@@ -89,7 +89,8 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
     #   剥掉未知片段后还剩完整可断言内容就照断。净化只能放这里——one() 的
     #   ⓿ 覆盖行是有真机证据的定稿断言，入口处净化会让它失效（stage7 抓到过）。
     from core import pending_mark as _pmark
-    if _pmark.has_mark(src):
+    marked = _pmark.has_mark(src)          # 原句带待确认：后面不许做大胆拆分
+    if marked:
         clean, ok = _pmark.sanitize(src)
         if not ok:
             return ("# TODO: 需人工补断言（预期标注【待确认】，真值未定）",
@@ -250,6 +251,13 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
                     f"（{' / '.join(al)}）")
     if toks:
         tok = toks[0]
+        # 隐藏类句（「…字段隐藏」「不显示「X」」）：断「出现该词」正好与句子相反，
+        # 是必假失败。要在弹窗容器内断不可见，容器范围得人工确认 → 老实留 TODO。
+        # 2026-11-12 实测：C 稿 18 句被断成正向出现（评审一眼毙）。
+        if re.search(r"隐藏|不展示|不显示|均不展示|不可见", src):
+            return ("# TODO: 需人工补断言（隐藏/否定类：需在弹窗或表单容器内断不可见，"
+                    "容器范围待确认；不可断成「正文出现该词」）", "todo",
+                    "隐藏语义不可正向断")
         return (f'expect(page.locator("body")).to_contain_text("{tok}")',
                 "text", f"预期出现 {tok} → 正文包含")
     # 「列表/表格字段为 A、B、C」：列头就是页面上的可见文本，断第一个字段存在即可
@@ -281,6 +289,16 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
         # 文档话术、页面不展示 → 宁可留 TODO，也不制造假失败（实测 15 条）
         return (f"# TODO: 需人工补断言（状态文案「{src}」页面无可断证据）",
                 "todo", "文案无页面证据")
+    # 复合预期：「A，B」两个分句各自可判定，整句却抽不出字面量。放在结构句之前，
+    # 让每条分句走完整条链（结构句只认一种句式，会把另一分句的断言吞掉）；
+    # 有分句判不了就整句回退，绝不产出半句断言（见模块说明）。
+    # 原句带【待确认】的**不拆**：那句里还有没定下来的真值，拆开断言等于替产品
+    # 拍板（tests/test_pending_downgrade 有真机用例守着）。
+    if not marked:
+        from core.ui import assertion_rules_compound as _cp
+        got = _cp.compound(src, module, step, _deterministic)
+        if got:
+            return got
     # 结构化句式：真值在页面结构里（弹窗可见/页签选中/控件 value/按钮存在）。
     # 刻意放在最后：所有「猜字面量」的规则跑完，还没转出的才是这批结构句。
     from core.ui import assertion_struct as _st

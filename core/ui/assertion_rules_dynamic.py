@@ -36,9 +36,12 @@ def dynamic_branch(src: str) -> tuple[str, str, str] | None:
                     "text", f"动态弹窗/确认文案「{_copy[:24]}」→ 断言页面显示该文案")
 
     # ② 测试数据守卫：引号里是录入的合成测试值，断言页面显示该值即可。
-    for _mt in re.finditer(r"[「『]([^」』]{1,40})[」』]", src):
-        _v = _mt.group(1).strip()
-        if _v and test_data_guard.match(_v):
-            return (f'expect(page.locator("body")).to_contain_text("{_v}")',
-                    "text", f"「{_v[:20]}」为录入的测试值 → 断言页面显示该值（测试数据守卫）")
+    #    但**否定语境下不能断出现**：「不显示名称「测试目录A2」的菜单项」断成
+    #    「页面含测试目录A2」正好相反（必假失败）。否定语境留给后续否定分支/TODO。
+    if not re.search(r"不显示|不展示|隐藏|不存在|未出现|不可见|不再出现", src):
+        for _mt in re.finditer(r"[「『]([^」』]{1,40})[」』]", src):
+            _v = _mt.group(1).strip()
+            if _v and test_data_guard.match(_v):
+                return (f'expect(page.locator("body")).to_contain_text("{_v}")',
+                        "text", f"「{_v[:20]}」为录入的测试值 → 断言页面显示该值（测试数据守卫）")
     return None

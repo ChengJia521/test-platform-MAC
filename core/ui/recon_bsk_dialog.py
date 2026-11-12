@@ -35,10 +35,22 @@ _TRIGGER_RE = re.compile(r"新增|新建|添加|编辑|修改")
 _TRIGGER_WORDS = ("新增", "新建", "添加", "编辑", "修改")
 
 # 条件弹窗变体扫掠（通用模式：管理后台弹窗几乎都有「类型」联动字段，切换类型
-# 才渲染出别的字段）。切弹窗内第一个下拉逐选项重采，**不点保存**，Escape 复原
-# ——全程无脏数据。el-select 靠 mousedown 开启（click 派发无效，实测），所以
-# 开下拉走 daemon 可信点击；选项条目响应 click，用 JS 派发即可。
-_SEL_SEL = ".el-dialog .el-select, .el-dialog [role=combobox]"
+# 才渲染出别的字段）。弹窗内**首组单选**与**首个下拉**逐项切换重采，**不点保存**，
+# Escape 复原——全程无脏数据。作用域只认 ARIA 角色 `[role=dialog]`（Element/Ant/
+# u-ui/原生全都有），框架类名仅兜底：换框架不用改代码。
+# el-select 靠 mousedown 开启（click 派发无效，实测），所以开下拉走 daemon 可信
+# 点击；单选/选项条目响应原生 click，JS 派发即可（不触发文档级副作用）。
+_DLG_SCOPE = "[role=dialog]"
+_SEL_SEL = "%s [role=combobox], .el-dialog .el-select" % _DLG_SCOPE
+_RADIO_N_JS = ("(()=>{const g=document.querySelector('[role=dialog] [role=radiogroup]');"
+               "return g?g.querySelectorAll('input[type=radio]').length:0;})()")
+_RADIO_CHECKED_JS = ("(()=>{const g=document.querySelector('[role=dialog] [role=radiogroup]');"
+                     "if(!g)return -1;return [...g.querySelectorAll('input[type=radio]')]"
+                     ".findIndex(r=>r.checked);})()")
+_CLICK_RADIO_JS = ("((k)=>{const g=document.querySelector('[role=dialog] [role=radiogroup]');"
+                   "if(!g)return 'no-group';"
+                   "const r=[...g.querySelectorAll('input[type=radio]')][k];"
+                   "if(!r)return 'no-radio';(r.closest('label')||r).click();return 'ok';})(%d)")
 _OPTS_JS = ("JSON.stringify([...document.querySelectorAll("
             "'.el-select-dropdown__item,[role=option]')]"
             ".filter(el=>{const r=el.getBoundingClientRect();return r.width>2&&r.height>2;})"
@@ -94,6 +106,16 @@ def _kb_dir(project: str) -> str:
     d = os.path.join(_ev.ROOT, selector_map.safe_project(project))
     os.makedirs(d, exist_ok=True)
     return d
+
+
+def _clear_dialogs(kb: str, fname: str) -> None:
+    """清掉该路由上一轮的弹窗快照（本轮重采后旧变体不该继续当证据）。"""
+    try:
+        for name in os.listdir(kb):
+            if name.startswith(fname + ".dialog.") and name.endswith(".html"):
+                os.remove(os.path.join(kb, name))
+    except OSError:
+        pass
 
 
 def _save_dialog(kb: str, fname: str, idx: int, text: str) -> int:
@@ -152,7 +174,7 @@ def _open_dialogs(sid: str) -> list[str]:
         got = _dlg_of(probe)
         if got:
             htmls.extend(got)
-            htmls.extend(_sweep_variants(sid))  # 弹窗还开着 → 现在扫条件变体
+            htmls.extend(_sweep_variants(sid, got))  # 弹窗还开着 → 现在扫条件变体
         esc = B._run(["step", "--session", sid, "--action", "press",
                       "--params", json.dumps({"key": "Escape"}), "--json"],
                      timeout=60)
@@ -174,32 +196,75 @@ def _dlg_of(extras) -> list[str]:
     return []
 
 
-def _sweep_variants(sid: str) -> list[str]:
-    """切弹窗内第一个下拉的选项，每个变体重采一份弹窗 HTML（≤3 份，不保存）。
+def _fp(html: str) -> str:
+    """弹窗结构指纹：字段标签 + 控件个数。忽略随机 id / 行内样式 / 时间戳——
+    同一状态下重复渲染的 HTML 全文不同（实测 u-id-xxx 每次都变），全文比对会
+    把同一状态采成多份、把真变体挤出去。"""
+    labs = re.findall(r'form-item__label[^>]*>(.*?)</label>', html, re.S)
+    text = "|".join(re.sub(r"<[^>]+>", "", x).strip() for x in labs)
+    return "%s#%d#%d" % (text, html.count("<input"), html.count("<textarea"))
 
-    零业务词：只认「弹窗里第一个 select 形控件 + 可见 option」这个跨框架形态。
-    切换只改未提交的表单状态，Escape/reload 复原，页面无脏数据。
+
+def _grab(sid: str, seen: set) -> list[str]:
+    """采一次当前弹窗 HTML，只回结构不同（指纹没出现过）的。"""
+    out: list[str] = []
+    for h in _dlg_of(_retry_eval(sid, _EXTRAS_JS, rounds=3)):
+        fp = _fp(h)
+        if fp not in seen:
+            seen.add(fp)
+            out.append(h)
+    return out
+
+
+def _sweep_radios(sid: str, seen: set) -> list[str]:
+    """弹窗内首组单选逐项点选重采：类型联动字段（v-if）只有切过去才渲染。
+
+    零业务词：只认 `[role=dialog] [role=radiogroup] input[type=radio]` 形态。
+    点的是包裹 label（等同用户点击），只改未提交表单状态，Escape 复原。
+    点完**回读选中项**校验（读不回就重试）——不校验会把「没切换」当「没变体」。
     """
+    n = _retry_eval(sid, _RADIO_N_JS, rounds=4)
+    out: list[str] = []
+    if not isinstance(n, int) or n < 2:
+        return out
+    for k in range(min(n, 4)):                  # 单选组选项一般 ≤4，防异常膨胀
+        ok = False
+        for _ in range(3):                      # 点完回读校验，最多试 3 次
+            if _retry_eval(sid, _CLICK_RADIO_JS % k) != "ok":
+                time.sleep(0.4)
+                continue
+            time.sleep(0.8)                     # 联动字段渲染
+            if _retry_eval(sid, _RADIO_CHECKED_JS) == k:
+                ok = True
+                break
+        if ok:
+            out += _grab(sid, seen)
+    return out
+
+
+def _sweep_variants(sid: str, seed=()) -> list[str]:
+    """切弹窗内首组单选 + 第一个下拉的选项，每个变体重采一份弹窗 HTML（不保存）。
+
+    零业务词：只认「radio group」「select 形控件 + 可见 option」两种跨框架形态。
+    切换只改未提交的表单状态，Escape/reload 复原，页面无脏数据。
+    seed = 本弹窗已采的基线 HTML（同状态不重复采）。
+    """
+    seen: set = {_fp(h) for h in seed}
+    out = _sweep_radios(sid, seen)              # 类型/分组单选：字段增减的主因
     if not _trusted_click(sid, _SEL_SEL):
-        return []
+        return out
     time.sleep(0.8)                             # 下拉弹层动画
     opts = _retry_eval(sid, _OPTS_JS)
     try:
         opts = json.loads(opts) if isinstance(opts, str) else (opts or [])
     except Exception:                           # noqa: BLE001
         opts = []
-    out: list[str] = []
-    seen: set[str] = set()
     for k in range(min(len(opts or []), 3)):
         clicked = _retry_eval(sid, _CLICK_OPT_JS % k)
         if not (isinstance(clicked, str) and clicked == "ok"):
             continue
         time.sleep(0.8)                         # 条件字段 v-if 渲染
-        probe = _retry_eval(sid, _EXTRAS_JS, rounds=3)
-        for h in _dlg_of(probe):
-            if h not in seen:
-                seen.add(h)
-                out.append(h)
+        out += _grab(sid, seen)
         # 重开下拉准备切下一个选项
         _trusted_click(sid, _SEL_SEL)
         time.sleep(0.6)
@@ -234,9 +299,17 @@ def collect_extras(sid: str, project: str, path: str,
     htmls = _dlg_of(extras)
     if not htmls and may_dialog:
         htmls = _open_dialogs(sid)
+    _clear_dialogs(kb, fname)                   # 旧变体先清：避免新旧两批混在证据里
     saved = 0
-    for html in htmls[:6]:
+    seen: set = set()
+    for html in htmls:
+        fp = _fp(html)
+        if fp in seen:                          # 新增/编辑弹窗同结构：只留一份
+            continue
+        seen.add(fp)
         saved += _save_dialog(kb, fname, saved + 1, html)
+        if saved >= 8:                          # 弹窗×(类型单选+下拉变体)，留 8 份
+            break
     if saved:
         from core.ui import recon_bsk as B
         try:

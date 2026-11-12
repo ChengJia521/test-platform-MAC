@@ -23,8 +23,9 @@ if _REPO not in sys.path:
 def main() -> int:
     ap = argparse.ArgumentParser(description="统一侦察：深浅开关 + 缓存优先")
     ap.add_argument("--project", required=True)
-    ap.add_argument("--backend", choices=["playwright", "ego", "auto"], default=None,
-                    help="默认读 RECON_BACKEND 环境变量，否则 playwright")
+    ap.add_argument("--backend", choices=["playwright", "ego", "auto", "browser_skill"],
+                    default=None,
+                    help="默认读 RECON_BACKEND 环境变量，否则 playwright（browser_skill=BSK 真实浏览器）")
     ap.add_argument("--force", action="store_true", help="强制重跑（忽略缓存）")
     ap.add_argument("--url", default="", help="被测地址（playwright 后端用）")
     ap.add_argument("--paths", default="", help="逗号分隔的额外路径")

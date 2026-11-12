@@ -170,6 +170,20 @@ def _carry_options(project: str, path: str, table: dict) -> int:
     return n
 
 
+def _prior_count(project: str, path: str) -> int:
+    """上一轮该页采到的条目数（采集退化判据，读不到算 0 = 不做判断）。"""
+    try:
+        from core.ui import selector_map as sm
+        return len(sm.entries_of(sm.read_json(sm.map_file(project, path))))
+    except Exception:                          # noqa: BLE001
+        return 0
+
+
+def _too_few(new: int, prior: int) -> bool:
+    """本次远少于上一轮（<1/3）且上一轮够大 → 判骨架快照（SPA 渐进渲染实测）。"""
+    return prior >= 5 and new * 3 < prior
+
+
 def _collect_page(sid: str, project: str, path: str, base: str,
                   dialogs: bool = False, options: bool = False) -> dict:
     """导航 → 同步 → evaluate 采集脚本 → 建表 → 截图 → 落盘。失败只带 error。"""
@@ -182,7 +196,8 @@ def _collect_page(sid: str, project: str, path: str, base: str,
 
 
 def _collect_page_inner(sid: str, project: str, path: str, base: str,
-                        dialogs: bool = False, options: bool = False) -> dict:
+                        dialogs: bool = False, options: bool = False,
+                        retried: bool = False) -> dict:
     nav = _nav(sid, base + path)
     if nav.get("error"):
         return {"path": path, "url": base + path, "count": 0, "table": {},
@@ -220,6 +235,18 @@ def _collect_page_inner(sid: str, project: str, path: str, base: str,
         return {"path": path, "url": base + path, "count": 0, "table": {},
                 "error": "采集脚本无返回：%s" % (eval_err or "页面持续变化")[:120]}
     table, dropped, total = rc.build_table(_StubPage(), raw, project=project)
+    # 采集退化保护：SPA 渐进渲染偶尔只给骨架（实测 46 条的页采成 1 条，且不覆盖
+    # 就等于把上一轮的好数据冲掉）。判据=比上一轮少一个数量级 → 重进一次页面；
+    # 仍退化则如实报错、**不落盘**，保留上一轮结果。页面真精简了：删掉该页 json 重跑。
+    prior = _prior_count(project, path)
+    if _too_few(len(table), prior):
+        if not retried:
+            time.sleep(2.0)
+            return _collect_page_inner(sid, project, path, base, dialogs=dialogs,
+                                       options=options, retried=True)
+        return {"path": path, "url": base + path, "count": 0, "table": {},
+                "error": "采集退化：本次 %d 条 vs 上一轮 %d 条（疑似骨架快照），"
+                         "已保留上一轮结果" % (len(table), prior)}
     # 下拉枚举：逐字段点开下拉是本链路最重的动作（实测单页 30-195s，占整页
     # 耗时 80%）。枚举值几乎不随发布变化，所以默认不重采，直接沿用上一轮的
     # 结果（--options 显式重采）。这样常规侦察回到 ~8s/页。
@@ -276,7 +303,16 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
         return {"ok": False, "backend": "browser_skill",
                 "error": "daemon 未运行：请先在独立终端执行 `bsk daemon start`，"
                          "并确认浏览器扩展已连接（bsk doctor 查看状态）"}
-    base = url.rstrip("/") or url
+    base = (url or "").rstrip("/")
+    if not base:                       # 没传 --url 时与环境档案同源（与 playwright 一致）
+        try:
+            from core.generator import env_profile as _ep
+            base = str((_ep.load(project) or {}).get("base_url") or "").strip().rstrip("/")
+        except Exception:                          # noqa: BLE001
+            base = ""
+    if not base:
+        return {"ok": False, "backend": "browser_skill",
+                "error": "没有被测地址：请在 env_profile.base_url 或 --url 填写测试地址"}
     sid = lc.new_session(_run, _json_of)
     if not sid:
         return {"ok": False, "backend": "browser_skill",
@@ -293,7 +329,7 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
         nav: dict = {}
         if borrowed[0]:                    # 借的标签页停在别的页面 → 导航过去
             for _ in range(3):             # strict observation 会被 SPA 刷新抢走→重试
-                nav = _nav(sid, url)
+                nav = _nav(sid, base)
                 if not nav.get("error"):
                     break
         if nav.get("error"): return {"ok": False, "backend": "browser_skill", "login": "error",
@@ -313,7 +349,7 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
             here, _e = _evaluate(sid, "location.pathname", ctx, obs)
         _need = (str(n_pwd).isdigit() and int(n_pwd or 0) > 0
                  and not re.search(r"register|signup|sign-up", str(here)))
-        if _need and not _wait_login(sid, ctx, obs, url):
+        if _need and not _wait_login(sid, ctx, obs, base):
             return {"ok": False, "backend": "browser_skill", "login": "failed",
                     "error": "登录未完成（等待人工操作超时）"}
         pages: list[dict] = []
