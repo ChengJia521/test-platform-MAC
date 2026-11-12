@@ -19,7 +19,7 @@
     "Google Gemini": {"param": "thinkingConfig", "disabled": {"includeThoughts": false}}
   },
   "providers": {
-    "_comment": "所有可用模型厂商。key 是内部代号（不能重名，chain 要引用它）；每项可填 base_url / key_env 或 key / model / thinking（thinking 的填法见上面 _thinking_comment）。",
+    "_comment": "所有可用模型厂商。key 是内部代号（不能重名，chain 要引用它）；每项可填 base_url / key_env 或 key / model / thinking（thinking 的填法见上面 _thinking_comment）/ headers（端点附加请求头，值里的 ${VAR} 从环境变量展开，密钥与会话 ID 不进本文件）。",
     "glm": {
       "_comment": "智谱 GLM。base_url 填到 API 根（平台自动拼 /chat/completions）。key_env 填 .env 里的变量名。thinking=false：不是推理模型，请求里不带思考参数。",
       "base_url": "https://open.bigmodel.cn/api/paas/v4",
@@ -38,11 +38,22 @@
       "key_env": "YGXNHZY_API_KEY",
       "model": "deepseek-chat",
       "thinking": {"param": "thinking", "disabled": {"type": "disabled"}}
+    },
+    "opencode_go": {
+      "_comment": "OpenCode Go 订阅（OpenAI 兼容）。该端点强制要求 x-opencode-session，不带直接回 400 MissingSessionID；值用 ${环境变量} 占位，会话 ID 放 .env 不入库。模型 ID 以 /openai/v1/models 实际返回为准。thinking 沿用 DeepSeek 系（实测带关思考参数可正常返回）。",
+      "base_url": "https://opencode.ai/inference/go/openai/v1",
+      "key_env": "OPENCODE_GO_API_KEY",
+      "model": "deepseek-v4.1-flash",
+      "headers": {
+        "x-opencode-session": "${OPENCODE_GO_SESSION}",
+        "User-Agent": "test-platform/1.0"
+      },
+      "thinking": {"param": "thinking", "disabled": {"type": "disabled"}}
     }
   },
-  "chain": ["deepseek:deepseek-flash", "ygxnhzy:deepseek-chat", "glm:glm-4.5-air"],
+  "chain": ["opencode_go:deepseek-v4.1-flash", "ygxnhzy:deepseek-chat", "glm:glm-4.5-air"],
   "_chain_comment": "生成用例主链路，按顺序尝试：第 1 个 = 主模型（优先用），失败/超时/解析失败自动切第 2 个（降级模型），再不行第 3 个（兜底模型）。格式 内部代号:模型名。想换主模型 = 把想用的挪到最前面。",
-  "agent_model": "deepseek:deepseek-flash",
+  "agent_model": "opencode_go:deepseek-v4.1-flash",
   "_agent_model_comment": "Agent 链路主模型（UI 执行 Agent / Web Agent 对话用），格式同 chain。一般与 chain 第 1 个一致。",
   "review_model": "glm:glm-4.5-air",
   "_review_model_comment": "对比/交叉评审模型（生成后另请一个模型复查用例质量）。建议与主模型不同厂商/型号，避免同源自验。",

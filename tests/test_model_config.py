@@ -67,12 +67,16 @@ def tmp_cfg(tmp_path):
 
 
 def test_repo_config_is_current_chain():
-    """仓库里的 models.json 必须是当前线上链路，且注释键已被剔除。"""
+    """仓库里的 models.json 必须是当前生效链路，且注释键已被剔除。
+
+    换主模型时这里要同步改：它是防止「配置和代码各说一套」的守护断言，
+    不是随手可跳过的格式检查。
+    """
     mc.reload()
     cfg = mc.load()
-    assert mc.chain() == ["deepseek:deepseek-flash", "ygxnhzy:deepseek-chat",
-                          "glm:glm-4.5-air"]
-    assert mc.agent_model() == "deepseek:deepseek-flash"
+    assert mc.chain() == ["opencode_go:deepseek-v4.1-flash",
+                          "ygxnhzy:deepseek-chat", "glm:glm-4.5-air"]
+    assert mc.agent_model() == "opencode_go:deepseek-v4.1-flash"
     assert mc.review_model() == "glm:glm-4.5-air"
     assert not [k for k in cfg if k.startswith("_")], "注释键没被剔除"
     assert mc.status()["error"] == ""

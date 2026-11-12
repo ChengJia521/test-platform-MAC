@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from core import ca_trust as _ca_trust  # macOS 根证书
 
-from core import model_breaker, model_config, usage_log  # noqa: F401
+from core import model_breaker, model_config, model_headers, usage_log  # noqa: F401
 
 # 提示词构建（兼容旧引用：build_prompt/CHECKLIST/SYSTEM_TEMPLATE 仍从这里可取）。
 from core.generator.case_prompt import CHECKLIST          # noqa: E402,F401
@@ -81,11 +81,15 @@ def chat(model: str, prompt, max_tokens: int | None = None,
     # 发哪个参数、关掉时发什么值，全由 config/models.json 的 thinking 模板决定
     # （DeepSeek=thinking、OpenAI=reasoning_effort、Gemini=thinkingConfig），代码不认厂商名。
     payload.update(model_config.thinking_payload(provider))
+    # 端点差异只落在配置里：有的网关除 Authorization 还要会话 ID / 自定义 UA，
+    # 由 config/models.json 的 provider.headers 声明，代码不认厂商名。
+    req_headers = {"Authorization": f"Bearer {_key(provider)}",
+                   "Content-Type": "application/json"}
+    req_headers.update(model_headers.headers(provider))
     req = urllib.request.Request(
         PROVIDERS[provider] + "/chat/completions",
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Authorization": f"Bearer {_key(provider)}",
-                 "Content-Type": "application/json"},
+        headers=req_headers,
         method="POST",
     )
     t0 = time.time()

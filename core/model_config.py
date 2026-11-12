@@ -24,6 +24,8 @@ import os
 import threading
 from collections.abc import Iterator, Mapping, Sequence
 
+from core import env_bootstrap  # .env 里的 key_env 变量补齐（不覆盖已 export 的值）
+
 _DEFAULT_CONFIG_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "models.json")
 CONFIG_PATH = _DEFAULT_CONFIG_PATH
@@ -89,6 +91,7 @@ def _validate(cfg) -> list:
 
 def load(force: bool = False) -> dict:
     """返回当前生效的配置（已剔除注释）。文件变了会自动重读。"""
+    env_bootstrap.load()          # CLI/Web/Agent 三个入口都不用再手工 export key
     sig = _sig(CONFIG_PATH)
     with _LOCK:
         if not force and _STATE["cfg"] is not None and sig == _STATE["sig"]:
