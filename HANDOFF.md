@@ -250,7 +250,8 @@ git add -f "data/projects/<项目>/cases/ui/<文件名>.xlsx"
 | 坑 | 现象 | 正确做法 |
 |---|---|---|
 | data/* 不入库 | 里面有明文密码和真实域名 | 交付前 `delivery_fixes.redact_env_secrets` 清零；证据文件名别带 secret |
-| GitHub 推送 | 直推报 non-fast-forward（远端历史早前经 API 重建过，SHA 不同） | 先看是否真需要 force；本机有链式推送脚本 `.tmp/push_chain.py`（**未入库**，换机器需重建） |
+| GitHub 推送 | 直推报 non-fast-forward（远端历史早前经 API 重建过，SHA 不同） | 用 `scripts/sync_remote_tree.py <branch> <msg>` 按**完整树**同步；推完比对 tree 核验 0 差异，**别只看「推送成功」** |
+| 推送静默漏文件 | 早期按「单提交增量」重建 tree：base_tree 取远端 parent，远端 parent 缺过更早的提交时改动**永远补不上**，而每次都打印成功（实测漏 18 处：`core/ui/locator_*`、`assertion_*`、`.gitignore` 等） | 只认完整树同步 + 推后核验；`git status` 看着干净不代表远端有 |
 | 业务词基线 | `config/business_words.json` 记录每个文件的业务词数，**只许减不许增** | 新代码注释里别写项目词（「轨迹」「下载中心」这类）；用通用表述 |
 | 文件行数 | 全局 400 行/文件（`tests/test_file_size_budget.py`），翻译层也是 400 | 别为压行而压行；超了就拆模块而不是删注释 |
 | 编码 | Windows 下中文文件名、CRLF 警告 | 读表用 `spec_io.read_workbook`，别用 pandas 裸读 |
@@ -283,9 +284,21 @@ env -u PYTHONPATH .venv/Scripts/python.exe -m pytest <生成的脚本>.py -q \
 python -c "from core.ui import run_report; print(run_report.post_analysis('<run目录>', '<项目>'))"
 ```
 
+**GitHub 同步（已入库，别再手写）**：
+
+```bash
+python3 scripts/sync_remote_tree.py win-dev "提交说明"                    # 工作分支
+python3 scripts/sync_remote_tree.py main  "提交说明" --keep-remote-only   # 默认分支，保留 bugs/ 等远端独有文件
+python3 scripts/sync_remote_tree.py main  "试跑" --dry-run                # 只打印差异不推送
+```
+
+推完必须核验远端 tree 与本地 HEAD 的 blob sha 全等（`--dry-run` 重跑一次得到
+「远端已与本地一致」即通过）。**不要用早期的 `.tmp/push_chain.py`**：它只补单提交增量，
+远端缺过更早提交时会静默漏文件（实测漏 18 处），打印的成功是假的。
+
 **本机 `.tmp/` 下的临时脚本**（未入库，换机器没有，按需重建）：
-`regen_coldchain.py`（按原用例标题回取 20 条重生脚本）、`rerun2.py`（建 run + 跑 pytest + 收尾分析）、
-`push_chain.py`（GitHub 链式推送）。它们不是正式入口，别当依赖。
+`regen_coldchain.py`（按原用例标题回取 20 条重生脚本）、`rerun2.py`（建 run + 跑 pytest + 收尾分析）。
+它们不是正式入口，别当依赖。
 
 ---
 
