@@ -2,6 +2,8 @@
 
 这里只放「怎么断」：取值断言要容忍页面截断/格式化（`to_have_value` 是精确比较），
 文案断言要把候选一次等齐，未通过列表要按**两列**断（行号列 + 原因行）。
+宽松命中（截断/前缀/包含）放行但打 `[expect-heal]` 复核警告——放宽匹配不许
+静默通过（V3.2 expect_healer 纪律）。
 拼进生成脚本后与动作 helper 同一个命名空间，函数间直接调用。
 """
 
@@ -26,8 +28,22 @@ def _expect_value(page, label, value, kind: str = "text") -> None:
         raise AssertionError("字段「%s」默认应为空，实际显示 %r" % (label, got))
     if not flat_got:
         raise AssertionError("字段「%s」没有显示值（期望 %s）" % (label, want))
-    if flat_got == flat_want or flat_got.startswith(flat_want) \\
-            or flat_want.startswith(flat_got) or flat_want in flat_got:
+    if flat_got == flat_want:
+        return
+    # 宽松命中（截断/前缀/包含）＝期望值被页面截断或格式化后的人工复核场景：
+    # 放行但必须留痕（V3.2 expect_healer 纪律：放宽匹配不许静默通过），
+    # 复核提示打进 pytest 输出，收尾归因（failure_taxonomy）能据此收敛。
+    if (flat_got.startswith(flat_want) or flat_want.startswith(flat_got)
+            or flat_want in flat_got):
+        _healed = ("宽松匹配命中：期望 %r，实际 %r（可能为页面截断或格式化）——"
+                   "建议人工复核该断言" % (want, got))
+        print("[expect-heal] %s" % _healed)
+        try:
+            import allure as _allure
+            _allure.attach(_healed, name="expect-heal",
+                           attachment_type=_allure.attachment_type.TEXT)
+        except Exception:                          # noqa: BLE001  无 allure 不拦断言
+            pass
         return
     raise AssertionError("字段「%s」显示 %r，期望 %r（页面截断/格式化后仍不匹配）"
                          % (label, got, want))

@@ -2868,7 +2868,26 @@ def _finalize_run(run: dict, script: str, env: dict, rc: int, out: str,
                                test_user=env.get("TEST_USER", ""),
                                has_pass=bool(env.get("TEST_PASS"))))
     _kb_writeback(run)
+    _ui_post_analysis(run)
     return html_path
+
+
+def _ui_post_analysis(run: dict) -> None:
+    """UI 跑完自动落三份分析文件（归因/缺陷草稿/进度报告）。
+
+    V3.2 配套能力：判完自动沉淀，不再靠手动跑 diagnose_failures.py。
+    只追加文件、不改 result.json 的计数口径；异常静默（增益不是依赖）。
+    """
+    if str(run.get("kind") or "ui") != "ui":
+        return
+    try:
+        from core.ui import run_report
+        made = run_report.post_analysis(str(run.get("dir") or ""),
+                                        str(run.get("project") or ""))
+        if made:
+            print("[run-report] 已生成：%s" % "、".join(made.values()))
+    except Exception as e:  # noqa: BLE001
+        print(f"[run-report] 分析跳过：{type(e).__name__}: {e}")
 
 
 def _kb_writeback(run: dict) -> None:
