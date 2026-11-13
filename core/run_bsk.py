@@ -45,6 +45,11 @@ _OPEN = re.compile(r"(?:打开|进入|访问|前往)\s*[「『]([^」』]{1,20})
 _TEXT = re.compile(r'to_contain_text\("([^"]{1,80})"\)')
 _VALUE = re.compile(r'_expect_value\(page,\s*"([^"]{1,20})",\s*"([^"]{0,40})"\)')
 _URL = re.compile(r'to_have_url\(re\.compile\(r"([^"]{1,80})"\)\)')
+# 结果集断言：`not_to_have_count(0)` 就是「表格非空」。这类断言占比不小（388 条稿
+# 里 weak 类 181 条），早先执行层不认，整条用例都被判「需人工」白放着。
+_ROWS = re.compile(r'not_to_have_count\(0\)')
+# 任一文案可见：字段别名场景（同字段页面叫法不同），命中其一即过
+_ANY = re.compile(r'_expect_any_text\(page,\s*"([^"]{1,24})"((?:,\s*"[^"]{1,24}")*)\)')
 
 
 def _steps(text: str) -> list[str]:
@@ -58,11 +63,19 @@ def _route_of(project: str, page: str) -> str:
     return eg._locate(page, eg._routes(project))
 
 
-def _asserts(expect: str) -> list[tuple[str, str, str]]:
-    """预期 → [(类型, a, b)]；有一句翻不出就返回空（=需人工）。"""
+def _asserts(expect: str, module: str = "", steps: list[str] | None = None
+             ) -> list[tuple[str, str, str]]:
+    """预期 → [(类型, a, b)]；有一句翻不出就返回空（=需人工）。
+
+    module / step 必须传：断言链里有依赖模块与配对步骤的分支（借步骤里的控件名、
+    按模块取表格证据）。以前这里裸调 `_deterministic(s)`，同一句话在审计里判
+    「可判定」、在分诊里判「翻不出」，两套口径打架（实测字典页 3 句全被误判）。
+    """
     out = []
-    for s in split_expect(expect):
-        code, kind, _ = rules._deterministic(s)
+    steps = steps or []
+    for i, s in enumerate(split_expect(expect)):
+        code, kind, _ = rules._deterministic(
+            s, module=module, step=steps[i] if i < len(steps) else "")
         if kind == "todo":
             return []
         m = _VALUE.search(code)
@@ -72,6 +85,14 @@ def _asserts(expect: str) -> list[tuple[str, str, str]]:
         m = _URL.search(code)
         if m:
             out.append(("url", m.group(1), ""))
+            continue
+        m = _ANY.search(code)
+        if m:
+            alts = [m.group(1)] + re.findall(r'"([^"]{1,24})"', m.group(2) or "")
+            out.append(("any", "|".join(alts), ""))
+            continue
+        if _ROWS.search(code):
+            out.append(("rows", "", ""))
             continue
         m = _TEXT.search(code)
         if m:
@@ -91,7 +112,8 @@ def triage(cases: list[dict], project: str, allow_write: bool = False) -> list[d
     for case in cases or []:
         page = str(case.get("页面菜单") or case.get("模块") or "")
         steps = _steps(case.get("测试步骤"))
-        asserts = _asserts(case.get("预期结果"))
+        asserts = _asserts(case.get("预期结果"),
+                           module=str(case.get("模块") or ""), steps=steps)
         acts = []
         bad = ""
         for si, s in enumerate(steps):
@@ -149,7 +171,9 @@ _SET_JS = ("((f,v)=>{const vis=e=>{const r=e.getBoundingClientRect();"
            "||q.find(e=>near(e).indexOf(f)>=0)"
            "||q.find(e=>norm(e.id||'').indexOf(norm(f))>=0)"
            "||q.find(e=>norm(e.name||'').indexOf(norm(f))>=0);};"
-           "const hit=(dlg&&pick(dlg))||pick(document);"
+           # 有弹窗就只在弹窗里找：退到全文档会命中查询区的同名字段，
+           # 填进去后断言从弹窗读、永远读到空值（真机实测踩过）。
+           "const hit=dlg?pick(dlg):pick(document);"
            "if(!hit)return 'no-field';"
            "const proto=hit.tagName==='TEXTAREA'?window.HTMLTextAreaElement:window.HTMLInputElement;"
            "const set=Object.getOwnPropertyDescriptor(proto.prototype,'value').set;"
@@ -172,9 +196,20 @@ _CLICK_TEXT_JS = ("((t)=>{const vis=e=>{const r=e.getBoundingClientRect();"
                   "el.dispatchEvent(new MouseEvent(k,{bubbles:true,cancelable:true}));"
                   "return 'ok';})(%s)")
 _HAS_TEXT_JS = "document.body.innerText.indexOf(%s)>=0"
-_FIELD_VAL_JS = ("(()=>{const q=[...document.querySelectorAll('input,textarea')];"
-                 "const f=%s;const hit=q.find(e=>String((e.placeholder||'')+"
-                 "(e.getAttribute('aria-label')||'')+(e.name||'')).indexOf(f)>=0);"
+# 取值：作用域必须跟 _SET_JS 一致（先可见弹窗、再全文档）。以前这里全文档取第一个，
+# 页面查询区有个同名字段，于是「弹窗里填完、读到查询区的空框」，正常用例被判 FAIL
+# （真机实测：字典新增弹窗「字典名称」填了值，读回是空串）。
+_FIELD_VAL_JS = ("(()=>{const vis=e=>{const r=e.getBoundingClientRect();"
+                 "return !!e.getClientRects().length&&r.width>2;};"
+                 "const norm=x=>String(x||'').replace(/\\s+/g,'');"
+                 "const f=%s;"
+                 "const near=e=>String((e.closest('[class*=form-item],[class*=form__item]')"
+                 "||e.parentElement||{}).innerText||'');"
+                 "const pick=(root)=>{const q=[...root.querySelectorAll('input,textarea')].filter(vis);"
+                 "return q.find(e=>norm(e.placeholder||'').indexOf(norm(f))>=0)"
+                 "||q.find(e=>near(e).indexOf(f)>=0);};"
+                 "const dlg=[...document.querySelectorAll('[role=dialog],[class*=modal]')].filter(vis).pop();"
+                 "const hit=(dlg&&pick(dlg))||pick(document);"
                  "return hit?String(hit.value):'__no__';})()")
 
 
@@ -221,6 +256,22 @@ def _ev(sid: str, js: str):
 def _check_one(sid: str, assert_: tuple) -> tuple[str, str]:
     """验一条预期，返回 ('' | FAIL | 需人工, 说明)。"""
     kind, a, b = assert_
+    if kind == "rows":
+        n = _ev(sid, ("(()=>{const vis=e=>{const r=e.getBoundingClientRect();"
+                      "return !!e.getClientRects().length&&r.height>1;};"
+                      "return [...document.querySelectorAll('table tbody tr,[class*=row]')]"
+                      ".filter(e=>vis(e)&&String(e.innerText||'').trim()).length;})()"))
+        if not isinstance(n, int) or n <= 0:
+            return "FAIL", "结果集为空（表格无数据行）"
+        return "", ""
+    if kind == "any":
+        body = _ev(sid, "document.body.innerText") or ""
+        if not isinstance(body, str):
+            return "需人工", "取页面正文失败"
+        for alt in str(a).split("|"):
+            if alt and alt in body:
+                return "", ""
+        return "FAIL", "页面上没有以下任一文案：%s" % "、".join(str(a).split("|")[:3])
     if kind == "text":
         ok = _ev(sid, _HAS_TEXT_JS % json.dumps(a, ensure_ascii=False))
         if ok is not True:
@@ -252,30 +303,39 @@ def _run_one(sid: str, item: dict, base: str) -> tuple[str, str]:
     time.sleep(1.2)
     notes: list[str] = []
     asserts = list(enumerate(item["asserts"]))
-    # 页面打开 = 第 0 步已完成：对应「进入页面就能成立」的预期（如「输入框默认为空」）
-    # 必须在任何动作之前先验，否则等填完值再验，正常用例会被判成失败。
-    first = item["acts"][0][3] if item["acts"] else 0
-    while asserts and asserts[0][0] < first:
+    # 页面打开后先验第 0 条预期（「进入页面就该成立」那类，如「输入框默认为空」）。
+    while asserts and asserts[0][0] == 0:
         _, one = asserts.pop(0)
         state, why = _check_one(sid, one)
         if state:
             return state, why
-    for act in item["acts"]:
+    # 预期序号与**动作序号**（不是步骤序号）对齐：第 i 条预期在「第 i-1 个动作」
+    # 做完后验。早先用步骤序号比较，遇到「有步骤没动作」（进入页面、查看列表）就
+    # 错位——真机实测：填完「字典名称」立刻跑去验它，此时值还没写进去，判 FAIL。
+    for pos, act in enumerate(item["acts"]):
         kind, a, b, si = act
         if kind == "fill":
-            got = _ev(sid, "%s(%s,%s)" % (_SET_JS, json.dumps(a, ensure_ascii=False),
-                                          json.dumps(b, ensure_ascii=False)))
-            if got != "ok":
-                return "需人工", "控件「%s」定位不到" % a
+            back = ""
+            for attempt in range(2):
+                got = _ev(sid, "%s(%s,%s)" % (_SET_JS, json.dumps(a, ensure_ascii=False),
+                                              json.dumps(b, ensure_ascii=False)))
+                if got != "ok":
+                    return "需人工", "控件「%s」定位不到" % a
+                back = _ev(sid, _FIELD_VAL_JS % json.dumps(a, ensure_ascii=False))
+                if str(back) == str(b):
+                    break
+                time.sleep(0.6)               # 弹窗动画/联动渲染，重试一次
+            if str(back) != str(b):
+                return "需人工", "控件「%s」填值未生效（回读 %r）" % (a, str(back)[:12])
         else:
             hit, used = _click_any(sid, a)
             if not hit:
                 return "需人工", "按钮/入口「%s」找不到" % a
             if used != a:
                 notes.append("用例写「%s」，真机为「%s」" % (a, used))
-            time.sleep(0.8)
-        # 该步对应的预期（含前面没等到步骤的）现在可以验了
-        while asserts and asserts[0][0] <= si:
+            time.sleep(1.2)                   # 弹窗/面板动画：0.8s 时容器还取不到
+        # 该动作对应的预期（含前面没等到动作的）现在可以验了
+        while asserts and asserts[0][0] - 1 <= pos:
             _, one = asserts.pop(0)
             state, why = _check_one(sid, one)
             if state:
@@ -306,8 +366,13 @@ def run(items: list[dict], project: str, base: str, limit: int = 20,
         for idx, item in enumerate(todo):
             marks: list[str] = []
             if item.get("kind") == "write":
-                # 写类必做：先给自建数据打唯一标识，跑完才能按标识删回来
-                item["acts"], marks = td.stamp(item["acts"], idx)
+                # 写类必做：先给自建数据打唯一标识，跑完才能按标识删回来。
+                # 预期里同样的值要跟着换，否则断言拿原值比、必假失败。
+                old_acts = list(item["acts"])
+                item["acts"], marks = td.stamp(old_acts, idx)
+                if marks:
+                    item["asserts"] = td.remap_asserts(
+                        item["asserts"], old_acts, item["acts"])
             state, why = _run_one(sid, item, base)
             if marks:
                 clean, detail = td.cleanup(sid, marks)

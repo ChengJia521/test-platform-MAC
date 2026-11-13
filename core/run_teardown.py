@@ -23,7 +23,7 @@ import time
 
 from core.ui import test_data_guard as guard
 
-__all__ = ["stamp", "cleanup", "STAMP_PREFIX"]
+__all__ = ["stamp", "cleanup", "remap_asserts", "STAMP_PREFIX"]
 
 STAMP_PREFIX = "AT"
 _CONFIRM = ("确定", "确认", "是", "删除")
@@ -69,6 +69,32 @@ def stamp(acts: list[tuple], seq: int = 0) -> tuple[list[tuple], list[str]]:
             marks.append(b)
         out.append(tuple(act[:2]) + (b,) + tuple(act[3:]))
     return out, marks
+
+
+def remap_asserts(asserts: list[tuple], old_acts: list[tuple],
+                  new_acts: list[tuple]) -> list[tuple]:
+    """把预期里被加过标识的值同步换成新值。
+
+    给数据打标识后，用例预期还写着原值，断言必然不等（实测「字典名称」取值
+    与预期差一截，正常用例被判 FAIL）。预期是被测对象，值变了预期就得跟着变。
+    """
+    pairs = {}
+    for o, n in zip(old_acts or [], new_acts or []):
+        if len(o) > 2 and len(n) > 2 and o[2] != n[2]:
+            pairs[str(o[2])] = str(n[2])
+    if not pairs:
+        return list(asserts or [])
+    out = []
+    for kind, a, b in asserts or []:
+        out.append((kind, a, pairs.get(str(b), b)))
+    return out
+
+
+def _has_mark(sid: str, mark: str) -> bool:
+    """当前页面正文里有没有这个标识（比「能不能定位到行」更可靠）。"""
+    got = _ev(sid, "document.body.innerText.indexOf(%s)>=0"
+              % json.dumps(mark, ensure_ascii=False))
+    return got is True
 
 
 def _ev(sid: str, js: str):
@@ -117,12 +143,20 @@ def cleanup(sid: str, marks: list[str]) -> tuple[bool, str]:
     if not marks:
         return True, ""
     left: list[str] = []
+    deleted = 0
+    absent = 0
     for mark in marks:
         if not _search(sid, mark):
             left.append(mark)
             continue
+        if not _has_mark(sid, mark):
+            # 搜索后正文里根本没有这个标识 = 这条数据没建成（或搜索根本没执行成功
+            # 但页面已刷新）。早先直接把「定位不到行」当残留，实测把「没建成」误报
+            # 成脏数据，白吓一跳。真正有风险的只有「正文里有、却删不掉」。
+            absent += 1
+            continue
         if _ev(sid, _ROW_JS % json.dumps(mark, ensure_ascii=False)) != 1:
-            left.append(mark)                     # 查询后仍找不到行 → 可能本就没建成
+            left.append(mark)                     # 正文有但定位不到行 → 删不掉，算残留
             continue
         if _ev(sid, _DEL_JS) != "ok":
             left.append(mark)
@@ -135,6 +169,14 @@ def cleanup(sid: str, marks: list[str]) -> tuple[bool, str]:
         _search(sid, mark)                        # 复查
         if _ev(sid, _ROW_JS % json.dumps(mark, ensure_ascii=False)) == 1:
             left.append(mark)
+        else:
+            deleted += 1
     if left:
         return False, "脏数据残留：%s" % "、".join(left[:4])
-    return True, "已恢复（删除自建数据 %d 条）" % len(marks)
+    # 只报**实际删掉的**条数。以前按标识个数回「已删除 N 条」，导航失败一条都没
+    # 建起来也照样这么说——假成功比失败更糟，报告会被它骗过去。
+    if deleted:
+        return True, "已删除自建数据 %d 条" % deleted
+    if absent:
+        return True, "确认无残留（%d 个标识在页面上不存在，未创建成功）" % absent
+    return True, ""

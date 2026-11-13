@@ -20,6 +20,7 @@ if _REPO not in sys.path:
 import openpyxl  # noqa: E402
 
 from core import run_bsk  # noqa: E402
+from core.ui import assertion_cache  # noqa: E402
 
 
 def _read(path: str) -> list[dict]:
@@ -62,13 +63,17 @@ def main() -> int:
         return 2
 
     cases = _read(a.cases)
-    items = run_bsk.triage(cases, a.project, allow_write=a.write)
+    # 必须设断言缓存上下文：不设会退化成「所有字段都查无此词」，证据闸全 miss，
+    # 同一句话在审计里可判定、在这里翻不出（实测字典页 3 句全被判需人工）。
+    with assertion_cache.use(a.project):
+        items = run_bsk.triage(cases, a.project, allow_write=a.write)
     stat = {}
     for it in items:
         stat[it["state"]] = stat.get(it["state"], 0) + 1
     print("用例 %d 条 → %s" % (len(items),
                               "，".join("%s %d" % (k, v) for k, v in sorted(stat.items()))))
-    done = run_bsk.run(items, a.project, base, limit=a.limit)
+    with assertion_cache.use(a.project):
+        done = run_bsk.run(items, a.project, base, limit=a.limit)
     res = {id(x["case"]): x for x in done}
 
     # 回写：测试结果列（PASS/FAIL/需人工/环境问题）+ 截图列留空待补

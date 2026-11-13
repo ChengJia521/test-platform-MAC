@@ -222,6 +222,20 @@ def route(text: str, project: str = "", routes: list[dict] | None = None,
 # 被 redirect 掉、一条都没产出。600 字是分界：用户指令极少超过它，而最短的
 # 需求文档也远超它。
 GATE_MAX_CHARS = 600
+# 需求正文的形态特征（与领域无关）：多行、markdown 表格、编号小标题。
+# 只靠字数判会漏掉**短章节**——实测一个 332 字的需求片段（8 行 + 一张字段表）
+# 仍在 600 阈值内，被当一句话指令分给了 UI 自动化，一条用例都没产出。
+_TABLE_ROW = re.compile(r"(?:^|\n)\s*\|[^\n]*\|")
+_NUM_HEAD = re.compile(r"(?:^|\n)\s*\d+(?:\.\d+)+\s*\S")
+
+
+def _looks_like_doc(text: str) -> bool:
+    """像需求正文而不像一句话指令。宁可放行生成，也不要把需求挡在门外。"""
+    raw = str(text or "")
+    lines = [ln for ln in raw.splitlines() if ln.strip()]
+    if len(lines) >= 3:
+        return True
+    return bool(_TABLE_ROW.search(raw) or _NUM_HEAD.search(raw))
 
 
 def gate(agent: str, text: str, project: str = "") -> dict | None:
@@ -229,6 +243,8 @@ def gate(agent: str, text: str, project: str = "") -> dict | None:
     if not str(text or "").strip():
         return None
     if len(_norm(text)) > GATE_MAX_CHARS:      # 长文=需求正文，不做意图分流
+        return None
+    if _looks_like_doc(text):                  # 短章节也是需求正文，同样不分流
         return None
     res = route(text, project)
     target = str(res.get("agent") or "")
