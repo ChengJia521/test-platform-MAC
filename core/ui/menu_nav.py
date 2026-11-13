@@ -31,7 +31,7 @@ import re
 
 from core.ui import menu_tree
 
-__all__ = ["use", "parent_of", "MENU_HELPERS"]
+__all__ = ["use", "parent_of", "is_page_entry", "MENU_HELPERS"]
 
 _ACTIVE: contextvars.ContextVar = contextvars.ContextVar("ui_menu_nav", default="")
 
@@ -44,6 +44,28 @@ def use(project: str = ""):
         yield
     finally:
         _ACTIVE.reset(token)
+
+
+def is_page_entry(name: str) -> bool:
+    """这个名字是采到的**页面入口**吗（菜单项或路由页面标题）。
+
+    菜单树只采到前两层时，三级以上的叶子在树里查不到父级；但路由表
+    （bsk_routes.json，页面自己的标题）仍记着它 → 可以走「父级未知」的
+    导航（_nav_menu 逐个展开折叠分组找到叶子）。
+    只认采到的事实，不猜。
+    """
+    proj = _ACTIVE.get()
+    if not proj:
+        return False
+    key = re.sub(r"\s+", "", str(name or ""))
+    if len(key) < 2:
+        return False
+    for top, items in menu_tree.grouped(proj):
+        if top == key:
+            return True
+        if any(item == key for item in items):
+            return True
+    return key in set(menu_tree.route_items(proj))
 
 
 def parent_of(name: str) -> str:
@@ -69,6 +91,43 @@ def parent_of(name: str) -> str:
 # 「试过哪些 role」的可读错误，比导航阶段吞掉异常更好定位。
 MENU_HELPERS = '''
 # --------------------------------------------------------------- 菜单导航
+def _expand_groups(page) -> bool:
+    """把当前可见的**折叠菜单分组**逐个展开一遍；展开过返回 True。
+
+    为什么需要：真实系统的侧边栏常是三层以上（一级 > 二级分组 > 叶子），
+    而采集到的菜单树往往只有前两层 → 只展开一级菜单仍找不到叶子。
+    这里不认层级、不认业务词：凡是「可展开（aria-expanded=false）或带
+    子菜单容器」的可见菜单项都点一次，靠后续重试命中目标叶子。
+    点开分组是幂等的（再点会收起），但只在本步「找不到叶子」时才做。
+    """
+    cands = []
+    for sel in ('[aria-expanded="false"]', '[class*="sub-menu"]',
+                '[class*="submenu"]', '[class*="menu-item-group"]'):
+        try:
+            loc = page.locator(sel)
+            for i in range(min(loc.count(), 20)):
+                el = loc.nth(i)
+                try:
+                    if not el.is_visible():
+                        continue
+                    if el.get_attribute("aria-expanded") == "true":
+                        continue
+                except Exception:
+                    continue
+                cands.append(el)
+        except Exception:
+            continue
+    hit = False
+    for el in cands:
+        try:
+            el.dispatch_event("click")
+            page.wait_for_timeout(350)
+            hit = True
+        except Exception:
+            continue
+    return hit
+
+
 def _nav_menu(page, top, name):
     """进入二级菜单「name」（属一级菜单 top）：用 DOM 事件直接触发其路由监听。
 
@@ -80,11 +139,15 @@ def _nav_menu(page, top, name):
     所以这里直接派发 click 事件给目标节点，绕过遮罩与折叠态。常规系统无此类
     遮挡时，下方真实点击分支会先命中，行为不变。
 
-    两个补充（冷链真机实测，都是通用形态）：
+    三个补充（真机实测，都是通用形态）：
     1. **叶子不在 DOM 时先展开一级菜单**：折叠菜单的子项常是懒渲染的，
        没展开就根本查不到叶子 → 点一级菜单（top）再重试。
     2. **菜单名可能带「分组-」前缀**（用例写「规则管理-装卸频次分级规则」，
        页面叶子只写「装卸频次分级规则」）→ 精确匹配落空时去掉前缀再试。
+    3. **菜单可能是三层以上**（实测：一级 > 二级分组 > 叶子，如
+       「运营管理 > 规则管理 > 装卸频次分级规则」）：只展开一级仍找不到叶子
+       → 再把当前可见的折叠分组**逐个**展开一遍再重试。这里不认层级、
+       不认业务词：凡「可展开且当前折叠」的菜单项都点一次，靠重试命中。
     """
     cands = [str(name or "").strip()]
     if "-" in cands[0]:
@@ -128,6 +191,9 @@ def _nav_menu(page, top, name):
             page.wait_for_timeout(800)
         except Exception:                    # noqa: BLE001  展开不了也继续试
             pass
+        if _try_leaf():
+            return
+    if _expand_groups(page):                # 三层以上：把折叠分组逐个展开
         if _try_leaf():
             return
     raise AssertionError(

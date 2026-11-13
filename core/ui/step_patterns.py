@@ -28,7 +28,8 @@ from core.ui.data_files import _quote, _upload_line
 from core.ui.step_click import click_line as _click_line
 from core.ui.step_lexicon import (_CHAIN_TIDY_RE, _CHAIN_VERBS, _CHECK_RE,
                                   _CROSS_PAGE_RE, _DOWNLOAD_RE, _L, _R,
-                                  _UPLOAD_RE, _VAGUE_RE, _ACTION_VERBS)
+                                  _UPLOAD_RE, _VAGUE_RE, _ACTION_VERBS,
+                                  is_browser_refresh)
 from core.ui.syntax_guard import LINE_BREAK_RE, cmt, one_line
 from core.ui.value_extract import is_noisy as _noisy
 
@@ -178,18 +179,24 @@ def _translate_single(s: str, out: list[str], allow_bare_input: bool,
         return
 
     # 4) 刷新页面 → page.reload()。
+    #    只有「刷新」指**浏览器/页面本身**时才 reload；页面上的【刷新】**按钮**
+    #    （工具栏/列表区常见）必须真点那个按钮，否则脚本刷页面、用例要的却是
+    #    「点了刷新后列表出现错误提示」（2026-11-13 冷链真机：抢走本分支后
+    #    生成 page.reload() + _click_named(page, "工具栏的【") → 必假失败）。
     if "刷新" in s:
-        # 「点击浏览器刷新按钮」「点击【浏览器】刷新」都是浏览器自身的刷新，不是
-        # 页面上的「浏览器」控件——前缀必须整个剥掉，否则会生成
-        # get_by_role('button', name="浏览器") 然后白等 30 秒（2026-10-27 test_05）。
-        _chain_prefix(re.sub(
-            r"(?:点击)?\s*[【「\[]?\s*浏览器\s*[】」\]]?\s*(?:上)?的?\s*"
-            r"(?:刷新)?(?:按钮)?$",
-            "", s[:s.index("刷新")]),
-            out, allow_bare_input, depth)
-        out.append("    page.reload()")
-        _chain(s[s.index("刷新") + 2:], out, allow_bare_input, depth)
-        return
+        _pre_txt = s[:s.index("刷新")]
+        if is_browser_refresh(s):
+            # 「点击浏览器刷新按钮」「点击【浏览器】刷新」是浏览器自身的刷新，不是
+            # 页面上的「浏览器」控件——前缀必须整个剥掉，否则会生成
+            # get_by_role('button', name="浏览器") 然后白等 30 秒（2026-10-27 test_05）。
+            _chain_prefix(re.sub(
+                r"(?:点击)?\s*[【「\[]?\s*浏览器\s*[】」\]]?\s*(?:上)?的?\s*"
+                r"(?:刷新)?(?:按钮)?$",
+                "", _pre_txt),
+                out, allow_bare_input, depth)
+            out.append("    page.reload()")
+            _chain(s[s.index("刷新") + 2:], out, allow_bare_input, depth)
+            return
 
     # 4.5) 本平台真实动作（core/ui/action_patterns.py）：切页签 / 双击 / 右键 /
     #      悬浮 / 滚动 / 框选 / 拖动时间轴 / 地图缩放 / 导出 / 回放倍速 / 勾选 /

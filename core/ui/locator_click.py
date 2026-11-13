@@ -176,26 +176,29 @@ def _click_named(page, name, role: str = "") -> None:
         _settle_click(page)
         return True
 
+    _name_variants = _name_candidates(name)
+
     def _attempt() -> bool:
         # ① role（映射表记的真实 role 排最前，其余按常见顺序）
         for exact in (True, False):
             for one in roles:
-                try:
-                    if _hit(root.get_by_role(one, name=name, exact=exact), "role"):
-                        return True
-                except Exception:
-                    tried.append("role=%s" % one)
-                    continue
+                for nm in _name_variants:
+                    try:
+                        if _hit(root.get_by_role(one, name=nm, exact=exact), "role"):
+                            return True
+                    except Exception:
+                        tried.append("role=%s" % one)
         # ② label（表单字段旁的按钮/链接偶尔带 label）
-        try:
-            if _hit(root.get_by_label(name), "label"):
-                return True
-        except Exception:
-            tried.append("label")
-        # ③ text（先精确再子串）
-        for exact in (True, False):
+        for nm in _name_variants:
             try:
-                if _hit(root.get_by_text(name, exact=exact), "text"):
+                if _hit(root.get_by_label(nm), "label"):
+                    return True
+            except Exception:
+                tried.append("label")
+        # ③ text（先精确再子串）
+        for exact, nm in [(e, n) for e in (True, False) for n in _name_variants]:
+            try:
+                if _hit(root.get_by_text(nm, exact=exact), "text"):
                     return True
             except Exception:
                 tried.append("text")
@@ -206,7 +209,7 @@ def _click_named(page, name, role: str = "") -> None:
                     return True
             except Exception:
                 tried.append(attr)
-        # ⑤ CSS 兜底：只在图标按钮（kind=icon-btn，语义层天然无文本）上启用
+        # ⑤ CSS 兜底        # ⑤ CSS 兜底：只在图标按钮（kind=icon-btn，语义层天然无文本）上启用
         if str(entry.get("kind") or "") == "icon-btn":
             for sel in _icon_css(entry):
                 try:

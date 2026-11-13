@@ -41,6 +41,11 @@ def value_branch(src: str, step: str = "") -> tuple[str, str, str] | None:
     if hit:
         return hit
     # ① 字段取值类：「「A」显示V1」→ 断该字段的 value（最可判定的一类）
+    #    分页语境先排除：「分页控件显示「20条/页」」不是字段取值（真机
+    #    2026-11-13 冷链 test_10），否则会把「20条/页」当字段名去取值。
+    from core.ui.assertion_tokens import _PAGING_CTX
+    if _PAGING_CTX.search(src):
+        return None
     m = _FIELD_VALUE_RE.search(src)
     if m:
         field = _clean(m.group(1))

@@ -32,6 +32,25 @@ _CHECK_RE = re.compile(r"查看\s*字段校验")
 _VAGUE_RE = re.compile(r"那个|这个|这里|那里|它|东西|玩意|蓝色|红色|绿色|黄色|灰色"
                        r"|该文件|该按钮|该操作")
 
+# 「刷新」指浏览器/页面本身（→ page.reload()）还是页面上的【刷新】按钮（→ 真点）。
+# 真机证据（2026-11-13 冷链）：「点击工具栏的【刷新】」被浏览器语义抢走 → 生成
+# page.reload() + _click_named(page, "工具栏的【") → 必假失败。
+_BROWSER_REFRESH_CTX = re.compile(r"浏览器|窗口|页面|网页|整页|重新载入")
+# 「刷新」前若出现这些，说明有个可点的动作主体（按钮/菜单/图标）→ 不能当浏览器刷新
+_POINTABLE_PRE = re.compile(r"[【「\[（(]|点击|点一下|按下|单击")
+
+
+def is_browser_refresh(text: str) -> bool:
+    """这句里的「刷新」指的是浏览器/页面本身吗（是 → 才走 page.reload()）。"""
+    t = str(text or "")
+    if "刷新" not in t:
+        return False
+    pre = t[:t.index("刷新")]
+    if _BROWSER_REFRESH_CTX.search(pre):
+        return True
+    return not _POINTABLE_PRE.search(pre)
+
+
 # 「进入详情页面后点击…」：目标很可能在下一页才渲染，不强行生成当前页定位器。
 _CROSS_PAGE_RE = re.compile(
     r"(?:进入|跳转|打开|切换到)[^，。；]{0,16}(?:页面|页)[^，。；]{0,8}"

@@ -31,16 +31,34 @@ _LABEL_JS = r"""
   const w = norm(want);
   if (!w) return '';
   const labs = Array.from(document.querySelectorAll(
-    'label, .u-form-item__label, .el-form-item__label, [class*="__label"]'));
+    'label, .u-form-item__label, .el-form-item__label, [class*="__label"],'
+    + ' .u-select__prefix, .el-select__placeholder'));
   const el = labs.find((x) => norm(x.textContent) === w)
           || labs.find((x) => norm(x.textContent).indexOf(w) >= 0);
   if (!el) return '';
   const attr = el.getAttribute('for');
   if (attr) return '[id="' + attr.replace(/"/g, '') + '"]';
-  const item = el.closest('.u-form-item, .el-form-item, .form-item,'
-                         + ' [class*="form-item"]') || el.parentElement;
+  // 字段容器：优先 form-item；没有就沿 DOM 向上找「同时含 prefix 标签与控件」
+  // 的最近祖先。用 el.parentElement 会串位——uView 的 .u-select__prefix 的父级
+  // 是整个查询区容器，querySelector('input') 拿到的是**别的字段**的输入框
+  // （真机 2026-11-13 冷链：「所属部门」读成「用户状态 请选择」）。
+  let item = el.closest('.u-form-item, .el-form-item, .form-item,'
+                      + ' [class*="form-item"], .u-select, .el-select');
+  if (!item) {
+    let n = el.parentElement;
+    while (n && n !== document.body) {
+      const hasBox = n.querySelector('input, textarea, [role="combobox"]');
+      const hasTag = n.querySelector('.u-select__prefix, .el-select__placeholder,'
+                                  + ' [class*="__label"], label');
+      if (hasBox && hasTag && hasTag !== el) { item = n; break; }
+      n = n.parentElement;
+    }
+  }
+  item = item || el.parentElement;
   const box = item ? item.querySelector('input, textarea, [role="combobox"]') : null;
-  return box && box.id ? '[id="' + box.id.replace(/"/g, '') + '"]' : '';
+  if (!box) return '';
+  if (box.id) return '[id="' + box.id.replace(/"/g, '') + '"]';
+  return '';
 }
 """
 

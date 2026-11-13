@@ -30,6 +30,81 @@ def _select_value(page, label, value) -> None:
     _select_plain(page, label, value)
 
 
+def _click_option(page, value) -> bool:
+    """在下拉**弹层**里点选项；点到了返回 True。
+
+    为什么必须限定弹层（真机 2026-11-13 冷链）：
+    - 弹层是挂在 body 下的 portal，**不在原控件容器内** → 找选项不能用
+      容器限定（限定了就永远找不到，报「选项未出现」，真机实测）；
+    - 但也不能全页按文本找（表格里可能有同名字段值）→ 优先在可见的
+      弹层容器内找，找不到再退回 page 级「可见 + 精确文本」。
+    """
+    # ① role 优先（page 级，与既有口径一致）：选项自带 role=option/listitem。
+    for how, loc in (("role=option", page.get_by_role("option", name=value)),
+                     ("role=listitem", page.get_by_role("listitem", name=value))):
+        try:
+            if not loc.count():
+                continue
+            loc.last.wait_for(state="visible", timeout=_loc_left_ms(3000))
+            loc.last.click(timeout=_loc_left_ms(_TIMEOUT_ACTION))
+            _settle_click(page)
+            return True
+        except Exception:                  # noqa: BLE001
+            continue
+    # ② 可见弹层内的同名文本（uView 的选项没有 role 时走这条）。
+    #    弹层是挂在 body 下的 portal，不在原控件容器内 → 必须 page 级找。
+    panels = (".u-select-dropdown", ".u-select__popper", ".u-action-sheet",
+              ".u-picker", ".el-select-dropdown", ".ant-select-dropdown")
+    for sel in panels:
+        try:
+            panel = page.locator(sel)
+            if not panel.count():
+                continue
+            for pi in range(panel.count()):
+                pnl = panel.nth(pi)
+                try:
+                    if not pnl.is_visible():
+                        continue
+                except Exception:          # noqa: BLE001
+                    continue
+                try:
+                    loc = pnl.get_by_text(value, exact=True)
+                    if not loc.count():
+                        continue
+                    loc.last.wait_for(state="visible",
+                                      timeout=_loc_left_ms(3000))
+                    loc.last.click(timeout=_loc_left_ms(_TIMEOUT_ACTION))
+                    _settle_click(page)
+                    return True
+                except Exception:          # noqa: BLE001
+                    continue
+        except Exception:                  # noqa: BLE001
+            continue
+    # ③ 兜底：page 级精确文本。**必须排除表格/列表里的同名数据**——真机
+    #    2026-11-13 真机：某个选项在全页 13 处（前几处是表格单元格的
+    #    cell-ellipsis），另一个选项 6 处全是表格里的状态标签 → 点它们
+    #    等于点了表格，选项根本没选中。这里只认「不在表格/列表容器里」的。
+    try:
+        loc = page.get_by_text(value, exact=True)
+        for i in range(loc.count() - 1, -1, -1):
+            el = loc.nth(i)
+            try:
+                if not el.is_visible():
+                    continue
+                if el.evaluate(
+                        "e=>!!e.closest('td,th,[class*=cell],[class*=table],"
+                        "[class*=list],[role=row]')"):
+                    continue
+                el.click(timeout=_loc_left_ms(_TIMEOUT_ACTION))
+                _settle_click(page)
+                return True
+            except Exception:              # noqa: BLE001
+                continue
+    except Exception:                      # noqa: BLE001
+        pass
+    return False
+
+
 def _pick_err(page, label, value, cls, why) -> str:
     """失败诊断：容器选择器、有无下拉弹出层、页面文案前 80 字，一眼定位。"""
     panel = "未知"
@@ -93,16 +168,10 @@ def _pick_container(page, label, value, entry) -> None:
             state="visible", timeout=_loc_left_ms(5000))
     except Exception:                              # noqa: BLE001
         pass
-    # uView 的选项自带 role=option；没有再用文本兜（弹层里取 last）。
-    for loc in (root.get_by_role("option", name=value).last,
-                root.get_by_text(value, exact=True).last):
-        try:
-            loc.wait_for(state="visible", timeout=_loc_left_ms(5000))
-            loc.click(timeout=_loc_left_ms(_TIMEOUT_ACTION))
-            _settle_click(page)
-            return
-        except Exception:                          # noqa: BLE001
-            continue
+    # 选项在**弹层**里，而弹层是挂在 body 下的 portal（不在 root 内）→
+    # 必须按 page 级找，并优先限定在可见弹层容器内（避免点到表格里的同名字）。
+    if _click_option(page, value):
+        return
     raise AssertionError(_pick_err(page, label, value, cls,
                                    "选项「%s」未出现" % value))
 
@@ -123,16 +192,35 @@ def _select_plain(page, label, value) -> None:
             except Exception:
                 continue
         raise AssertionError("下拉「%s」里没有选项「%s」" % (label, value))
-    box.click()
-    options = (page.get_by_role("option", name=value),
-               page.get_by_role("listitem", name=value),
-               page.get_by_text(value, exact=True))
-    for opt in options:
+    # 自定义下拉：可见可点的是**容器**，不是里面那个 input（uView 的 input
+    # visibility:hidden，点它没反应）。点容器 → 等弹出层 → 点选项。
+    target = box
+    for sel in (".u-select__wrapper", ".el-select__wrapper",
+                ".el-select__selection", "[class*='select__wrapper']"):
         try:
-            if opt.count():
-                opt.first.click()
-                return
-        except Exception:
+            got = _vis_first(box.locator(sel))
+            if got is not None:
+                target = got
+                break
+        except Exception:                          # noqa: BLE001
             continue
+    try:
+        target.click(timeout=_loc_left_ms(_TIMEOUT_ACTION))
+    except Exception:                              # noqa: BLE001
+        # 容器点不动就派发事件（uView 的 @click 照样响应）
+        try:
+            target.dispatch_event("click")
+        except Exception:                          # noqa: BLE001
+            raise AssertionError("点开下拉「%s」失败" % label) from None
+    # 必须等弹出层出现再点选项：遮罩/动画期间点选项会被面板挡住。
+    try:
+        page.wait_for_selector(
+            ".u-select__popper,.u-select-dropdown,.u-action-sheet,.u-picker,"
+            ".el-select-dropdown,.ant-select-dropdown",
+            state="visible", timeout=_loc_left_ms(5000))
+    except Exception:                              # noqa: BLE001
+        pass
+    if _click_option(page, value):
+        return
     raise AssertionError("点开下拉「%s」后找不到选项「%s」" % (label, value))
 '''

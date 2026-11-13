@@ -67,19 +67,25 @@ def _field(page, label, kind: str = "text"):
     hidden = None                     # 记住「有元素但不可见」的候选，作最后兜底
     for name in names:
         safe = _css_text(name)
-        for sel in ('[placeholder*="%s"]' % safe, '[aria-label*="%s"]' % safe,
-                    '[title*="%s"]' % safe, '[name*="%s"]' % safe,
-                    '[id*="%s"]' % safe):
-            try:
-                loc = page.locator(sel)
-                if not loc.count():
+        # 属性优先级不变（placeholder → aria-label → title → name → id）。
+        # 同名多义时**同一个属性下先精确后包含**：框架里同一字段名可能多处
+        # 出现（uView 下拉容器 div.u-select[title=所属部门] 与下拉面板里的
+        # 树节点 span 都带同一个 title），`[title*="…"]` 命中错误的那一个
+        # → 读出**相邻字段**的值（真机 2026-11-13 冷链：「所属部门」读成
+        # 「用户状态 请选择」）。所以每种属性先试精确值。
+        for attr in ("placeholder", "aria-label", "title", "name", "id"):
+            for op in ("=", "*="):
+                sel = '[%s%s"%s"]' % (attr, op, safe)
+                try:
+                    loc = page.locator(sel)
+                    if not loc.count():
+                        continue
+                    got = _vis_first(loc, strict=True)
+                    if got is not None:
+                        return got
+                    hidden = hidden or loc.first
+                except Exception:
                     continue
-                got = _vis_first(loc, strict=True)
-                if got is not None:
-                    return got
-                hidden = hidden or loc.first
-            except Exception:
-                continue
     if hidden is not None:
         # 有匹配但全部不可见：多半是另一个 tab 面板里的同名控件（实时位置 /
         # 历史轨迹 两个面板同时挂在 DOM 上，占位符一模一样），或者正赶上动画。

@@ -91,6 +91,18 @@ ICON_HINTS_DEFAULT: dict[str, tuple[str, ...]] = dict(ICON_HINTS)
 # 必须注册在 CLICK_HELPERS 之后）。三个字典由 __*_REPR__ 占位符注入：
 # 内置默认 ⊕ config/vocab_names.json 叠加（core/ui/element_names.use）。
 ALIAS_HELPERS = '''
+def _name_candidates(name):
+    """按钮名候选：自身 + 去空格变体。
+
+    中文按钮常被框架拆成两字一组（uView/Element 的「确 定」「取 消」），
+    用例写「确定」而页面写「确 定」时逐字匹配必空。只做**空格**归一，
+    不改文案、不做模糊推断（框架级呈现差异，不进项目词表）。
+    """
+    n = str(name or "")
+    sq = "".join(n.split())
+    return [n] if not sq or sq == n else [n, sq]
+
+
 # --------------------------------------------------------------- 同义词 / 开闸
 # 用例/文档用词 → 页面真实可点文案。证据：docs/阶段6_同义词与断言口径_20261029.md
 _NAME_ALIASES = __NAME_ALIASES_REPR__

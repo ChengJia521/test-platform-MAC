@@ -8,7 +8,9 @@
   （行号 / 校验失败原因）→ `to_contain_text("行号3")` 100% 假失败。
 - #48 校验全通过态没有【重新上传】（只有【返回】/【开始查询】）→ 断言挂假。
 
-另外锁住本轮的技术债拆分：step_patterns 一家 + locator_actions 都在 ≤300 行内。
+另外锁住本轮的技术债拆分：step_patterns 一家 + locator_actions 都在 ≤400 行内
+（2026-11-13 由 300 放宽到 400，与全局体量闸 tests/test_file_size_budget.py 的
+LIMIT=400 统一；300 逼出过「为压行而压行」的反模式——拆分要有目的，不为凑行数改）。
 """
 
 import os
@@ -294,8 +296,12 @@ def test_recon_click_namespace_matches_script_header():
     assert "_PLATE_TEXT_RE" in ns          # 模块级 re.compile 的那一行执行成功
 
 
-def test_ui_translation_files_under_300_lines():
-    """拆分后每个翻译层文件都 ≤300 行（阶段8 收尾的硬指标）。"""
+def test_ui_translation_files_under_400_lines():
+    """翻译层每个文件都 ≤400 行（与全局体量闸 LIMIT=400 统一）。
+
+    2026-11-13 由 300 放宽到 400：300 逼出过「为压行而压行」的反模式——
+    为了凑行数把注释压扁、把逻辑硬挤进一行，代码反而更难读。拆分要有目的。
+    """
     from core.ui import locator_click as lc
     from core.ui import locator_try as lt
     from core.ui import data_files as dfm
@@ -304,7 +310,7 @@ def test_ui_translation_files_under_300_lines():
     from core.ui import script_generator as sg
     for mod in (sp, slx, sc, spc, la, las, lb, amp, alx, amv, navp, lc, lt, pp, sg,
                 dfm, dsc, sctx, stg, selmap, smatch, strk):
-        assert _lines(mod) <= 300, "%s 超 300 行：%d" % (mod.__name__, _lines(mod))
+        assert _lines(mod) <= 400, "%s 超 400 行：%d" % (mod.__name__, _lines(mod))
 
 
 def test_step_patterns_reexports_lexicon():

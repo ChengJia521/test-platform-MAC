@@ -74,11 +74,52 @@ def _upload(page, path, tab: str = "") -> None:
     _settle_click(page)
 
 
-def _shown_value(box) -> str:
-    """读控件「显示出来的值」：输入框读 value，容器（自定义下拉/只读区）读文本。"""
+def _shown_value(box, label: str = "") -> str:
+    """读控件「显示出来的值」：输入框读 value，容器（自定义下拉/只读区）读文本。
+
+    uView / Element 这类框架的自定义下拉有个坑：**承载 input 的 value 恒为空**
+    （真正选中的是另一个只读层），而 input 自身的 inner_text 也是空 →
+    直接读会得到 ''，断言「下拉显示 X」就永远不成立。真实取值在
+    `.u-select__selection` / `.el-select__selected-item` 这类**取值节点**上。
+    真机证据（2026-11-13 冷链）：「所属部门」input value=''，实际显示
+    「请选择 / 个人」在 selection 节点里。
+    """
     try:
-        return str(box.input_value(timeout=3000)).strip()
+        got = str(box.input_value(timeout=3000)).strip()
+        if got:
+            return got
     except Exception:                              # noqa: BLE001  div 没有 value
+        pass
+    # 框架下拉的取值节点：先在框内找，再向上找最近的同类容器。
+    for sel in ('.u-select__selection', '.el-select__selected-item',
+                '.u-select__selected-item', '[class*="select__selection"]',
+                '[class*="selected-item"]'):
+        try:
+            cand = box.locator(sel)
+            if not cand.count():
+                continue
+            txt = str(cand.first.inner_text(timeout=2000)).strip()
+            if txt:
+                return txt
+        except Exception:                          # noqa: BLE001
+            continue
+    # 取值节点在**祖先**上（uView：input 的父级 .u-select 内才有 selection）。
+    try:
+        # 祖先里找「取值节点」而不是整个 select 容器：容器文本是
+        # 「标签 + 取值」，只有 selection/selected-item 才是真正的取值。
+        for xp in ("xpath=ancestor::*[contains(@class,'select__selection')][1]",
+                   "xpath=ancestor::*[contains(@class,'selected-item')][1]",
+                   "xpath=ancestor::*[contains(@class,'select')][1]"):
+            anc = box.locator(xp)
+            if not anc.count():
+                continue
+            txt = str(anc.first.inner_text(timeout=2000)).strip()
+            if label:
+                # 容器文本含「标签 + 取值」，只取标签之后的部分。
+                txt = re.sub(r"^%s\s*" % re.escape(str(label)), "", txt).strip()
+            if txt:
+                return txt
+    except Exception:                              # noqa: BLE001
         pass
     try:
         return str(box.inner_text(timeout=3000)).strip()
@@ -177,6 +218,9 @@ def _open_download_center(page) -> None:
        面板没可见就重试（最多 3 轮，每轮先查可见再点——fab 是开关，盲点会把
        开着的面板点上关掉）。
     """
+    # 入口候选（多套，不写死单一项目的 DOM）：不同系统把这个浮动按钮的标签
+    # 挂在不同元素上（button / div / role=button），名字也不一样 →
+    # 逐个候选试，谁在谁算。首个候选保持原口径（aria-label 精确 + class 退化）。
     panel = page.locator("div.download-panel")
     fab = page.locator('button[aria-label*="下载中心"]')
     try:
@@ -184,6 +228,11 @@ def _open_download_center(page) -> None:
             fab = page.locator("button.download-fab")
     except Exception:                    # noqa: BLE001
         pass
+    # 追加候选：这个功能在别的系统叫法不同（aria-label 里是别的词），
+    # 按「含中心 / fab 类名」再找一轮；都找不到就走 role 名兜底。
+    fab_alt = ('[aria-label*="中心"]', '[class*="export-fab"]',
+               '[class*="fab"]')
+
     for _attempt in range(3):
         try:
             if panel.count() and panel.first.is_visible():
@@ -194,6 +243,16 @@ def _open_download_center(page) -> None:
             hit = fab.count()
         except Exception:                # noqa: BLE001
             hit = 0
+        if not hit:                       # 主候选没中 → 试追加候选
+            for sel in fab_alt:
+                try:
+                    alt = page.locator(sel)
+                    if alt.count() and alt.first.is_visible():
+                        fab = alt
+                        hit = 1
+                        break
+                except Exception:        # noqa: BLE001
+                    continue
         if hit:
             _close_blockers(page)
             try:
@@ -201,6 +260,11 @@ def _open_download_center(page) -> None:
             except Exception:            # noqa: BLE001  仍被遮挡
                 fab.first.dispatch_event("click")
         else:                            # 退化：按 role 名点，仍不用文字匹配
-            _ready(page.get_by_role("button", name="打开下载中心").first).click()
+            for nm in ("打开下载中心",):  # 旧版页面文案，保留兼容
+                try:
+                    _ready(page.get_by_role("button", name=nm).first).click()
+                    break
+                except Exception:        # noqa: BLE001  换下一个候选名
+                    continue
         page.wait_for_timeout(1200)      # 等面板展开 + 列表首屏渲染
 '''

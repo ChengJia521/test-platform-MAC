@@ -121,11 +121,20 @@ def click_line(name: str, force: bool = False, step: str = "") -> str:
     上下文或菜单树查不到层级时 `parent_of` 返回空串，生成物与改造前逐字一致。
     """
     line = _click_line_impl(name, force, step)
+    if not line.lstrip().startswith("_click_named("):
+        return line
     top = _menu.parent_of(name)
-    if top and line.lstrip().startswith("_click_named("):
+    if top:
         # 叶子项始终在 DOM（仅视觉折叠），其 click 监听直接驱动路由跳转；
         # 真实点击会被全屏遮罩/折叠态挡住，故用 _nav_menu 派发事件触发。
         return f"    _nav_menu(page, {_quote(top)}, {_quote(name)})"
+    # 菜单树只有前两层时，三级以上的叶子查不到父级（真机 2026-11-13 冷链：
+    # 「运营管理 > 规则管理 > 装卸频次分级规则」）。此时**父级未知不代表
+    # 不该走导航**——_nav_menu 能在父级未知时逐个展开折叠分组找到叶子。
+    # 但只有「这个名字确实是页面入口」才走：路由表（页面标题）与菜单树
+    # （菜单项）都是采到的事实，不是猜的。
+    if _menu.is_page_entry(name):
+        return f"    _nav_menu(page, '', {_quote(name)})"
     return line
 
 

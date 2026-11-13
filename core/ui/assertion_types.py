@@ -150,6 +150,17 @@ def convert(exp: str) -> dict | None:
         return {"type": "input_value",
                 "code": '_expect_value(page, "%s", "%s")' % (q, q),
                 "note": "字段名与取值同文，请核对真值"}
+    # 分页控件的每页条数（「20条/页」）：页面上**天然多处出现**（下拉里的
+    # 选项 + 当前显示值），断「恰好 1 处」必假失败（真机 2026-11-13 冷链
+    # test_10）。这里断「分页控件内至少一处可见」——判定对象是分页控件，
+    # 不是「页面上恰好一个这句话」。不放宽通用规则的「多命中拒绝」。
+    if re.search(r"\d+\s*条\s*/\s*页|每页\s*\d+|\d+\s*条/页", text):
+        m_pg = re.search(r"[「『]([^」』]{1,12})[」』]", text)
+        if m_pg:
+            return {"type": "paging_visible",
+                    "code": ('_pg = page.get_by_text("%s", exact=True)\n'
+                             'expect(_pg.first).to_be_visible()' % m_pg.group(1)),
+                    "note": "分页控件的每页条数：断可见，不断唯一"}
     if any(w in text for w in ("显示", "展示", "出现", "页面包含")):
         if not _evidence_ok(text):
             return None

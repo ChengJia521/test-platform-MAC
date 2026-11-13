@@ -17,7 +17,7 @@ def _expect_value(page, label, value, kind: str = "text") -> None:
     两者都不是产品缺陷，也不是断言该放水的地方——真值必须来自实际输入值。
     """
     box = _field(page, label, kind=kind)
-    got = _shown_value(box)
+    got = _shown_value(box, label)
     want = str(value or "").strip()
     flat_got = "".join(got.split())
     flat_want = "".join(want.split())
