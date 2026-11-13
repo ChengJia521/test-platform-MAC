@@ -18,7 +18,22 @@ import json
 import os
 import re
 
-__all__ = ["rules_path", "load", "reason_for", "clear_cache"]
+__all__ = ["rules_path", "load", "reason_for", "clear_cache", "noauth_reason"]
+
+# 通用「需独立会话」判定（与 core/run_bsk.py 的 _NOAUTH 同口径）：
+# 用例的目标态是「未登录/会话过期 → 被踢回登录页」。当前执行用的是**登录态**
+# 会话（storage_state 复用），这类用例在同一个会话里**永远不可能通过**——
+# 硬跑只会产出必假的失败，把真失败淹掉。如实标 skip 并说明原因。
+_NOAUTH_RE = re.compile(r"未登录|未登陆|登出|退出登录|会话过期|登录态失效|跳转登录")
+
+
+def noauth_reason(title: str, body: str = "", exp: str = "") -> str:
+    """目标态要求未登录态 → 返回 skip 原因；否则空串。"""
+    text = "%s %s %s" % (title or "", body or "", exp or "")
+    if not _NOAUTH_RE.search(text):
+        return ""
+    return ("需独立会话：目标态是未登录/会话过期后跳转登录页，当前执行用登录态会话，"
+            "本会话内无法验证（请以独立浏览器会话执行，或换独立上下文重跑）")
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _CACHE: dict[str, list[dict]] = {}

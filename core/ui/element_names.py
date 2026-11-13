@@ -206,10 +206,9 @@ def _merge_synonyms() -> dict[str, tuple[str, ...]]:
         "开始校验": ("开始查询",), "开始查询": ("开始校验",), "重新上传": ("返回",),
     }
     for k, vals in SYNONYMS.items():
-        cur = list(out.get(k) or ())
-        for v in vals:
-            if v not in cur:
-                cur.append(v)
+        if k in out:            # 已有真机证据条目优先：不拿通用同义词覆盖它
+            continue
+        cur = [v for v in vals]
         out[k] = tuple(cur)
     return out
 

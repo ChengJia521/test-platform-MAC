@@ -178,7 +178,9 @@ def generate(cases: list[dict], base_url: str = "http://127.0.0.1:8081",
                       asserts=list(u.get("asserts") or []))
                  for u in (it.get("units") or [])]
         deco = extra = expr = note = ""
-        skip_reason = ""          # 缺数据文件：skip 而不是让 FileNotFoundError 冒充失败
+        # skip 的两个来源：缺数据文件（下面 upload 分支会覆盖）、目标态需独立会话
+        skip_reason = _skip_rules.noauth_reason(it["title"], it.get("body") or "",
+                                                it.get("exp") or "")
         param_case = param.get(module) == idx - 1
         if it["upload"]:
             if param_case:
