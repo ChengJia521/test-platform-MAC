@@ -277,9 +277,13 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         # known：探针实测过的文案。引号里的话只要在库里就不是「缺文案」——
         # 真机 2026-11-04：UI-008 的「请输入5-10000内的正整数」本就是实测原文，
         # 却因 PRD 没写被报成缺口，清单里多出一条产品无法回答的「问题」。
+        # 判据输入必须是**完整需求原文**：requirement 在双文档/分批模式下只是
+        # 切给模型的片段，拿它当出处会把基线里写明的阈值判成「PRD 未定义」。
+        # 补全用例仍用片段（作用域=变更段），这里只换核对口径。
         from core.generator import page_texts as _pt
+        from core.agents.case_agent.tools_meta import fact_text as _fact_text
         found = pending_confirm.scan(
-            merged, requirement, annotate=False,
+            merged, _fact_text(requirement), annotate=False,
             known=_pt.known_texts(str((meta or {}).get("project") or "")))
         # question 必须是**一句能直接问产品的话**：`expect` 现在存的是真正缺的那
         # 段（引号原文 / 按类型生成的缺口句），不再是整段预期结果——后者会把用例

@@ -103,3 +103,35 @@ def test_known_probe_texts_are_not_reported_as_missing():
     assert pc.scan([case], text, annotate=False)["count"] == 1, "PRD 没写 → 该问"
     assert pc.scan([case], text, annotate=False,
                    known=["请输入5-10000内的正整数"])["count"] == 0, "实测采到了 → 别再问"
+
+
+def test_fact_text_prefers_full_requirement_over_chunk():
+    """双文档：核对判据拿全文，片段会把基线里写明的阈值判成「PRD 未定义」。
+
+    2026-11-13 真因：收尾层把切给模型的 requirement 片段传给缺信息扫描，
+    同一流程的事实核对却用 fact_source 全集，两处口径打架 → 多出 41 条
+    产品答不上来的追问。片段继续用于补用例（作用域=变更段），只换核对口径。
+    """
+    from core.agents.case_agent.tools_context import ctx_box
+    from core.agents.case_agent.tools_meta import fact_text
+    box = ctx_box()
+    saved = dict(box)
+    chunk = "改动段：新增批量查询。"
+    case = _case("【边界】订单金额为60000元时被拦截",
+                 "1、提示「超出单笔支付限额」",
+                 steps="1、输入金额60000\n2、点击【提交】")
+    try:
+        box.clear()
+        box.update(requirement=chunk, fact_source=PRD)
+        assert "50000" in fact_text(chunk)
+        as_chunk = pc.scan([dict(case)], chunk, annotate=False)
+        as_full = pc.scan([dict(case)], fact_text(chunk), annotate=False)
+        assert as_chunk["count"] == 1 and as_chunk["items"][0]["kind"] == "边界值"
+        assert as_full["count"] == 0, as_full["items"]
+        # 没登记全集时退回片段，老批次行为不变
+        box.clear()
+        box.update(requirement=chunk)
+        assert fact_text(chunk) == chunk
+    finally:
+        box.clear()
+        box.update(saved)
