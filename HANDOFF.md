@@ -14,6 +14,42 @@
 3. **跑一次全量测试确认基线**：`env -u PYTHONPATH .venv/Scripts/python.exe -m pytest tests/ -q`
    期望 **2255 passed**（2026-11-13 实测）。数字不对先查环境，别改代码。
 4. 读本文 §1~§7，再读 `docs/collab/GOAL.md`（四条尺子）。
+5. **凭据还原**（要跑真机/调模型才需要）：`python3 scripts/restore_agent_env.py`，
+   口令向用户要（不在仓库、不在本文档）。详见 §2.5。
+
+---
+
+## 0.5 怎么判断「最真实的情况」（重要，别只信文档）
+
+**信任优先级，从高到低：**
+
+1. **跑批产物**——`data/projects/<项目>/runs/<最新>/progress-report.md`、`failure_analysis.json`
+   是机器生成的，没人加工过。
+2. **测试结果**——`pytest tests/ -q` 是「代码现在健康与否」的唯一证据。
+3. **代码与 `git log`**——提交历史不可篡改；commit body 里写了为什么改。
+4. **文档**——会过期。**本文 §3 的四条尺子数字就是旧的**，别直接引用。
+5. **任何 Agent 的口头总结（包括我写的）**——最低，必须能用上面 1~3 验证才采信。
+
+**不同问题该看哪份文件：**
+
+| 你想知道 | 看哪里 | 注意 |
+|---|---|---|
+| 项目目标、验收标准 | `docs/collab/GOAL.md` §一、§二 | 用户拍板的唯一口径，别自己改 |
+| 该守什么规矩 | `AGENTS.md` §0~§0.4 | 最高优先，先读完再动代码 |
+| 现在能不能跑 | `pytest tests/ -q` → 期望 **2255 passed** | 数字不对先查环境，别改代码 |
+| 用例生成做到什么程度 | `GOAL.md` §二 四条尺子，**自己重算** | 文档里的数是 2026-11-06 的 |
+| UI 自动化真实状态 | 最新 run 的 `progress-report.md` | 别看我 §4 的概括，去看原始报告 |
+| 每条用例为什么失败 | 该 run 的 `failure_analysis.json` | 机器归因，含分类与元素名 |
+| 换项目怎么上手 | `docs/collab/UI自动化跨项目上手清单-20261113.md` | 通用规则，无项目词 |
+| 这轮改了什么、为什么 | `git log --oneline` + 对应 commit body | 一个提交一件事，好定位 |
+| 还有什么没做 | 本文 §5 + `GOAL.md` §六 | 两处都要看 |
+| 密钥、测试账号 | `_sealed/agent-env.tar.gz.enc` | 见 §2.5，需口令 |
+| 历史用例中间版本 | **不在仓库**，本地 `data/projects/*/cases/ui/` 98 个 | 需要哪版按文件名日期取 |
+
+**自检三问**（接手后第一小时做完）：
+1. 全量测试跑出来是不是 2255？不是 → 环境不对，先别动代码。
+2. 最新 run 目录里 `progress-report.md` 的通/败/跳过是多少？和本文 §4 对得上吗？
+3. `git log --oneline -20` 看最近在改什么，和你以为的一致吗？
 
 ---
 
@@ -46,6 +82,48 @@
 | `tests/` | 单元测试 | 195 |
 | `skills/` | 技能库（7 个项目技能 + 3 个开发纪律 skill） | — |
 | `data/projects/<项目>/` | **不入库**。cases / runs / config（含明文密码）/ pending_questions | — |
+
+---
+
+## 2.5 数据、用例与密钥：什么在仓库、什么不在
+
+### 在仓库里（clone 就有）
+
+| 内容 | 位置 | 说明 |
+|---|---|---|
+| 当前有效用例稿 6 份 | `data/projects/*/cases/ui/` | 冷链 C-v32 交付稿 + 20 条子集（含 result）、商用大数据最新 2 份 |
+| 分析与对比文档 43 份 | `docs/collab/` | 轮次基线、交叉验证、上手清单、V3.2 参考等 |
+| **加密凭据包** | `_sealed/agent-env.tar.gz.enc` | 见下方还原方式 |
+
+### 不在仓库里（本地才有，需要时向用户要）
+
+- `data/projects/*/config/env_profile.json`（真实域名 + 账号密码，**明文**）
+- `data/projects/*/ui_storage_state.json`（登录态 cookie）
+- `.env`（模型 API key）
+- `data/projects/*/runs/**`（跑批产物与截图，含页面数据）
+- 98 个历史用例中间版本（`-45`~`-54`、A/B 稿等）
+
+### 凭据还原（不用向任何人复制粘贴 key）
+
+```bash
+python3 scripts/restore_agent_env.py --list   # 先看包里有什么，不落盘
+python3 scripts/restore_agent_env.py          # 输入口令，还原到仓库根
+```
+
+- 口令由**用户保管**，不在仓库、不在本文档。要跑真机或调模型时向用户索取一次。
+- 包内 6 个文件：`.env` + 4 份 `env_profile.json` + 1 份登录态缓存。
+- 还原出来的文件都命中 `.gitignore`，不会被再次提交。
+- 为什么不是明文：密钥进 Git 历史后删不干净，任何 clone 都能翻出来。
+
+### 新增用例稿入库
+
+`.gitignore` 里 `data/*` 是整体忽略的，新增文件要显式加：
+
+```bash
+git add -f "data/projects/<项目>/cases/ui/<文件名>.xlsx"
+```
+
+只加**当前有效版本**，中间迭代版不加（接手方会分不清哪份是真源）。
 
 ---
 
@@ -141,7 +219,7 @@
 | 业务词基线 | `config/business_words.json` 记录每个文件的业务词数，**只许减不许增** | 新代码注释里别写项目词（「轨迹」「下载中心」这类）；用通用表述 |
 | 文件行数 | 全局 400 行/文件（`tests/test_file_size_budget.py`），翻译层也是 400 | 别为压行而压行；超了就拆模块而不是删注释 |
 | 编码 | Windows 下中文文件名、CRLF 警告 | 读表用 `spec_io.read_workbook`，别用 pandas 裸读 |
-| `pre-commit` 参数 | pre-commit 钩子**不接收参数**（带消息文件的是 prepare-commit-msg） | 读 `$(git rev-parse --git-dir)/COMMIT_EDITMSG` |
+| 提交闸门挂点 | `pre-commit` 拿不到本次消息（读 `COMMIT_EDITMSG` 得到的是上一次的）→ `[approved]` 时灵时不灵，曾被误判为「已验证通过」 | 闸门挂 **`commit-msg`**，它的 `$1` 一定是本次消息文件 |
 | 长会话 | 上下文被压缩后规则和目标会丢（今天 7 小时会话被压缩多次，目标就是在压缩里漂移的） | **一件事一个会话**，开头复述目标与验收标准 |
 | 模型 API | 主模型 `ygxnhzy:deepseek-chat`，偶发首跑 0 条 | 加一次重跑兜底 |
 | 体量闸误记 | 曾把「300 行」当全局闸 | 全局是 400；300 那条已统一到 400 |
