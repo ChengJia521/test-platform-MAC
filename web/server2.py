@@ -18,6 +18,7 @@ import web.recon_views as recon_views  # noqa: E402
 import web.align_views as align_views  # noqa: E402
 import web.runs_views as runs_views  # noqa: E402
 import core.store as store  # noqa: E402
+import web.agent_jobs as agent_jobs  # noqa: E402
 
 
 def _mime_for(filename: str) -> str:
@@ -62,6 +63,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query, encoding='utf-8')
+
+        # Agent 统一入口（第 ④ 环）：4 个端点与具体 Agent 数量无关，新增 Agent
+        # 只改 config/agents.json，不在这里加路由。旧页面端点一字不动。
+        if u.path == "/agent/list":
+            self._send(json.dumps(agent_jobs.list_agents(), ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
+        if u.path in ("/agent/progress", "/agent/result"):
+            jid = q.get("jid", [""])[0]
+            res = (agent_jobs.progress(jid) if u.path == "/agent/progress"
+                   else agent_jobs.result(jid))
+            self._send(json.dumps(res, ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
 
         if u.path == "/download":
             name = urllib.parse.unquote(q.get("f", [""])[0])
@@ -207,6 +222,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         ctype = self.headers.get("Content-Type", "")
+        # 统一启动端点收 JSON（params 可以是嵌套结构），旧页面仍走表单解析。
+        if self.path == "/agent/start" and ctype.startswith("application/json"):
+            length = int(self.headers.get("Content-Length", 0))
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                payload = {}
+            res = agent_jobs.start(str(payload.get("graph_id") or ""),
+                                   payload.get("params") or {})
+            self._send(json.dumps(res, ensure_ascii=False),
+                       "application/json; charset=utf-8")
+            return
         if ctype.startswith("multipart/form-data"):
             # 原实现用 cgi.FieldStorage，但 cgi 模块已在 Python 3.13 移除
             # （PEP 594）。功能等价的最小替代实现见 web/formparse.py。

@@ -13,20 +13,49 @@
 用户/前端页面（提需求、传文档、看结果）
    → LangGraph SDK（调用 Agent / 传参）            [理想：独立 SDK 层；现状：进程内直接调用]
    → 自托管 LangGraph Server（Thread/Run/流式状态）  [理想：独立服务；现状：未起 Server，单例直连]
-   → 按 graph_id 选择 Agent（按请求的 graph_id 调对应 Agent）[理想：路由层；现状：直接 import 单例]
+   → 按 graph_id 选择 Agent（按请求的 graph_id 调对应 Agent）[理想：路由层；现状：2026-11-13 已补「配置驱动注册表 + 统一任务入口」，见 §2.1]
    → 4 个正式 Agent（独立，非中央 Supervisor 自动路由）
 ```
+
+### 2.1 第 ④ 环已落地：Agent 注册表 + 统一任务入口（2026-11-13）
+
+**唯一真源**：`config/agents.json`（可用 `TESTPLATFORM_AGENTS_CONFIG` 覆盖），
+读取与校验在 `core/agents/registry.py`，统一入口在 `web/agent_jobs.py`，
+HTTP 端点在 `web/server2.py`：
+
+| 端点 | 作用 |
+|---|---|
+| `GET /agent/list` | 列出全部 graph_id / 名称 / 状态 / 参数 / 页面（不暴露入口细节） |
+| `POST /agent/start`（JSON） | `{"graph_id": "...", "params": {...}}` → 返回 jid |
+| `GET /agent/progress?jid=` | 统一进度，复用 `job_store` 轮询契约 |
+| `GET /agent/result?jid=` | 统一结果（结论 / 状态 / 步骤） |
+
+**新增 Agent 只做两件事**，不改路由表、页面 view、jobs 模块：
+1. 在 `config/agents.json` 加一条声明（`graph_id` / `label` / `status` /
+   `call_style=runner` / `runner=模块:函数` / `params` / `page`）；
+2. 实现一个纯函数 `runner(params: dict, on_step) -> dict`。
+   建 job、起线程、写进度、收结果都由 `web/agent_jobs.py` 托管。
+
+`status=planned` 可列举但**不可启动**（API 测试 / 安全测试 Agent 预留位），
+避免未建成的 Agent 被误调。已建成的两个 Agent 用 `call_style=kwargs` / `dict`
+转调各自现成的 `create`，**原链路零改动**；旧的 `/cases/*`、`/ui/agent/*`
+端点全部保留，注册表是叠加层不是替换层。
+
+契约举证：`tests/test_agent_registry.py` 用一份临时配置把合成 Agent 接进统一
+入口并真跑完一轮 job（`6 passed`）——这就是「换个 Agent 还成不成立」的答案。
+Server（第 ③ 环）仍未起：进程内 `job_store` 对单人本地够用，等需要
+Thread/Run 持久化、多用户、断点续跑时再作为独立架构决策处理。
 
 ### 关键原则：4 个独立正式 Agent，**不是中央 Supervisor**
 - 不设一个"总调度 Agent"去判断该派给谁；而是**前端/路由按 graph_id 直接选到对应 Agent**。
 - 每个 Agent 自带独立的 System Prompt、工具集、内部循环，互不串扰。
 - 分工：
-  | Agent | graph_id（理想） | 职责 | 现状 |
+  | Agent | graph_id（`config/agents.json`） | 职责 | 现状 |
   |---|---|---|---|
-  | 测试用例 Agent | testcase_generator_agent | 需求文档解析、RAG 知识检索、生成/更新用例、导出 | ✅ 已建成 |
-  | API 测试 Agent | api_agent | OpenAPI 解析、测试计划与脚本、执行与结果、场景依赖编排 | ⬜ 待建（需先有真实 OpenAPI） |
-  | Web 测试 Agent | web_agent | 用例→脚本生成、执行/诊断/修复、计划门禁+人工审批 | ✅ 已建成（2026-10-26，`core/agents/web_agent/`） |
-  | 安全测试 Agent | security_agent | 信息收集、漏洞扫描、结果存储、渗透测试报告 | ⬜ 待建（可选，默认关闭） |
+  | 测试用例 Agent | testcase_generator_agent | 需求文档解析、RAG 知识检索、生成/更新用例、导出 | ✅ 已建成 + 已注册（ready） |
+  | API 测试 Agent | api_agent | OpenAPI 解析、测试计划与脚本、执行与结果、场景依赖编排 | ⬜ 待建（注册表已留位 planned，需先有真实 OpenAPI） |
+  | Web 测试 Agent | web_agent | 用例→脚本生成、执行/诊断/修复、计划门禁+人工审批 | ✅ 已建成（2026-10-26）+ 已注册（ready） |
+  | 安全测试 Agent | security_agent | 信息收集、漏洞扫描、结果存储、渗透测试报告 | ⬜ 待建（注册表已留位 planned，可选，默认关闭） |
 
 ## 3. 核心概念扫盲（当初架构图里那些词）
 
@@ -117,7 +146,8 @@
 
 ## 7. 新 Agent 落地 Checklist
 - [ ] 前置条件是否具备（无真实输入就不建）
-- [ ] 复制 6 文件骨架，改 graph_id / Prompt / 工具集
+- [ ] `config/agents.json` 加一条声明（planned → 实现后改 ready），**不再改 web 路由 / 页面 / jobs 模块**（见 §2.1）
+- [ ] 实现 `runner(params, on_step) -> dict` 或转调已有 `create`；复制 6 文件骨架只用于 Agent 内部实现
 - [ ] 工具只从注册列表选，越权动作进审批门禁
 - [ ] max_iterations + fallback 降级 + 工具错误处理
 - [ ] 输出格式 spec 校验 + 落库前质量门
@@ -128,6 +158,8 @@
 ```
 按本项目 core/agents/case_agent 的统一骨架，新建 <agent_name> Agent（graph_id=<xxx>）。
 要求：
+0. 先在 config/agents.json 把该 graph_id 从 planned 改为 ready、填上 runner 与 params；
+   实现 runner(params, on_step) -> dict。不要改 web/server2.py、app2.py 或任何 jobs 模块（§2.1）。
 1. 目录 core/agents/<agent_name>/，含 graph.py/llm.py/prompt.py/state.py/tools.py/spec.py 六文件；
 2. StateGraph 双节点 model↔tools 条件路由，ToolNode(handle_tool_errors=True)，
    MAX_ITERATIONS 显式上限，超限走 fallback 降级，导出单例并暴露 run()；

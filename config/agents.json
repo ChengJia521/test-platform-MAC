@@ -1,0 +1,49 @@
+{
+  "_comment": "Agent 注册表：graph_id -> 启动契约的唯一真源。新增 Agent 只加一条声明 + 实现 entry/runner，不改 web 路由、页面、任务模块。call_style: kwargs=entry(**params) / dict=entry(params) / runner=统一入口托管（新 Agent 用这条，只需实现 runner(params, on_step) -> dict）。status=planned 可列举但不可启动。配置文件可用 TESTPLATFORM_AGENTS_CONFIG 覆盖（换部署/换项目不改代码）。",
+  "agents": [
+    {
+      "graph_id": "testcase_generator_agent",
+      "label": "测试用例生成",
+      "status": "ready",
+      "call_style": "kwargs",
+      "entry": "web.case_jobs:create",
+      "runner": "",
+      "params": ["project", "kind", "requirement", "keys", "doc", "ver", "diff", "base_file"],
+      "page": "/cases",
+      "note": "已建成：需求与文档解析、RAG 检索、生成/更新用例、导出"
+    },
+    {
+      "graph_id": "web_agent",
+      "label": "Web 测试",
+      "status": "ready",
+      "call_style": "dict",
+      "entry": "web.ui_agent_jobs:create_ui_agent",
+      "runner": "",
+      "params": ["mode", "case_file", "base_url", "script", "output", "browser", "user", "password", "approve_token", "request"],
+      "page": "/ui/agent",
+      "note": "已建成：脚本生成、执行/诊断/修复、计划门禁 + 人工审批"
+    },
+    {
+      "graph_id": "api_agent",
+      "label": "API 测试",
+      "status": "planned",
+      "call_style": "runner",
+      "entry": "",
+      "runner": "",
+      "params": ["openapi", "base_url", "plan", "output"],
+      "page": "",
+      "note": "待建：需先有真实 OpenAPI 定义。实现 runner 后把 status 改 ready，其余不改"
+    },
+    {
+      "graph_id": "security_agent",
+      "label": "安全测试",
+      "status": "planned",
+      "call_style": "runner",
+      "entry": "",
+      "runner": "",
+      "params": ["target", "scope", "output"],
+      "page": "",
+      "note": "待建（可选，默认关闭）：仅对授权目标，遵守合规红线"
+    }
+  ]
+}
