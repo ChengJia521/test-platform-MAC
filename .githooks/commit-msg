@@ -12,13 +12,14 @@
 
 set -u
 
-# 注意：pre-commit 钩子**不接收参数**（能拿到消息文件的只有 prepare-commit-msg）。
-# 所以消息路径只能自己找：$1 若给了就用，否则退回 .git/COMMIT_EDITMSG。
-# 这里踩过坑（2026-11-13）：写成 "${1:-}" 时豁免标记永远读不到，[approved] 无效。
-GIT_DIR_PATH=$(git rev-parse --git-dir 2>/dev/null || echo .git)
+# 本脚本挂在 **commit-msg**（不是 pre-commit）。区别很关键（2026-11-13 实证）：
+# 只有 commit-msg 的 $1 一定是「本次」提交消息文件；pre-commit 运行时 git 还没写
+# COMMIT_EDITMSG，读到的是上一次的消息 → [approved] 豁免时灵时不灵，上次「验证
+# 通过」纯属残留内容撞巧，实际是假阳性。commit-msg 失败同样会阻止提交。
 MSG_FILE="${1:-}"
 if [ -z "$MSG_FILE" ] || [ ! -f "$MSG_FILE" ]; then
-    MSG_FILE="$GIT_DIR_PATH/COMMIT_EDITMSG"
+    echo "✋ commit-msg 未收到消息文件，闸门无法判断豁免，拒绝提交。"
+    exit 1
 fi
 
 FILES=$(git diff --cached --name-only --diff-filter=ACMR)
