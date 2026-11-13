@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from core.generator import branch_scope as bs
 from core.generator import pre_cond, rule_matrix as rm
 
@@ -63,8 +65,16 @@ def test_enrich_keeps_page_state_and_four_elements():
 
 
 def test_only_scoped_sections_change_on_real_shape():
-    """同一份需求里，只有写了跳转逻辑的章节补页面，其余章节零变化。"""
-    req = Path("data/tmp/req_dual.md").read_text(encoding="utf-8")
+    """同一份需求里，只有写了跳转逻辑的章节补页面，其余章节零变化。
+
+    样本 `data/tmp/**` 不入库（data 下是本地真机证据与临时稿），新克隆里必然
+    没有——直接 read_text 会让「一键跑单测」在别人机器上红一片。缺样本就跳过，
+    判据不变，只把「没样本」和「判据不成立」分开。
+    """
+    src = Path("data/tmp/req_dual.md")
+    if not src.exists():
+        pytest.skip("样本需求 data/tmp/req_dual.md 不入库，跳过这条真形验证")
+    req = src.read_text(encoding="utf-8")
     from core.generator import field_matrix as fm
     scoped = [t for t, b in fm._scope_sections(req) if bs.page_state(b)]
     assert len(scoped) == 2, scoped
