@@ -182,9 +182,13 @@ def _save_dialog(kb: str, fname: str, idx: int, text: str) -> int:
         with open(os.path.join(kb, f"{fname}.dialog.{idx}.html"), "w",
                   encoding="utf-8") as fh:
             fh.write(text)
-        return 1
     except OSError:
         return 0
+    # 同编号落一份字段规则（必填/长度/类型/选项/上传限制）：执行层按类型填、
+    # 造数层按限制造值都要用，采完不落等于白采（同目录同编号，便于对账）。
+    from core.ui import dialog_fields as _df
+    _df.save_rules(kb, fname, idx, text)
+    return 1
 
 
 def _wait_trigger_ref(sid: str, tried: set) -> str:

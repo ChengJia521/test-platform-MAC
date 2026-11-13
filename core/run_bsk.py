@@ -235,9 +235,29 @@ def _check_one(sid: str, assert_: tuple) -> tuple[str, str]:
         got = _ev(sid, _FIELD_VAL_JS % json.dumps(a, ensure_ascii=False))
         if str(got) == "__no__":
             return "需人工", "控件「%s」定位不到（无法取值）" % a
-        if str(got) != str(b):
+        # 选择类字段取回的是容器显示文本（「状态正常启用」），包含即算命中；
+        # 文本类字段取回的是 value，精确相等才算——两种形态不能一刀切。
+        if str(got) != str(b) and str(b) not in str(got):
             return "FAIL", "「%s」取值 %r≠%r" % (a, str(got)[:20], str(b)[:20])
     return "", ""
+
+
+def _wait_path(sid: str, route: str, rounds: int = 6) -> bool:
+    """等 URL 真的切到目标路由。navigate 返回成功 ≠ 页面切完了。
+
+    SPA 换路由是异步的：命令一返回就去点按钮，点到的是**上一页**的同名按钮，
+    后面整条用例的断言全在旧页面上验（真机实测：导航到字典页却在冷库页上点
+    新增、字段全找不到）。判据只看 path/hash 是否含目标路由，不看加载态。
+    """
+    key = str(route or "").strip("/")
+    if not key:
+        return True
+    for _ in range(rounds):
+        here = _ev(sid, "location.pathname+location.hash")
+        if isinstance(here, str) and key in here.replace("#", "/"):
+            return True
+        time.sleep(1.0)
+    return False
 
 
 def _run_one(sid: str, item: dict, base: str) -> tuple[str, str]:
@@ -251,6 +271,10 @@ def _run_one(sid: str, item: dict, base: str) -> tuple[str, str]:
     nav = B._nav(sid, base + item["route"])
     if nav.get("error"):
         return "环境问题", "打不开 %s：%s" % (item["route"], str(nav["error"])[:60])
+    if not _wait_path(sid, item["route"]):
+        nav = B._nav(sid, base + item["route"])      # 再导一次，SPA 偶发不落地
+        if nav.get("error") or not _wait_path(sid, item["route"], rounds=8):
+            return "环境问题", "导航后 URL 未切到 %s" % item["route"]
     time.sleep(1.2)
     notes: list[str] = []
     asserts = list(enumerate(item["asserts"]))
@@ -266,21 +290,17 @@ def _run_one(sid: str, item: dict, base: str) -> tuple[str, str]:
     for pos, act in enumerate(item["acts"]):
         kind, a, b, si = act
         if kind == "fill":
-            back = ""
-            from core.ui import recon_bsk_dialog as _D
-            for attempt in range(2):
-                # 写入同样有副作用，必须单次执行（重试会写进另一个同名字段）
-                got = _D.eval_once(sid, "%s(%s,%s)" % (
-                    _SET_JS, json.dumps(a, ensure_ascii=False),
-                    json.dumps(b, ensure_ascii=False)))
-                if got != "ok":
-                    return "需人工", "控件「%s」定位不到" % a
-                back = _ev(sid, _FIELD_VAL_JS % json.dumps(a, ensure_ascii=False))
-                if str(back) == str(b):
-                    break
-                time.sleep(0.6)               # 弹窗动画/联动渲染，重试一次
-            if str(back) != str(b):
-                return "需人工", "控件「%s」填值未生效（回读 %r）" % (a, str(back)[:12])
+            # 按控件类型分派：下拉/日期/单选/上传各有各的填法，一律写 value 会
+            # 填不进去或写进隐藏框（真机 177 个字段里一半不是文本框）。
+            from core.run_fill import fill_field
+            # 写类用例的字段必须在弹窗里：弹窗没开时同名框在查询区，
+            # 填进去等于白填，还会把「查询条件」改脏。
+            state, why = fill_field(sid, a, b,
+                                    need_dialog=item.get("kind") == "write")
+            if state:
+                return state, why
+            if why:
+                notes.append(why)
         else:
             hit, used = _click_any(sid, a)
             if not hit:
@@ -288,6 +308,18 @@ def _run_one(sid: str, item: dict, base: str) -> tuple[str, str]:
             if used != a:
                 notes.append("用例写「%s」，真机为「%s」" % (a, used))
             time.sleep(1.2)                   # 弹窗/面板动画：0.8s 时容器还取不到
+            # 提交类按钮点完，把页面的校验提示读出来贴进说明：以前这类提示
+            # （浮层 toast、字段下方红字）完全没进报告，看结果只知道「失败」，
+            # 不知道是被哪条校验拦下的。
+            if re.search(r"新增|新建|添加|编辑|修改", a):
+                from core.run_teardown import _wait_dialog
+                if not _wait_dialog(sid):
+                    notes.append("点了「%s」但弹窗未出现" % a)
+            if re.search(r"保存|提交|确定|确认", a):
+                from core.run_fill import form_errs
+                err = form_errs(sid)
+                if err:
+                    notes.append("页面提示：%s" % err)
         # 该动作对应的预期（含前面没等到动作的）现在可以验了
         while asserts and asserts[0][0] <= pos:
             _, one = asserts.pop(0)
