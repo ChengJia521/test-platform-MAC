@@ -72,3 +72,19 @@ def test_design_methods_are_domain_free():
     for bad in ("车牌", "轨迹", "车辆", "订单", "支付", "货物"):
         assert bad not in text, f"方法表混入业务词「{bad}」"
     assert len(dm.TABLE) == 7 and all(len(row) == 4 for row in dm.TABLE)
+
+
+def test_hard_discipline_bullets_each_on_own_line():
+    """硬性纪律必须逐条独立成行，黏在上一句尾巴上会被模型当补充解释放过。
+
+    2026-11-13：「前置条件与预期结果写状态/结果，不写操作过程」曾被拼在
+    「【待确认】是最后手段」那条 bullet 的续行里，事实上没作为独立约束生效。
+    改提示词时最容易再次黏回去，这里锁住形态。
+    """
+    from core.agents.case_agent.prompt_sections import S7_DISCIPLINE
+    lines = [ln for ln in S7_DISCIPLINE.splitlines() if ln.strip()]
+    assert not any("。- " in ln or "；- " in ln for ln in lines), lines
+    bullets = [ln for ln in lines if ln.startswith("- ")]
+    assert len(bullets) >= 6, bullets
+    assert any("前置条件与预期结果写" in ln for ln in bullets), bullets
+    assert "才算真缺" in S7_DISCIPLINE
