@@ -1,0 +1,57 @@
+#!/bin/sh
+# 提交闸门 —— 把 AGENTS.md §0 的「改动预算」变成机械检查。
+#
+# 为什么用 hook 而不是继续写规则：规则靠 AI 自觉读，hook 靠 git 强制调。
+# 我绕不过去，除非显式留痕（commit message 里写 [approved]），而留痕你能看见。
+#
+# 两侧口径（2026-11-13 用户明确）：
+#   1) 一轮任务最多改 2 个文件；超出必须在 message 里写 [approved] 并说明原因
+#   2) 改 core/ 必须同时带 tests/ 改动（证明有验证），否则同样要 [approved]
+#
+# 豁免：commit message 含 [approved] / [bulk] / [scope-ok]（任一，大小写不敏感）
+
+set -u
+
+# 注意：pre-commit 钩子**不接收参数**（能拿到消息文件的只有 prepare-commit-msg）。
+# 所以消息路径只能自己找：$1 若给了就用，否则退回 .git/COMMIT_EDITMSG。
+# 这里踩过坑（2026-11-13）：写成 "${1:-}" 时豁免标记永远读不到，[approved] 无效。
+GIT_DIR_PATH=$(git rev-parse --git-dir 2>/dev/null || echo .git)
+MSG_FILE="${1:-}"
+if [ -z "$MSG_FILE" ] || [ ! -f "$MSG_FILE" ]; then
+    MSG_FILE="$GIT_DIR_PATH/COMMIT_EDITMSG"
+fi
+
+FILES=$(git diff --cached --name-only --diff-filter=ACMR)
+N=$(printf '%s\n' "$FILES" | grep -c . || true)
+
+ALLOW=0
+if [ -n "${ALLOW_BULK:-}" ]; then
+    ALLOW=1
+fi
+if [ -n "$MSG_FILE" ] && [ -f "$MSG_FILE" ]; then
+    if grep -qiE '\[(approved|bulk|scope-ok)\]' "$MSG_FILE"; then
+        ALLOW=1
+    fi
+fi
+
+# 闸门 1：改动文件数
+if [ "$N" -gt 2 ] && [ "$ALLOW" -ne 1 ]; then
+    echo "✋ 提交被拦：本次改动 $N 个文件，超过单轮预算 2 个。"
+    echo "   按 AGENTS.md §0，超出必须先问用户。"
+    echo "   若已获同意：commit message 里加 [approved] 并写明原因。"
+    printf '%s\n' "$FILES" | sed 's/^/     /'
+    exit 1
+fi
+
+# 闸门 2：改 core/ 必须有 tests/ 改动（证明跑过验证）
+CORE=$(printf '%s\n' "$FILES" | grep -c '^core/' || true)
+TEST=$(printf '%s\n' "$FILES" | grep -c '^tests/' || true)
+if [ "$CORE" -gt 0 ] && [ "$TEST" -eq 0 ] && [ "$ALLOW" -ne 1 ]; then
+    echo "✋ 提交被拦：改动了 $CORE 个 core/ 文件，但没有 tests/ 改动。"
+    echo "   按 AGENTS.md §0.1（verification-before-completion）：改代码要带验证证据。"
+    echo "   若确属注释/文档类改动：message 里加 [approved] 说明。"
+    printf '%s\n' "$FILES" | grep '^core/' | sed 's/^/     /'
+    exit 1
+fi
+
+exit 0
