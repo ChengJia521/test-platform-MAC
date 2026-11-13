@@ -84,8 +84,22 @@ def test_stamp_marks_synthetic_value_only():
     acts = [("fill", "车牌号", "京A12345"), ("fill", "姓名", "张三")]
     out, marks = td.stamp(acts, 1)
     assert marks, "合成车牌应当被打标识"
-    assert out[0][2].startswith("京A12345-AT")
+    assert out[0][2].startswith("京A12345_")
     assert out[1][2] == "张三", "真实姓名不能被改写"
+
+
+def test_stamp_suffix_keeps_code_format():
+    """标识必须兼容编码类字段的格式约束：只允许小写字母/数字/下划线，且长度可控。
+
+    真机踩过：以前用 `-AT1113…` 当后缀，大写字母+连字符直接被「字典类型」的格式
+    校验拒掉，新增压根没成功，teardown 却以为自己删过了。
+    """
+    import re as _re
+    out, marks = td.stamp([("fill", "字典类型", "autotest090629")], 3)
+    val = out[0][2]
+    assert _re.fullmatch(r"[a-z0-9_]+", val), "后缀引入非法字符：%r" % val
+    assert len(val) <= td.STAMP_MAX_LEN, "标识把值撑过长度上限：%d" % len(val)
+    assert marks == [val]
 
 
 def test_stamp_unique_per_case():

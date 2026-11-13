@@ -25,7 +25,9 @@ from core.ui import test_data_guard as guard
 
 __all__ = ["stamp", "cleanup", "remap_asserts", "STAMP_PREFIX"]
 
-STAMP_PREFIX = "AT"
+STAMP_PREFIX = "_"          # 用下划线连接：编码类字段（字典类型/编号）通常只允许
+                            # 小写字母+数字+下划线，带大写与连字符会被格式校验拒绝
+STAMP_MAX_LEN = 20          # 常见字段长度上限；超了先截原值再加尾部，别让标识把值撑爆
 _CONFIRM = ("确定", "确认", "是", "删除")
 _SEARCH = ("查询", "搜索", "检索")
 # 行容器：表格行或卡片行。取最深的那个（避免整表被当成一行）
@@ -47,8 +49,9 @@ _DEL_JS = ("(()=>{const r=window.__atRow;if(!r)return 'no-row';"
            "return 'ok';})()")
 
 
-def _now_stamp() -> str:
-    return time.strftime("%m%d%H%M%S")
+def _now_stamp(seq: int = 0) -> str:
+    """短后缀：分钟两位 + 序号两位。够唯一，又不破坏编码类字段的格式约束。"""
+    return "%02d%02d" % (int(time.strftime("%M")), seq % 100)
 
 
 def stamp(acts: list[tuple], seq: int = 0) -> tuple[list[tuple], list[str]]:
@@ -57,15 +60,18 @@ def stamp(acts: list[tuple], seq: int = 0) -> tuple[list[tuple], list[str]]:
     只动 `guard.match()` 认得的合成值（车牌/手机号/测试X/字母编号…）；真实
     数据、给定文案、纯数字枚举一律不改。
     """
-    tag = "%s%s%02d" % (STAMP_PREFIX, _now_stamp(), seq % 100)
+    tag = "%s%s" % (STAMP_PREFIX, _now_stamp(seq))
     out: list[tuple] = []
     marks: list[str] = []
     for act in acts:
         # 动作是 (kind, 控件, 值, 步骤序号)；序号要原样带走，执行层靠它做
-        # 「步骤 i 做完立刻验第 i 条预期」
+        # 「第 i 个动作做完立刻验第 i 条预期」
         kind, a, b = act[0], act[1], act[2]
         if kind == "fill" and b and guard.match(b) and tag not in b:
-            b = "%s-%s" % (b, tag)
+            # 标识加在**值尾部**，超长先截原值：后缀把值撑爆会被格式校验拒
+            # （真机实测：字典类型填 autotest090629-AT1113… 直接被拦，新增不成功）
+            keep = max(1, STAMP_MAX_LEN - len(tag))
+            b = "%s%s" % (b[:keep], tag)
             marks.append(b)
         out.append(tuple(act[:2]) + (b,) + tuple(act[3:]))
     return out, marks
@@ -90,6 +96,16 @@ def remap_asserts(asserts: list[tuple], old_acts: list[tuple],
     return out
 
 
+def _key(mark: str) -> str:
+    """定位用的键：取前 14 字符。
+
+    列表列宽有限，长值在单元格里会被截断显示（真机实测：完整标识在页面上显示不出，
+    用完整串搜索搜不到，于是把「有残留」误判成「无残留」——脏数据就这么攒下来了）。
+    前 14 字符含时间戳部分，足够唯一。
+    """
+    return mark[:14] if len(mark) > 14 else mark
+
+
 def _has_mark(sid: str, mark: str) -> bool:
     """当前页面正文里有没有这个标识（比「能不能定位到行」更可靠）。"""
     got = _ev(sid, "document.body.innerText.indexOf(%s)>=0"
@@ -103,9 +119,23 @@ def _ev(sid: str, js: str):
 
 
 def _click(sid: str, text: str) -> bool:
+    """点一次，不重试。点击有副作用，重试会点到第二个同名按钮上。"""
     from core.run_bsk import _CLICK_TEXT_JS
-    got = _ev(sid, _CLICK_TEXT_JS % json.dumps(text, ensure_ascii=False))
-    return got == "ok"
+    from core.ui import recon_bsk_dialog as _D
+    return _D.eval_once(sid, _CLICK_TEXT_JS % json.dumps(text, ensure_ascii=False)) == "ok"
+
+
+def _wait_dialog(sid: str, rounds: int = 8) -> bool:
+    """等确认弹窗出现。没出来就点「确定」会点到页面上别的同名按钮上。"""
+    js = ("[...document.querySelectorAll('[role=dialog],[class*=modal]')]"
+          ".filter(e=>{const r=e.getBoundingClientRect();"
+          "return !!e.getClientRects().length&&r.width>60&&r.height>40;}).length")
+    for _ in range(rounds):
+        got = _ev(sid, js)
+        if isinstance(got, int) and got > 0:
+            return True
+        time.sleep(0.4)
+    return False
 
 
 def _search(sid: str, mark: str) -> bool:
@@ -146,28 +176,31 @@ def cleanup(sid: str, marks: list[str]) -> tuple[bool, str]:
     deleted = 0
     absent = 0
     for mark in marks:
-        if not _search(sid, mark):
+        key = _key(mark)
+        if not _search(sid, key):
             left.append(mark)
             continue
-        if not _has_mark(sid, mark):
+        if not _has_mark(sid, key):
             # 搜索后正文里根本没有这个标识 = 这条数据没建成（或搜索根本没执行成功
             # 但页面已刷新）。早先直接把「定位不到行」当残留，实测把「没建成」误报
             # 成脏数据，白吓一跳。真正有风险的只有「正文里有、却删不掉」。
             absent += 1
             continue
-        if _ev(sid, _ROW_JS % json.dumps(mark, ensure_ascii=False)) != 1:
+        if _ev(sid, _ROW_JS % json.dumps(key, ensure_ascii=False)) != 1:
             left.append(mark)                     # 正文有但定位不到行 → 删不掉，算残留
             continue
         if _ev(sid, _DEL_JS) != "ok":
             left.append(mark)
             continue
-        time.sleep(0.8)
-        for word in _CONFIRM:                     # 二次确认弹窗
-            if _click(sid, word):
-                time.sleep(1.0)
-                break
-        _search(sid, mark)                        # 复查
-        if _ev(sid, _ROW_JS % json.dumps(mark, ensure_ascii=False)) == 1:
+        # 二次确认弹窗：先等它出现再点。0.8s 时它常常还没渲染出来，盲点「确定」
+        # 会落到页面别处，删除没发生却以为删了（真机实测：报残留、数据还在）。
+        if _wait_dialog(sid):
+            for word in _CONFIRM:
+                if _click(sid, word):
+                    break
+            time.sleep(1.0)
+        _search(sid, key)                         # 复查（同样用短键）
+        if _ev(sid, _ROW_JS % json.dumps(key, ensure_ascii=False)) == 1:
             left.append(mark)
         else:
             deleted += 1
