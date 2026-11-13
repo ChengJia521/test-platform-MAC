@@ -63,7 +63,7 @@ RAW_JS = r"""
     const by = norm(el.getAttribute('aria-labelledby'));
     if (by) {
       const parts = by.split(/\s+/).map((id) => {
-        const ref = document.getElementById(id);
+        const ref = ((el.ownerDocument || document).getElementById(id));
         return ref ? txt(ref) : '';
       });
       const joined = norm(parts.join(' '));
@@ -80,12 +80,31 @@ RAW_JS = r"""
     if (role === 'button') return norm(el.value);
     return '';
   };
+  // 同源 iframe 也要采：后台壳系统（顶栏/菜单在主页、业务页塞在 iframe 里）很常见，
+  // 只采 document 会得到一张「只有菜单没有表单」的空表。跨域 iframe 读 contentDocument
+  // 会抛安全异常，只能跳过——这种情况在 _meta 里如实登记，不当成「页面没这些控件」。
+  const DOCS = (() => {
+    const out = [document];
+    const walk = (d) => {
+      let frames = [];
+      try { frames = Array.from(d.querySelectorAll('iframe,frame')); } catch (e) { return; }
+      for (const f of frames) {
+        try {
+          const cd = f.contentDocument;
+          if (cd && cd.documentElement && out.indexOf(cd) < 0) { out.push(cd); walk(cd); }
+        } catch (e) { /* 跨域：无权限，跳过 */ }
+      }
+    };
+    walk(document);
+    return out;
+  })();
   // ROOTS 传选择器串时只在这个弹层/面板里采（触发式采集用）；不传=整页。
   const scope = (ROOTS && String(ROOTS).trim())
     ? Array.from(document.querySelectorAll(String(ROOTS))) : null;
   const all = (sel) => scope
     ? scope.flatMap((r) => Array.from(r.querySelectorAll(sel)))
-    : Array.from(document.querySelectorAll(sel));
+    : DOCS.flatMap((d) => { try { return Array.from(d.querySelectorAll(sel)); }
+                            catch (e) { return []; } });
   const classOf = (el) => {
     const toks = String(el.className || '').split(/\s+/).filter(Boolean);
     // 项目专属的 BEM 类（plate-field__color）比框架类（u-select）更值得记：
@@ -103,7 +122,7 @@ RAW_JS = r"""
     if (aria) return [aria, 'aria'];
     const desc = norm(el.getAttribute('aria-describedby'));
     if (desc) {
-      const d = document.getElementById(desc.split(/\s+/)[0]);
+      const d = (el.ownerDocument || document).getElementById(desc.split(/\s+/)[0]);
       if (d && txt(d)) return [txt(d), 'describedby'];
     }
     const nodes = [el].concat(Array.from(el.querySelectorAll('i,span,svg,use,img')));

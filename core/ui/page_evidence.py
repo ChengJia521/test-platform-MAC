@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import functools
 import glob
+import json
 import os
 import re
 
@@ -152,3 +153,28 @@ def suspicious(phrase: str, module: str = "") -> str:
     if _PAGE_NOUN.search(lit) and not has(lit):
         return f"「{lit}」是页面/构件名，不是页面正文文案"
     return ""
+
+def save_page(kb: str, fname: str, html: str, same: int = 0, total: int = 0) -> None:
+    """落页面快照；除同源 iframe 外还有跨域 iframe 时登记一笔。
+
+    跨域 iframe 的内容读不到（浏览器同源策略），下游看到的是「页面上没有这些
+    控件」，会误判成需求写错或控件改名。留痕才能区分「真没有」与「没采到」。
+    """
+    try:
+        with open(os.path.join(kb, fname + ".html"), "w", encoding="utf-8") as fh:
+            fh.write(html)
+    except OSError:
+        return
+    if total > same:
+        try:
+            with open(os.path.join(kb, fname + ".frames.json"), "w",
+                      encoding="utf-8") as fh:
+                json.dump({"same_origin": same, "cross_origin": total - same,
+                           "note": "跨域 iframe 内容无法读取（浏览器同源策略），"
+                                   "这部分控件未采到"},
+                          fh, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
+
+
+__all__ = ["has", "corpus", "check", "suspicious", "save_page"]

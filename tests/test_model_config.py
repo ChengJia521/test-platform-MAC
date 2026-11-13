@@ -74,8 +74,8 @@ def test_repo_config_is_current_chain():
     """
     mc.reload()
     cfg = mc.load()
-    assert mc.chain() == ["opencode_go:deepseek-v4.1-flash",
-                          "ygxnhzy:deepseek-chat", "glm:glm-4.5-air"]
+    # ygxnhzy 于 2026-11-13 明确废弃，链上只剩主模型 + 兜底。
+    assert mc.chain() == ["opencode_go:deepseek-v4.1-flash", "glm:glm-4.5-air"]
     assert mc.agent_model() == "opencode_go:deepseek-v4.1-flash"
     assert mc.review_model() == "glm:glm-4.5-air"
     assert not [k for k in cfg if k.startswith("_")], "注释键没被剔除"

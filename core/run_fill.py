@@ -14,9 +14,9 @@ from __future__ import annotations
 import json
 import time
 
-from core.run_js import (_BOX_TEXT_JS, _FIELD_KIND_JS, _FIELD_VAL_JS,
-                         _FORM_ERR_JS, _OPEN_FIELD_JS, _PICK_LABEL_JS,
-                         _PICK_OPT_JS, _SET_JS)
+from core.run_js import (_BOX_TEXT_JS, _CROSS_FRAMES_JS, _FIELD_KIND_JS,
+                         _FIELD_VAL_JS, _FORM_ERR_JS, _OPEN_FIELD_JS,
+                         _PICK_LABEL_JS, _PICK_OPT_JS, _SET_JS)
 
 
 def _ev(sid: str, js: str):
@@ -112,6 +112,12 @@ def fill_field(sid: str, name: str, value: str,
     kind = str(_ev(sid, _FIELD_KIND_JS % _js(name)) or "").strip()
     kind, _, where = kind.partition("|")
     if not kind or kind in ("no-field", "None"):
+        # 跨域 iframe 里的控件读不到（同源策略）。必须与「真没有」分开报：
+        # 报成「页面上没有」会让人以为是需求写错或控件改名，白查一轮。
+        cross = _ev(sid, _CROSS_FRAMES_JS)
+        if isinstance(cross, int) and cross > 0:
+            return "需人工", ("控件「%s」读不到：页面有 %d 个跨域 iframe，"
+                            "其中内容无法读取，需人工确认" % (name, cross))
         return "需人工", "控件「%s」定位不到（页面上没有这个表单字段）" % name
     if need_dialog and where != "dlg":
         return "需人工", "「%s」只在页面查询区找到，弹窗未打开（未写入，避免填错位置）" % name

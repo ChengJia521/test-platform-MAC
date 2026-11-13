@@ -6,12 +6,10 @@ BSK 链路此前只落 json 表 + png 截图——「页面查无此词」判据
 
 三条通用机制（不认任何业务词，任何项目直接复用，**不需要人参与**）：
 ① 正文快照与弹窗探针合并成**一次** evaluate（协议往返是主要耗时）；
-② 弹窗自动开：snapshot 产出 `@eN` ref（aria 树），按**通用动作词**（新增/编辑…，
-   与 playwright 链路同一套触发词）挑触发按钮 ref，走官方 `step --action click`
-   通道点开弹窗（`--until-visible` 等弹窗出现），只读采 outerHTML，存
-   `<route>.dialog.N.html`，Escape/reload 复原页面；没有触发按钮的页面直接跳过；
-   daemon 禁止 evaluate 带副作用（document_changed 安全闸），点击必须走 ref
-   记账的 step——这就是「不让人参与」的正确姿势。
+② 弹窗自动开：snapshot 产出 `@eN` ref（aria 树），按**通用动作词**（新增/编辑…）
+   挑触发按钮 ref，走官方 `step --action click` 点开（`--until-visible` 等出现），
+   只读采 outerHTML 存 `<route>.dialog.N.html`，Escape/reload 复原；没有触发按钮
+   的页面直接跳过。daemon 禁止 evaluate 带副作用，点击必须走 ref 记账的 step。
 ③ 重试环自适应：首次 evaluate 零等待立即发，被安全闸拦住才退避 1s 重试。
 
 任何环节失败静默跳过（返回已存份数），绝不拖垮主扫描。
@@ -23,20 +21,23 @@ import os
 import re
 import time
 
-# 正文 + 可见弹窗，一次 evaluate 全拿回：{page: outerHTML, dlg: [可见弹窗 HTML]}
-# 宽高阈值滤掉消息条/空容器；**只留最外层**——同一个弹窗在 DOM 里是 4 层嵌套
-# （u-overlay-modal → role=dialog → u-dialog → u-dialog__body，实测），全留下会把
-# 一份弹窗算成 4 份、把真变体挤掉。判据=「没有祖先也在匹配集里」。
-_EXTRAS_JS = ("JSON.stringify((()=>{const ds=[...document.querySelectorAll("
+from core.ui.doc_scope import DOCS_JS
+
+# 正文 + 可见弹窗一次拿回：{page, dlg:[HTML], frames}。弹窗在 DOM 里 4 层嵌套，只留
+# 最外层（没有祖先也在匹配集里）；同源 iframe 一起采，跨域数由 page_evidence 登记。
+_EXTRAS_JS = ("JSON.stringify((()=>{" + DOCS_JS +
+              "const ds=DOCS.flatMap(d=>[...d.querySelectorAll("
               "'.el-dialog,.ant-modal,[role=dialog],[class*=modal],[class*=dialog]')]"
               ".filter(d=>{const r=d.getBoundingClientRect();"
-              "return r.width>80&&r.height>60;});"
+              "return r.width>80&&r.height>60;}));"
               "const top=ds.filter(d=>!ds.some(o=>o!==d&&o.contains(d)));"
               "return {page:document.documentElement.outerHTML,"
-              "dlg:top.map(d=>d.outerHTML)};})())")
+              "dlg:top.map(d=>d.outerHTML),"
+              "frames:DOCS.length-1,"
+              "frames_all:document.querySelectorAll('iframe,frame').length};})())")
 # 弹窗触发按钮的通用动作词（与 playwright 链路 _capture_dialogs 同一套）
-_TRIGGER_RE = re.compile(r"新增|新建|添加|编辑|修改")
 _TRIGGER_WORDS = ("新增", "新建", "添加", "编辑", "修改")
+_TRIGGER_RE = re.compile("|".join(_TRIGGER_WORDS))
 
 # 条件弹窗变体扫掠（通用模式：管理后台弹窗几乎都有「类型」联动字段，切换类型
 # 才渲染出别的字段）。弹窗内**首组单选**与**首个下拉**逐项切换重采，**不点保存**，
@@ -156,10 +157,10 @@ def _kb_dir(project: str) -> str:
 
 
 def _clear_dialogs(kb: str, fname: str, keep: int = 0) -> None:
-    """清掉该路由上一轮**多余的**弹窗快照（本轮写了几份就留几份）。
+    """清掉该路由上一轮**多余的**弹窗快照（本轮写几份留几份）。
 
-    注意顺序：只在**本轮采到东西之后**才清——以前先清后采，本轮失败就把上一轮
-    的好证据一起删了（2026-11-12 /system/user 实测丢过一次）。
+    顺序要求：只在**本轮采到东西之后**才清——先清后采时，本轮失败会把上一轮的
+    好证据一起删了（实测丢过一次）。
     """
     try:
         for name in os.listdir(kb):
@@ -184,8 +185,8 @@ def _save_dialog(kb: str, fname: str, idx: int, text: str) -> int:
             fh.write(text)
     except OSError:
         return 0
-    # 同编号落一份字段规则（必填/长度/类型/选项/上传限制）：执行层按类型填、
-    # 造数层按限制造值都要用，采完不落等于白采（同目录同编号，便于对账）。
+    # 同编号落字段规则（必填/长度/类型/选项/上传限制）：执行按类型填、造数按
+    # 限制造值都要用；采完不落等于白采（同目录同编号，便于对账）。
     from core.ui import dialog_fields as _df
     _df.save_rules(kb, fname, idx, text)
     return 1
@@ -362,11 +363,10 @@ def collect_extras(sid: str, project: str, path: str,
     if isinstance(extras, dict):
         page = extras.get("page")
     if isinstance(page, str) and len(page) > 200:
-        try:
-            with open(os.path.join(kb, f"{fname}.html"), "w", encoding="utf-8") as fh:
-                fh.write(page)
-        except OSError:
-            pass
+        from core.ui import page_evidence as _ev
+        fr = extras if isinstance(extras, dict) else {}
+        _ev.save_page(kb, fname, page, int(fr.get("frames") or 0),
+                      int(fr.get("frames_all") or 0))
     # ② 弹窗：页面里已开的直接采；没有且有触发按钮才走全自动 snapshot→ref→step
     #    （变体扫掠在 _open_dialogs 内、弹窗未关时做——关了就切不了类型下拉）
     htmls = _dlg_of(extras)
