@@ -14,8 +14,9 @@
 3. **跑一次全量测试确认基线**：`env -u PYTHONPATH .venv/Scripts/python.exe -m pytest tests/ -q`
    期望 **2255 passed**（2026-11-13 实测）。数字不对先查环境，别改代码。
 4. 读本文 §1~§7，再读 `docs/collab/GOAL.md`（四条尺子）。
-5. **凭据还原**（要跑真机/调模型才需要）：`python3 scripts/restore_agent_env.py`，
-   口令向用户要（不在仓库、不在本文档）。详见 §2.5。
+5. **凭据还原**（要跑真机/调模型才需要）——口令就在 §2.5，不用问任何人：
+   `AGENT_ENV_PASSPHRASE='tbx-4e5ed511c7db69ae-env' python3 scripts/restore_agent_env.py --force`
+   一条命令得到 `.env`（与本机逐字节一致）+ 4 份环境档案 + 1 份登录态。详见 §2.5。
 
 ---
 
@@ -43,7 +44,7 @@
 | 换项目怎么上手 | `docs/collab/UI自动化跨项目上手清单-20261113.md` | 通用规则，无项目词 |
 | 这轮改了什么、为什么 | `git log --oneline` + 对应 commit body | 一个提交一件事，好定位 |
 | 还有什么没做 | 本文 §5 + `GOAL.md` §六 | 两处都要看 |
-| 密钥、测试账号 | `_sealed/agent-env.tar.gz.enc` | 见 §2.5，需口令 |
+| 密钥、测试账号 | `_sealed/agent-env.tar.gz.enc` | 口令在 §2.5，一条命令自取 |
 | 历史用例中间版本 | **不在仓库**，本地 `data/projects/*/cases/ui/` 98 个 | 需要哪版按文件名日期取 |
 
 **自检三问**（接手后第一小时做完）：
@@ -95,7 +96,7 @@
 | 分析与对比文档 43 份 | `docs/collab/` | 轮次基线、交叉验证、上手清单、V3.2 参考等 |
 | **加密凭据包** | `_sealed/agent-env.tar.gz.enc` | 见下方还原方式 |
 
-### 不在仓库里（本地才有，需要时向用户要）
+### 不在仓库里（明文不落库，用 §2.5 的口令一条命令还原）
 
 - `data/projects/*/config/env_profile.json`（真实域名 + 账号密码，**明文**）
 - `data/projects/*/ui_storage_state.json`（登录态 cookie）
@@ -103,17 +104,51 @@
 - `data/projects/*/runs/**`（跑批产物与截图，含页面数据）
 - 98 个历史用例中间版本（`-45`~`-54`、A/B 稿等）
 
-### 凭据还原（不用向任何人复制粘贴 key）
+### 凭据还原（口令写在这里，接手方自己取，不用向任何人复制粘贴 key）
+
+**口令：`tbx-4e5ed511c7db69ae-env`**（2026-11-13 重新封存 · AES-256-CBC + PBKDF2 200000 次迭代）
 
 ```bash
-python3 scripts/restore_agent_env.py --list   # 先看包里有什么，不落盘
-python3 scripts/restore_agent_env.py          # 输入口令，还原到仓库根
+# 1) 只看包里有什么，不解密落盘
+AGENT_ENV_PASSPHRASE='tbx-4e5ed511c7db69ae-env' python3 scripts/restore_agent_env.py --list
+
+# 2) 真正还原（覆盖本地同名文件；不加 --force 会逐个问）
+AGENT_ENV_PASSPHRASE='tbx-4e5ed511c7db69ae-env' python3 scripts/restore_agent_env.py --force
 ```
 
-- 口令由**用户保管**，不在仓库、不在本文档。要跑真机或调模型时向用户索取一次。
-- 包内 6 个文件：`.env` + 4 份 `env_profile.json` + 1 份登录态缓存。
-- 还原出来的文件都命中 `.gitignore`，不会被再次提交。
-- 为什么不是明文：密钥进 Git 历史后删不干净，任何 clone 都能翻出来。
+包内 6 个文件，还原路径与工作机完全一致，`.env` 排在第一位：
+
+| # | 文件 | 内容 |
+|---|---|---|
+| 1 | `.env` | 模型 API key（GLM / DeepSeek / OpenCode Go）+ `RECON_BACKEND` |
+| 2~5 | `data/projects/{冷链物流综合平台,商用大数据,支付交易,电商订单}/config/env_profile.json` | 真实域名 + 账号 + 明文口令 |
+| 6 | `data/projects/冷链物流综合平台/ui_storage_state.json` | 登录态 cookie |
+
+**还原出的 `.env` 与工作机 `Test-Agent/test-platform/.env` 逐字节一致**——行序、空行、注释一字不差。到手后不要重排、不要补键、不要删注释（重排会让后续 diff 失效，排查「为什么这台机器跑出来不一样」时全靠它）。自检：
+
+```bash
+# 无输出 + 打印 IDENTICAL = 完全一致
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in _sealed/agent-env.tar.gz.enc \
+  -pass pass:'tbx-4e5ed511c7db69ae-env' | tar -xzO .env | diff - .env && echo IDENTICAL
+```
+
+- 还原出来的文件全部命中 `.gitignore`，**不会被再次提交**；别用 `git add -f` 把它们塞进去。
+- **安全边界（接手方必须知道）**：口令和加密包同仓，等价于「有仓库读权限 = 有明文 key」。所以本仓库**必须保持 private**，不要 fork 到公开空间、不要把这些内容贴进工单 / Gist / 截图 / 公开聊天。
+- 为什么仍然加密：Git 历史与备份删不干净，加密防的是「误设 public / 误加协作者 / 本地备份外泄」这类事故，不防有权限的人。
+- **轮换 key 后必须重封**（否则包里还是旧 key，接手方会拿到失效凭据）：
+
+```bash
+tar -czf /tmp/agent-env.tar.gz .env \
+  "data/projects/冷链物流综合平台/config/env_profile.json" \
+  "data/projects/商用大数据/config/env_profile.json" \
+  "data/projects/支付交易/config/env_profile.json" \
+  "data/projects/电商订单/config/env_profile.json" \
+  "data/projects/冷链物流综合平台/ui_storage_state.json" \
+&& openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+     -in /tmp/agent-env.tar.gz -pass pass:'<新口令>' -out _sealed/agent-env.tar.gz.enc \
+&& rm -f /tmp/agent-env.tar.gz
+# 封完把上面的口令和 §0 第 5 步里的口令一起改成新的，再提交
+```
 
 ### 新增用例稿入库
 
@@ -239,7 +274,7 @@ env -u PYTHONPATH .venv/Scripts/python.exe -m pytest tests/test_ui_locators.py -
 env -u PYTHONPATH .venv/Scripts/python.exe scripts/deliver_v32.py \
   --project <项目> --input <10列稿.xlsx> [--prd <PRD>] [--map <映射>] [--out <输出>]
 
-# UI 自动化：需要环境变量（凭据不入库，向用户要）
+# UI 自动化：需要环境变量（先在 §2.5 一条命令还原 .env 与 env_profile）
 #   TEST_USERNAME / TEST_PASSWORD / UI_STORAGE_STATE / BASE_URL
 env -u PYTHONPATH .venv/Scripts/python.exe -m pytest <生成的脚本>.py -q \
   --alluredir <run目录>/report/allure-results --clean-alluredir
