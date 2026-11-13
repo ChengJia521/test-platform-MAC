@@ -155,62 +155,8 @@ def triage(cases: list[dict], project: str, allow_write: bool = False) -> list[d
     return out
 
 
-# 填值：优先在**当前可见弹窗**内找，且 label 用精确匹配——页面常驻同名输入框
-# （查询区的「菜单名称」与弹窗里的「菜单名称」），先到先得会把值填到查询区。
-_SET_JS = ("((f,v)=>{const vis=e=>{const r=e.getBoundingClientRect();"
-           "return !!e.getClientRects().length&&r.width>2;};"
-           "const norm=x=>String(x||'').replace(/\\s+/g,'');"
-           "const dlg=[...document.querySelectorAll('[role=dialog],[class*=modal]')].filter(vis).pop();"
-           "const pick=(root)=>{const q=[...root.querySelectorAll('input,textarea')].filter(vis);"
-           "const near=e=>String((e.closest('[class*=form-item],[class*=form__item]')"
-           "||e.parentElement||{}).innerText||'');"
-           "return q.find(e=>norm(e.placeholder||'')===norm(f))"
-           "||q.find(e=>norm(e.getAttribute('aria-label'))===norm(f))"
-           "||q.find(e=>norm((e.labels&&e.labels[0]&&e.labels[0].innerText)||'')===norm(f))"
-           "||q.find(e=>norm(near(e))===norm(f))"
-           "||q.find(e=>near(e).indexOf(f)>=0)"
-           "||q.find(e=>norm(e.id||'').indexOf(norm(f))>=0)"
-           "||q.find(e=>norm(e.name||'').indexOf(norm(f))>=0);};"
-           # 有弹窗就只在弹窗里找：退到全文档会命中查询区的同名字段，
-           # 填进去后断言从弹窗读、永远读到空值（真机实测踩过）。
-           "const hit=dlg?pick(dlg):pick(document);"
-           "if(!hit)return 'no-field';"
-           "const proto=hit.tagName==='TEXTAREA'?window.HTMLTextAreaElement:window.HTMLInputElement;"
-           "const set=Object.getOwnPropertyDescriptor(proto.prototype,'value').set;"
-           "set.call(hit,v);for(const t of ['input','change','blur'])"
-           "hit.dispatchEvent(new Event(t,{bubbles:true}));return 'ok';})")
-# 点击：优先**最内层**匹配节点，再冒泡到最近的 button/a —— 以前取 candidates 的
-# 最后一个，遇到列表末尾的隐藏项就点空（实测「查询」按钮点 3 次全 no-effect）。
-# 文案去空白比对（按钮常渲染成「查 询」），并兜 title / aria-label。
-_CLICK_TEXT_JS = ("((t)=>{const vis=e=>{const r=e.getBoundingClientRect();"
-                  "return !!e.getClientRects().length&&r.width>2&&r.height>2;};"
-                  "const norm=x=>String(x||'').replace(/\\s+/g,'').replace(/\\u00a0/g,'');"
-                  "const all=[...document.querySelectorAll('button,[role=button],a,"
-                  "[class*=btn],span,div,li,i')].filter(e=>vis(e)"
-                  "&&(norm(e.innerText)===norm(t)||e.getAttribute('title')===t"
-                  "||e.getAttribute('aria-label')===t));"
-                  "if(!all.length)return 'no-el';"
-                  "const deep=all.find(e=>!all.some(o=>o!==e&&e.contains(o)))||all[0];"
-                  "const el=deep.closest('button,[role=button],a,[class*=btn]')||deep;"
-                  "for(const k of ['pointerdown','mousedown','pointerup','mouseup','click'])"
-                  "el.dispatchEvent(new MouseEvent(k,{bubbles:true,cancelable:true}));"
-                  "return 'ok';})(%s)")
-_HAS_TEXT_JS = "document.body.innerText.indexOf(%s)>=0"
-# 取值：作用域必须跟 _SET_JS 一致（先可见弹窗、再全文档）。以前这里全文档取第一个，
-# 页面查询区有个同名字段，于是「弹窗里填完、读到查询区的空框」，正常用例被判 FAIL
-# （真机实测：字典新增弹窗「字典名称」填了值，读回是空串）。
-_FIELD_VAL_JS = ("(()=>{const vis=e=>{const r=e.getBoundingClientRect();"
-                 "return !!e.getClientRects().length&&r.width>2;};"
-                 "const norm=x=>String(x||'').replace(/\\s+/g,'');"
-                 "const f=%s;"
-                 "const near=e=>String((e.closest('[class*=form-item],[class*=form__item]')"
-                 "||e.parentElement||{}).innerText||'');"
-                 "const pick=(root)=>{const q=[...root.querySelectorAll('input,textarea')].filter(vis);"
-                 "return q.find(e=>norm(e.placeholder||'').indexOf(norm(f))>=0)"
-                 "||q.find(e=>near(e).indexOf(f)>=0);};"
-                 "const dlg=[...document.querySelectorAll('[role=dialog],[class*=modal]')].filter(vis).pop();"
-                 "const hit=(dlg&&pick(dlg))||pick(document);"
-                 "return hit?String(hit.value):'__no__';})()")
+from core.run_js import (_CLICK_TEXT_JS, _FIELD_VAL_JS,  # noqa: F401
+                        _HAS_TEXT_JS, _SET_JS)
 
 
 # 按钮同义词：用例写的是需求稿的叫法，真机常换一个（实测「点击【查询】」而真机
@@ -239,11 +185,16 @@ def alias_of(text: str) -> list[str]:
 
 
 def _click_any(sid: str, text: str) -> tuple[bool, str]:
-    """点按钮，失败时按同义词兜底。返回 (是否点到, 实际点到的文案)。"""
-    if _ev(sid, _CLICK_TEXT_JS % json.dumps(text, ensure_ascii=False)) == "ok":
+    """点按钮，失败时按同义词兜底。返回 (是否点到, 实际点到的文案)。
+
+    走 `eval_once` 而不是重试版：点击有副作用，重试会点第二次、开出第二个弹窗，
+    后面填 A 读 B（实测新增字典就是这么填不进去的）。
+    """
+    from core.ui import recon_bsk_dialog as _D
+    if _D.eval_once(sid, _CLICK_TEXT_JS % json.dumps(text, ensure_ascii=False)) == "ok":
         return True, text
     for alt in alias_of(text):
-        if _ev(sid, _CLICK_TEXT_JS % json.dumps(alt, ensure_ascii=False)) == "ok":
+        if _D.eval_once(sid, _CLICK_TEXT_JS % json.dumps(alt, ensure_ascii=False)) == "ok":
             return True, alt
     return False, ""
 
@@ -309,16 +260,19 @@ def _run_one(sid: str, item: dict, base: str) -> tuple[str, str]:
         state, why = _check_one(sid, one)
         if state:
             return state, why
-    # 预期序号与**动作序号**（不是步骤序号）对齐：第 i 条预期在「第 i-1 个动作」
-    # 做完后验。早先用步骤序号比较，遇到「有步骤没动作」（进入页面、查看列表）就
-    # 错位——真机实测：填完「字典名称」立刻跑去验它，此时值还没写进去，判 FAIL。
+    # 预期与动作对齐规则：第 0 条在页面打开时验，第 i 条（i≥1）在**第 i 个动作**
+    # 做完后验。以前用步骤序号、又试过 i-1，都会错位：真机实测「点完新增就跑去验
+    # 字典名称取值」，值还没填，正常用例被判 FAIL。用动作序号一一对应才对得上。
     for pos, act in enumerate(item["acts"]):
         kind, a, b, si = act
         if kind == "fill":
             back = ""
+            from core.ui import recon_bsk_dialog as _D
             for attempt in range(2):
-                got = _ev(sid, "%s(%s,%s)" % (_SET_JS, json.dumps(a, ensure_ascii=False),
-                                              json.dumps(b, ensure_ascii=False)))
+                # 写入同样有副作用，必须单次执行（重试会写进另一个同名字段）
+                got = _D.eval_once(sid, "%s(%s,%s)" % (
+                    _SET_JS, json.dumps(a, ensure_ascii=False),
+                    json.dumps(b, ensure_ascii=False)))
                 if got != "ok":
                     return "需人工", "控件「%s」定位不到" % a
                 back = _ev(sid, _FIELD_VAL_JS % json.dumps(a, ensure_ascii=False))
@@ -335,7 +289,7 @@ def _run_one(sid: str, item: dict, base: str) -> tuple[str, str]:
                 notes.append("用例写「%s」，真机为「%s」" % (a, used))
             time.sleep(1.2)                   # 弹窗/面板动画：0.8s 时容器还取不到
         # 该动作对应的预期（含前面没等到动作的）现在可以验了
-        while asserts and asserts[0][0] - 1 <= pos:
+        while asserts and asserts[0][0] <= pos:
             _, one = asserts.pop(0)
             state, why = _check_one(sid, one)
             if state:

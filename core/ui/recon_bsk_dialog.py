@@ -129,6 +129,25 @@ def _retry_eval(sid: str, expr: str, rounds: int = 4):
     return None
 
 
+def eval_once(sid: str, expr: str):
+    """只执行一次，不重试。给**有副作用**的 JS 用（点击/写入）。
+
+    `_retry_eval` 遇到 protocol 信封（document_changed）会重试，可那时脚本
+    其实已经执行了——点击会再点一次，弹窗开出好几个，填进 A、读到 B（真机实测：
+    字典新增弹窗填了值、断言读回空串，查了半宿）。副作用操作宁可按失败报，
+    也不能盲目重试。
+    """
+    from core.ui import recon_bsk as B
+    synced = B._sync(sid)
+    ctx, obs = B._ids(synced)
+    if not ctx:
+        return None
+    raw, _err = B._evaluate(sid, expr, ctx, obs)
+    if isinstance(raw, dict) and "reason" in raw:
+        return None                              # 结果没拿到，但脚本可能已执行
+    return raw
+
+
 def _kb_dir(project: str) -> str:
     from core.ui import page_evidence as _ev, selector_map
     d = os.path.join(_ev.ROOT, selector_map.safe_project(project))
