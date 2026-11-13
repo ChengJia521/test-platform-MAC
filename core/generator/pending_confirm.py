@@ -79,17 +79,36 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", "", s.translate(table))
 
 
+_UNIT_TOKEN = re.compile(r"(\d+)\s*(?:个)?\s*(月|天|位|条|行|张|元|个|小时|分钟)")
+
+
 def _prd_defines_number(case_text: str, prd_text: str) -> bool:
-    """PRD 是否定义了该用例字段的数值规则：找语义最匹配的 PRD 行，
-    该行含数字即算已定义（2026-10-30 口径：越界测试不算缺边界值）。
-    行首编号「1、」要剥掉，否则任何行都「含数字」。"""
+    """PRD 是否定义了该用例字段的数值规则（越界测试不算缺边界值）。
+
+    主判据仍是「语义最匹配行含数字」（2026-10-30 口径）。长 PRD 下最匹配行
+    常被不含数字的描述句抢走，端点其实写在别的行 → 判成「PRD 未定义」，
+    把从 PRD 抄来的端点、以及按 trio 规则 ±1 自造的越界值一起问给产品
+    （2026-11-13 实测 13 条：6个月/30天/5位/20个 PRD 里全有）。
+    兜底只认**数字 + 通用量词**这个语言形态，不含任何业务词：
+    端点在 PRD 出现，或相邻数值（±1，即 trio 的另一端）出现，都算已定义。
+    这是纯增量，主判据命中时行为不变。
+    """
     from core.generator.traceability import _score
+    text = str(prd_text or "")
     best_line, best = "", 0.0
-    for line in str(prd_text or "").splitlines():
+    for line in text.splitlines():
         s = _score(case_text, line)
         if s > best:
             best, best_line = s, line
-    return bool(_DIGIT.search(re.sub(r"^\s*\d+[、.]", "", best_line)))
+    if _DIGIT.search(re.sub(r"^\s*\d+[、.]", "", best_line)):
+        return True
+    for num, unit in _UNIT_TOKEN.findall(str(case_text or "")):
+        n = int(num)
+        for near in (n, n - 1, n + 1):
+            if near >= 0 and re.search(
+                    str(near) + r"\s*(?:个)?\s*" + re.escape(unit), text):
+                return True
+    return False
 
 
 def _kind_of(case: dict, prd_norm: str, prd_raw: str,

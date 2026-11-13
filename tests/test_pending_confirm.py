@@ -105,6 +105,39 @@ def test_known_probe_texts_are_not_reported_as_missing():
                    known=["请输入5-10000内的正整数"])["count"] == 0, "实测采到了 → 别再问"
 
 
+def test_boundary_endpoint_written_elsewhere_in_prd_is_not_missing():
+    """端点在 PRD 别的行、±1 越界值自己造的，都不该问产品要边界。
+
+    2026-11-13：13 条「该字段的取值边界 PRD 未定义」里，6个月/30天/5位/20个
+    PRD 全写了；7月/31天/4位 是 trio 自造的越界值。根因是最匹配行不含数字。
+    """
+    # 最相似的行故意不含数字，端点写在另一行且措辞不同（模拟长 PRD）
+    prd = ("## 轨迹查询\n"
+           "轨迹数据-取上限（跨度）可正常查询时按条件筛选，结果分页展示。\n"
+           "轨迹数据查询跨度至多 6个月；查询时段至多 30天。\n"
+           "批量查询单次至多 20个。\n")
+
+    def boundary(title, step_val):
+        return {"用例标题": title, "测试步骤": f"1、输入{step_val}\n2、点击【查询】。",
+                "预期结果": "1、查询结果按条件返回。", "备注": ""}
+
+    # 端点照抄 PRD（「6月」vs「6个月」）、以及 ±1 自造的越界值
+    for title, val in [
+        ("【边界】轨迹数据-取上限（跨度 6月）可正常查询", "跨度6月"),
+        ("【边界】轨迹数据-超过上限（跨度 7月）时不可查询", "跨度7月"),
+        ("【边界】查询时段-超过上限（跨度 31天）时不可查询", "跨度31天"),
+        ("【边界】单次操作数量上限20个", "20个"),
+    ]:
+        res = pc.scan([boundary(title, val)], prd, annotate=False)
+        assert res["count"] == 0, (title, res["items"])
+
+    # 真没给过数值规则的字段仍要报，别把兜底放宽成永不追问
+    real_gap = {"用例标题": "【边界】优惠券叠加数为16张时被拦截",
+                "测试步骤": "1、输入叠加数16张\n2、点击【提交】。",
+                "预期结果": "1、提交被拦截。", "备注": ""}
+    assert pc.scan([real_gap], prd, annotate=False)["by_kind"].get("边界值") == 1
+
+
 def test_fact_text_prefers_full_requirement_over_chunk():
     """双文档：核对判据拿全文，片段会把基线里写明的阈值判成「PRD 未定义」。
 
