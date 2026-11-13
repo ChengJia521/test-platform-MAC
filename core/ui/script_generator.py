@@ -145,10 +145,10 @@ def generate(cases: list[dict], base_url: str = "http://127.0.0.1:8081",
     """
     # 映射表与 LLM 断言缓存都只在本次生成期间挂载：并发的两次生成（不同项目）
     # 互不影响，生成结束即卸载，不留全局状态。
-    from core.ui import assertion_cache as _acache
+    from core.ui import assertion_cache as _acache, menu_nav as _menu_nav
     from core.ui import vocab as _vocab
     _vocab.apply(project)                  # 词表叠加（无配置=内置默认，零变化）
-    with _sel.use(project) as tracker, _acache.use(project):
+    with _sel.use(project) as tracker, _acache.use(project), _menu_nav.use(project):
         items, skipped = _build_items(cases, project)
     stats = tracker.summary()
     unimplemented = [{"title": it["title"], "case_no": it["case_no"],

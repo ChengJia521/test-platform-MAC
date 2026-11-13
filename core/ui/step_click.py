@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 
+from core.ui import menu_nav as _menu
 from core.ui import nav_steps as _nav
 from core.ui import selectors as _sel
 from core.ui.data_files import _quote, _upload_line
@@ -35,7 +36,7 @@ def _composite_parts(name: str, project: str = "") -> list[str]:
     return [a, b] if (_ev.has(a, project) and _ev.has(b, project)) else []
 
 
-def click_line(name: str, force: bool = False, step: str = "") -> str:
+def _click_line_impl(name: str, force: bool = False, step: str = "") -> str:
     """点按钮/菜单/链接：分层决策，绝不生成纯猜测的 role 定位器。
 
     a) 映射表命中 → `_click_named`，它按侦察记下的真实 role 点（侧边栏「车辆查询」
@@ -111,6 +112,21 @@ def click_line(name: str, force: bool = False, step: str = "") -> str:
     # `_click_named`（role→label→text→title/aria→CSS 语义链，动作前 _ready 等待）。
     return (f"    _click_named(page, {_quote(name)})"
             "  # 未侦察项目：语义链兜底，失败信息会列出试过的 role")
+
+
+def click_line(name: str, force: bool = False, step: str = "") -> str:
+    """外包一层：目标在真机菜单树里属于某个一级菜单时，改用菜单导航 helper。
+
+    只包「产出了点击语句」的情况；TODO / 手工补充等分支原样返回。没挂项目
+    上下文或菜单树查不到层级时 `parent_of` 返回空串，生成物与改造前逐字一致。
+    """
+    line = _click_line_impl(name, force, step)
+    top = _menu.parent_of(name)
+    if top and line.lstrip().startswith("_click_named("):
+        # 叶子项始终在 DOM（仅视觉折叠），其 click 监听直接驱动路由跳转；
+        # 真实点击会被全屏遮罩/折叠态挡住，故用 _nav_menu 派发事件触发。
+        return f"    _nav_menu(page, {_quote(top)}, {_quote(name)})"
+    return line
 
 
 __all__ = ["click_line"]

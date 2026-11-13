@@ -156,6 +156,7 @@ from core.ui.locator_try import TRY_HELPERS as _TRY_HELPERS           # noqa: E4
 from core.ui.element_names import ALIAS_HELPERS as _ALIAS_HELPERS     # noqa: E402
 from core.ui.canvas_helpers import CANVAS_HELPERS as _CANVAS_HELPERS  # noqa: E402
 from core.ui.step_observe import OBSERVE_HELPERS as _OBS_HELPERS     # noqa: E402
+from core.ui.menu_nav import MENU_HELPERS as _MENU_HELPERS            # noqa: E402
 
 # 顺序有依赖：_click_alias 用到 _vis_first/_ready/_loc_left_ms（TABLE/CLICK 块），
 # 必须排在它们之后。
@@ -172,11 +173,11 @@ def rebuild() -> None:
                        + _CLICK_HELPERS + _NEAR_HELPERS + _TIME_HELPERS
                        + _TRY_HELPERS + _ACT_HELPERS + _la.ASSERT_HELPERS
                        + _DL_HELPERS + _en.ALIAS_HELPERS + _CANVAS_HELPERS
-                       + _OBS_HELPERS)
+                       + _OBS_HELPERS + _MENU_HELPERS)
 
 
 LOCATOR_HELPERS = (_TABLE_HELPERS + _HELPERS_CORE + _SELECT_HELPERS
                    + _CLICK_HELPERS + _NEAR_HELPERS + _TIME_HELPERS
                    + _TRY_HELPERS + _ACT_HELPERS + _ASSERT_HELPERS
                    + _DL_HELPERS + _ALIAS_HELPERS + _CANVAS_HELPERS
-                   + _OBS_HELPERS)
+                   + _OBS_HELPERS + _MENU_HELPERS)
