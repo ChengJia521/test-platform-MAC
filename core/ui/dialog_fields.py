@@ -84,7 +84,7 @@ def _type_of(seg: str) -> str:
     return "unknown"
 
 
-def _options(seg: str) -> list[str]:
+def _options(seg: str, name: str = "") -> list[str]:
     """静态选项：单选 label 文本 / 原生 option / 复选框文本。
 
     下拉选项多为异步渲染，这里通常抽不到（空列表 = 运行期才知道），调用方
@@ -93,7 +93,10 @@ def _options(seg: str) -> list[str]:
     lows = seg.lower()
     out: list[str] = []
     if "type=\"radio\"" in lows or "type=\"checkbox\"" in lows:
-        for m in re.finditer(r'<label[^>]*>([\s\S]{0,40}?)</label>', seg):
+        # 跳过字段名那个 label（form-item__label），只取选项 label；选项 label 里
+        # 套着 input + 图标 span，长度轻松过 60，上限给窄了会一个都匹配不到。
+        for m in re.finditer(r'<label(?![^>]*form-item__label)[^>]*>'
+                             r'([\s\S]{0,600}?)</label>', seg):
             t = _text(m.group(1))
             if t and t not in out:
                 out.append(t)
@@ -101,6 +104,10 @@ def _options(seg: str) -> list[str]:
         t = _text(m.group(1))
         if t and t not in out:
             out.append(t)
+    # 单选的 label 常把整块（字段名 + 选项）包进去，抽出「状态」这种字段名本身
+    # 不是选项；与字段名相同或包含字段名的项一律丢掉。
+    if name:
+        out = [t for t in out if t != name and name not in t]
     return out[:12]
 
 
@@ -141,7 +148,7 @@ def field_rules(html: str) -> dict:
                 f["readonly"] = True
             if re.search(r'\sdisabled[=\s>"]', low):
                 f["disabled"] = True
-        opts = _options(seg)
+        opts = _options(seg, name)
         if opts:
             f["options"] = opts
         # 上传约束写在说明文字里、且中间夹着 <b> 标签，必须先脱标签再匹配

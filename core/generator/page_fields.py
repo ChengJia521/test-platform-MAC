@@ -35,6 +35,14 @@ FIELD_ROLES = {
 # 占位符里的「请输入/请选择」是提示语不是字段名，剥掉才不至于把字段叫「请输入用户名」
 _STRIP = ("请输入", "请选择", "请填写", "输入", "选择", "搜索", "查询")
 
+# 弹窗规则表里的控件类型 → 给人看的中文（与 FIELD_ROLES 同一套说法）
+KIND_CN = {
+    "text": "文本", "textarea": "多行文本", "number": "数字",
+    "select": "下拉", "picker": "弹层选值", "upload": "文件",
+    "radio": "单选", "checkbox": "勾选", "switch": "开关",
+    "tags": "标签", "unknown": "复合控件",
+}
+
 MAX_ROWS = 40          # 单页字段条数上限
 MAX_CHARS = 1500       # 整段字符上限（≈900 token，占一次输入的 3% 以内）
 
@@ -107,6 +115,54 @@ def _fields_of(table: dict) -> list[dict]:
     return rows
 
 
+def _fill_spec(row: dict, f: dict) -> None:
+    """把一条弹窗字段规则灌进行（控件类型/必填/长度/选项/上传）。"""
+    if f.get("type") in KIND_CN:
+        row["kind"] = KIND_CN[f["type"]]           # 以弹窗实际控件为准
+    if f.get("required"):
+        row["required"] = True
+    if f.get("maxlength"):
+        row["maxlen"] = int(f["maxlength"])
+    if f.get("options"):
+        row["options"] = [str(o) for o in f["options"][:6]]
+    up = f.get("upload") or {}
+    if up.get("size_mb") or up.get("formats"):
+        row["upload"] = up
+
+
+def _merge(fields: list[dict], rules: list[dict]) -> None:
+    """把弹窗字段并进字段清单（就地改）。
+
+    为什么必须「并进来」而不只是补规格：侦察元素表只抓列表页上**常驻**的
+    查询条件，弹窗字段是按需渲染的（v-if），元素表里根本没有——清单里少了
+    一半字段，模型就只能照需求文档猜长度、猜选项。弹窗规则表正好补这一半，
+    并用弹窗标题当上下文，避免模型把弹窗字段当查询条件写进步骤。
+    """
+    have = {str(r.get("name") or ""): r for r in fields}
+    for d in rules or []:
+        title = str(d.get("title") or "").strip()
+        for f in d.get("fields") or []:
+            name = str(f.get("name") or "").strip()
+            if not name:
+                continue
+            row = have.get(name)
+            if row is None:                        # 清单里没有 → 新增一行
+                row = {"name": name, "kind": KIND_CN.get(str(f.get("type")), "文本")}
+                fields.append(row)
+                have[name] = row
+            _fill_spec(row, f)
+            if title and not row.get("context"):
+                row["context"] = title[:12]        # 弹窗标题即字段归属，别只给个名字
+
+
+def _rules_of(project: str, path: str) -> list[dict]:
+    from core.ui import dialog_fields
+    try:
+        return dialog_fields.load_rules(project, path)
+    except Exception:                          # noqa: BLE001  没采过就是空，不打断生成
+        return []
+
+
 def _page_rows(project: str) -> list[dict]:
     """本项目所有**有表单字段**的已侦察页面。"""
     out: list[dict] = []
@@ -115,6 +171,7 @@ def _page_rows(project: str) -> list[dict]:
         fields = _fields_of(item.get("table") or {})
         if not fields:
             continue
+        _merge(fields, _rules_of(str(project or ""), str(item.get("page") or "")))
         out.append({
             "page": str(item.get("page") or ""),
             "fields": fields,
@@ -156,6 +213,19 @@ def render(rows: list[dict]) -> str:
         parts = [str(r.get("name") or ""), str(r.get("kind") or "")]
         if r.get("required"):
             parts.append("必填")
+        if r.get("maxlen"):
+            parts.append("长度≤%d" % r["maxlen"])
+        if r.get("options"):
+            parts.append("可选:" + "/".join(str(o) for o in r["options"]))
+        up = r.get("upload") or {}
+        if up:
+            bits = []
+            if up.get("size_mb"):
+                bits.append("≤%sMB" % up["size_mb"])
+            if up.get("formats"):
+                bits.append("/".join(str(x) for x in up["formats"]))
+            if bits:
+                parts.append("上传" + " ".join(bits))
         if r.get("hint"):
             parts.append("提示:" + str(r["hint"]))
         if r.get("context"):
