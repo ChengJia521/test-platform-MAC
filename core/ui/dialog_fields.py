@@ -39,6 +39,17 @@ def _text(seg: str) -> str:
     return re.sub(r"\s+", " ", _TAG.sub(" ", seg)).strip()
 
 
+def _attr(seg: str, name: str, value: str) -> bool:
+    """属性是否存在且等于 value，**引号可有可无**。
+
+    为什么不能直接 `'role=combobox' in html`：标准写法是 `role="combobox"`（带
+    引号），只有 partially-序列化的 HTML 才不带引号。按无引号匹配会把 Element/Ant
+    的下拉、单选组全判成文本/unknown（实测：`role="combobox"` 被判成 text，随后
+    执行层往里写值，组件不认、保存时校验失败）。
+    """
+    return re.search(r'\b%s\s*=\s*["\']?%s' % (name, re.escape(value)), seg, re.I) is not None
+
+
 def _blocks(html: str) -> list[str]:
     """按 form-item 起点切块（HTML 是字符串，不引 parser 依赖）。
 
@@ -57,21 +68,21 @@ def _type_of(seg: str) -> str:
     """控件类型。顺序有意义：上传/单选/复选要先于 select——它们的容器里也常
     藏一个 readonly input（选了以后回显用），先判 input 会把它们全算成文本。"""
     low = seg.lower()
-    if re.search(r'type="file"|class="[^"]*upload', low):
+    if _attr(seg, "type", "file") or re.search(r'class="[^"]*upload', low):
         return "upload"
-    if "role=radiogroup" in low or 'type="radio"' in low:
+    if _attr(seg, "role", "radiogroup") or _attr(seg, "type", "radio"):
         return "radio"
-    if 'type="checkbox"' in low or re.search(r'class="[^"]*checkbox', low):
+    if _attr(seg, "type", "checkbox") or re.search(r'class="[^"]*checkbox', low):
         return "checkbox"
-    if "role=combobox" in low or re.search(r'class="[^"]*(?:select|picker)__wrapper', low):
+    if _attr(seg, "role", "combobox") or re.search(r'class="[^"]*(?:select|picker)__wrapper', low):
         return "select"
-    if "role=switch" in low or re.search(r'class="[^"]*switch', low):
+    if _attr(seg, "role", "switch") or re.search(r'class="[^"]*switch', low):
         return "switch"
-    if re.search(r'class="[^"]*date[-_]?picker|type="date"', low):
+    if re.search(r'class="[^"]*date[-_]?picker', low) or _attr(seg, "type", "date"):
         return "date"
     if "<textarea" in low:
         return "textarea"
-    if re.search(r'type="number"|class="[^"]*input-number', low):
+    if _attr(seg, "type", "number") or re.search(r'class="[^"]*input-number', low):
         return "number"
     if "<input" in low:
         # placeholder 写「请选择」的都是**弹层选值**（日期/级联/树选），值写不进去，
@@ -90,9 +101,8 @@ def _options(seg: str, name: str = "") -> list[str]:
     下拉选项多为异步渲染，这里通常抽不到（空列表 = 运行期才知道），调用方
     按「动态」处理，不当作「没有选项」。
     """
-    lows = seg.lower()
     out: list[str] = []
-    if "type=\"radio\"" in lows or "type=\"checkbox\"" in lows:
+    if _attr(seg, "type", "radio") or _attr(seg, "type", "checkbox"):
         # 跳过字段名那个 label（form-item__label），只取选项 label；选项 label 里
         # 套着 input + 图标 span，长度轻松过 60，上限给窄了会一个都匹配不到。
         for m in re.finditer(r'<label(?![^>]*form-item__label)[^>]*>'
