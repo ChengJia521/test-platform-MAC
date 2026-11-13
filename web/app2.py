@@ -165,34 +165,64 @@ def view_home(params):
 {groups}""")
 
 
-def _count_cases(files):
-    """统计用例条数：遍历所有 sheet，按表头定位「用例标题」列后计数。
+# 首页/概览页要统计用例条数，但 xlsx 逐文件 openpyxl 扫描很慢（72 个文件约 2.7s）。
+# 这里按「文件绝对路径 + mtime」缓存单文件用例数：同一请求里被多次聚合（全局 /
+# 分项目 / 分日期）不会重复开文件，文件没变则跨请求直接命中缓存。首页加载因此从
+# 反复全量扫描（~8s，首次冷启动更久）降到首次一次性扫描、之后近乎即时。
+_CASE_COUNT_CACHE = {}  # (abspath, mtime) -> 该文件用例数
+
+
+def _file_case_count(fpath):
+    """单文件用例数，带按文件缓存。"""
+    import os
+    try:
+        mtime = os.path.getmtime(fpath)
+    except OSError:
+        return 0
+    key = (os.path.abspath(fpath), mtime)
+    n = _CASE_COUNT_CACHE.get(key)
+    if n is None:
+        n = _count_cases_one(fpath)
+        _CASE_COUNT_CACHE[key] = n
+        if len(_CASE_COUNT_CACHE) > 1000:  # 防长跑无限膨胀
+            _CASE_COUNT_CACHE.clear()
+    return n
+
+
+def _count_cases_one(fpath):
+    """单文件用例数：遍历所有 sheet，按表头定位「用例标题」列后计数。
 
     平台是「一个模块一个 sheet」，只看第一页会漏算；而「用例标题」列序在不同
     文件里并不固定（平台生成在第 1 列、接口用例在第 3 列、旧文件在第 4 列），
     还有「需求背景」这类没有用例列的表。所以按表头找列、跳过无用例列的表。
     """
-    total = 0
     import openpyxl
-    for f in files:
-        try:
-            wb = openpyxl.load_workbook(f["file"], read_only=True)
-            for ws in wb.worksheets:
-                if ws.title in EXTRA_SHEETS:
-                    continue      # 待澄清清单/说明与覆盖自检不是用例表（双保险）
-                head = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), ())
-                try:
-                    ci = [str(x).strip() for x in head].index("用例标题")
-                except ValueError:
-                    continue          # 需求背景/说明页没有用例标题列，跳过
-                for row in ws.iter_rows(min_row=2, values_only=True):
-                    if (ci < len(row) and row[ci] not in (None, "")
-                            and str(row[ci]).strip()):
-                        total += 1
-            wb.close()
-        except Exception:  # noqa: BLE001
-            continue
+    try:
+        wb = openpyxl.load_workbook(fpath, read_only=True)
+    except Exception:  # noqa: BLE001
+        return 0
+    total = 0
+    try:
+        for ws in wb.worksheets:
+            if ws.title in EXTRA_SHEETS:
+                continue      # 待澄清清单/说明与覆盖自检不是用例表（双保险）
+            head = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), ())
+            try:
+                ci = [str(x).strip() for x in head].index("用例标题")
+            except ValueError:
+                continue          # 需求背景/说明页没有用例标题列，跳过
+            for row in ws.iter_rows(min_row=2, values_only=True):
+                if (ci < len(row) and row[ci] not in (None, "")
+                        and str(row[ci]).strip()):
+                    total += 1
+    finally:
+        wb.close()
     return total
+
+
+def _count_cases(files):
+    """统计用例条数（按文件缓存，避免首页多次聚合时重复开 xlsx）。见 _count_cases_one。"""
+    return sum(_file_case_count(f["file"]) for f in files)
 
 
 def _project_runs(project, kind):
