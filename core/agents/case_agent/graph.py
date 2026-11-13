@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 
 from langchain_core.messages import AIMessage, SystemMessage
@@ -60,11 +61,16 @@ TOOLS = [
 _tool_node = ToolNode(TOOLS, handle_tool_errors=True)
 
 _LLM = None
+_LLM_FORCE = None      # 强制工具调用的同款绑定（tool_choice=required）
 
 
-def _llm():
+def _llm(force_tool: bool = False):
     """懒加载：推迟到第一次真正调用再读密钥，避免 import 期报错。"""
-    global _LLM
+    global _LLM, _LLM_FORCE
+    if force_tool:
+        if _LLM_FORCE is None:
+            _LLM_FORCE = get_llm_with_tools(TOOLS, tool_choice="required")
+        return _LLM_FORCE
     if _LLM is None:
         _LLM = get_llm_with_tools(TOOLS)
     return _LLM
@@ -83,7 +89,7 @@ def _model_name() -> str:
 _RATE_RETRY_WAIT = 3.0
 
 
-def _call_model(messages):
+def _call_model(messages, force_tool: bool = False):
     """调主模型；遇到限流先退避重试同一家一次，仍失败才抛出去分类。
 
     成败都记进 model_breaker：主模型撞上上游请求窗口后，同一批任务的其它并发块
@@ -93,7 +99,7 @@ def _call_model(messages):
 
     model = _model_name()
     try:
-        reply = _llm().invoke(messages)
+        reply = _llm(force_tool).invoke(messages)
     except Exception as e:  # noqa: BLE001
         if _error_kind(e) != "rate_limit":
             model_breaker.note_fail(model, _error_kind(e))
@@ -101,7 +107,7 @@ def _call_model(messages):
         log.warning("主模型限流，%.1fs 后重试同一家一次：%s", _RATE_RETRY_WAIT, e)
         time.sleep(max(0.0, float(_RATE_RETRY_WAIT)))
         try:
-            reply = _llm().invoke(messages)
+            reply = _llm(force_tool).invoke(messages)
         except Exception as e2:  # noqa: BLE001
             model_breaker.note_fail(model, _error_kind(e2))
             raise
@@ -153,6 +159,9 @@ def _model_node(state: CaseState, max_iterations: int) -> dict:
         return out
     # 单轮耗时留痕：网关对单个请求有超时窗口，出问题时要能对上「哪一轮、
     # 花了多久、请求多大」，否则只能靠猜。
+    # 注意：这里**不能**用 tool_choice=required 逼它调工具。试过——模型被逼时
+    # 会敷衍地调一个不带 cases_json 的 write_cases（Field required），连错 3 轮。
+    # 真正的修法在 empty_retry 的继续指令里（禁止文字确认 + 先写小批次）。
     t0 = time.time()
     try:
         reply = _call_model(messages)
@@ -191,8 +200,22 @@ def _model_node(state: CaseState, max_iterations: int) -> dict:
         desc = ", ".join(f"{c.get('name')}({_short(_dump(c.get('args') or {}))})"
                        for c in calls)
     else:
-        desc = "无工具调用，正常结束"
-    updates: dict = {"messages": [reply], "iteration": iteration,
+        # 把回复开头记进日志：模型不调工具就收尾时，唯一能判断「它是把用例
+        # 写进了正文，还是压根没打算写」的证据就在 content 里。只记结构等于
+        # 让下一次排查又从零开始（实测：5 轮空产出，日志只说「正常结束」）。
+        md = getattr(reply, "response_metadata", {}) or {}
+        tk = md.get("token_usage") or {}
+        rd = (tk.get("completion_tokens_details") or {}).get("reasoning_tokens")
+        tail = re.sub(r"\s+", " ", str(getattr(reply, "content", ""))).strip()[:120]
+        desc = ("无工具调用，正常结束"
+                f"｜finish={md.get('finish_reason') or '?'}"
+                f" 输出={tk.get('completion_tokens')} 推理={rd}"
+                + (f"｜回复：{tail}" if tail else "｜回复为空"))
+    # 空回复不进上下文：模型只回一句空话（或什么都不回）时，把它留在 messages 里
+    # 会让下一轮「对着自己的空白继续空白」——实测连续 2 轮 content 为空、彻底空转。
+    # 有 tool_calls 或确实写了内容才保留；否则只留 retry 指令，上下文更干净。
+    keep = [reply] if (calls or str(getattr(reply, "content", "")).strip()) else []
+    updates: dict = {"messages": keep, "iteration": iteration,
                      "timings": [{"iteration": iteration, "mode": "model",
                                   "model": _model_name(),
                                   "seconds": round(elapsed, 1)}],

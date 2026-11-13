@@ -38,6 +38,10 @@ def get_llm(model: str | None = None):
 
     cfg = model_config.generation()
     provider, name = _split_model(model or _agent_model())
+    # 关思考参数必须显式带上：ChatOpenAI 只认标准字段，thinking / reasoning_effort
+    # 这类厂商私有参数要走 extra_body。漏了它，推理链会吃满 max_tokens，正文与
+    # tool_calls 全空——现象是「模型无工具调用即结束」，看着像模型不行（实测
+    # opencode go 推理 13393/16000，回复为空，5 轮 0 条）。
     # 与 case_generator.chat 共用同一份端点差异配置：有的网关除 Authorization
     # 还要会话 ID / 自定义 UA。这里不带的话，平台层直连能通、Agent 生成链路
     # 却会整批 400（2026-11-12 换主模型时实测踩到）。
@@ -50,9 +54,16 @@ def get_llm(model: str | None = None):
         max_tokens=cfg["max_tokens"],
         # 软窗口启用时取小值：网关对单请求另有窗口，等到本地 600s 早就被 504 了。
         timeout=model_config.effective_timeout()[0],
+        extra_body=model_config.thinking_payload(provider) or None,
     )
 
 
-def get_llm_with_tools(tools: list):
-    """把工具 schema 绑到模型上，供 ReAct 的 model 节点使用。"""
-    return get_llm().bind_tools(tools)
+def get_llm_with_tools(tools: list, tool_choice: str | None = None):
+    """把工具 schema 绑到模型上，供 ReAct 的 model 节点使用。
+
+    tool_choice="required"：必须发起一次工具调用，不许只回文字。实测模型在读完
+    几章后会用「现在开始把用例写入用例库」这句话收尾却不真调用，5 轮空转 0 条；
+    该参数由端点支持（返回 finish_reason=tool_calls），是通用兜底手段。
+    """
+    llm = get_llm()
+    return llm.bind_tools(tools, tool_choice=tool_choice) if tool_choice else llm.bind_tools(tools)
