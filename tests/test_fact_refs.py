@@ -143,3 +143,29 @@ def test_clause_title_without_unit_still_reported():
             "预期结果": "1、下拉框显示「甲」。"}
     res = fr.audit([case], req, "")
     assert [n for _t, n in res["clause_as_ctrl"]] == ["甲条件与乙条件"]
+
+
+# ---- 页面实测证据要进事实核对（2026-11-13）--------------------------------
+# 「PRD 没写、页面真有」是最典型的互补场景。此前事实核对只认 selector 元素表
+# 与需求原文，探针采到的动态文案（弹窗按钮、校验提示）落了盘却没接进来，
+# 于是同一批用例被报 16 处「字段名编造」+ 17 条「文案待确认」。
+
+def test_probe_text_is_evidence_even_when_prd_does_not_write_it(monkeypatch):
+    from core.generator import page_texts as pt
+    from core.generator.fact_guard import FactGuard
+    monkeypatch.setattr(pt, "known_texts", lambda project: ["开始校验"])
+    g = FactGuard("需求里只写了查询功能。", "演示项目")
+    assert g.grounded("开始校验") is True
+    assert g.grounded("凭空按钮") is False
+
+
+def test_observed_control_is_not_reported_as_clause_title(monkeypatch):
+    """同一个词既是需求小标题、页面又真有这个控件 → 按真控件放行。"""
+    from core.generator.fact_guard import FactGuard
+    monkeypatch.setattr(FactGuard, "observed",
+                        lambda self, name: name == "甲条件与乙条件")
+    req = "（4）查询条件：\na.甲条件与乙条件：条件配置逻辑不变；\n"
+    case = {"用例标题": "【正向】甲", "前置条件": "", "页面菜单": "",
+            "测试步骤": "1、在「甲条件与乙条件」下拉框选择「甲」。",
+            "预期结果": "1、下拉框显示「甲」。"}
+    assert fr.audit([case], req, "演示项目")["clause_as_ctrl"] == []

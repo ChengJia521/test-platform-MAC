@@ -258,7 +258,11 @@ def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
         for name in field_refs(case):
             key = _norm(name)
             if key in clause_only:
-                # 「a.甲与乙：条件配置不变」是条款标题，不是控件名
+                # 「a.甲与乙：条件配置不变」是条款标题，不是控件名。
+                # 但同一个词可能既是需求小标题、又是页面上真实存在的字段
+                # （实测某个真实字段名）：页面实测出现过就按真控件放行，别报误伤。
+                if g.observed(name):
+                    continue
                 as_ctrl.append((title, name))
                 continue
             if key in sections and key not in fields:

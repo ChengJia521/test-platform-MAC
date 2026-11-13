@@ -113,7 +113,38 @@ class FactGuard:
                 parts.extend((name, path))
         except Exception:                # noqa: BLE001  菜单树坏了不拦生成
             pass
+        # 只读探针采到的**动态文案**（空提交/非法输入/越界后新出现的提示语、
+        # 弹窗按钮名）。PRD 基本不写这些，页面却真的有：2026-11-13 实测
+        # 某个弹窗按钮名在 3 份动作后快照与探针库里都存在，事实核对层只认
+        # selector 表 → 整批用例里被报出十几处「字段名编造」。
+        # 这里并的是**已去背景噪声的短文案**，不是整页 HTML，避免把标签里的
+        # 通用词当证据、把该拦的编造放行。
+        try:
+            from core.generator import page_texts
+            parts.extend(page_texts.known_texts(project))
+        except Exception:                # noqa: BLE001  没跑过探针就退回旧口径
+            pass
         return _norm(" ".join(parts))
+
+    def observed(self, name: str) -> bool:
+        """这个名字在页面快照/探针里**实测出现过**吗（不看需求原文）。
+
+        用途：区分「PRD 里的小标题被当控件」与「页面真有这个控件」。
+        三态：没项目上下文、没采到 → False，不自信放行。
+        """
+        if not self.project:
+            return False
+        try:
+            from core.ui import page_evidence
+            if page_evidence.has(str(name), self.project):
+                return True
+        except Exception:                # noqa: BLE001
+            pass
+        try:
+            from core.ui import state_facts
+            return bool(state_facts.has(str(name), self.project))
+        except Exception:                # noqa: BLE001
+            return False
 
     # ---------------------------------------------------------------- 判定
     def grounded(self, name: str) -> bool:

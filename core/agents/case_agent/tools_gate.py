@@ -36,6 +36,11 @@ def _points(req: str = "") -> list[dict] | None:
     测过了」在交付物里始终答不上来（2026-11-04 评估的第一个结论）。
     抽取是纯正则，不花模型调用，放进门禁即可。
     """
+    # 这里**故意用切给模型的片段**，不要统一改成 fact_text() 全集：门禁的
+    # 需求点分母必须跟着本次变更段走。2026-11-13 实测同一份双文档输入，
+    # 片段 extract_points=17、全集=600（多出来的是基线章节/角色名/边界推导项），
+    # 拿 600 个点压 197 条用例会把门禁直接判废。事实核对另走
+    # tools_meta.fact_text()，两边职责不同，别合并。
     body = str(req or get_context().get("requirement") or "")
     if not body.strip():
         return None

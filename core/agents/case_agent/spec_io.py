@@ -139,6 +139,9 @@ def write_workbook(cases: list[dict], path: str,
     # 直接看到「这些口径还没定」，而不是回头质问平台为什么没覆盖。放在这里
     # 而不是各调用点，是为了让审核保存 / 导出 / 生成三条路径口径一致。
     # meta["requirement"] 可选：有它才能判「PRD 提过没有」，措辞更指向具体缺口。
+    # 这里**保持变更段片段**：_dim_pending/_method_pending 的作用域是本次改动段，
+    # 换全集会把基线章节的设计方法缺口（2026-11-13 实测 +6）倒进追问清单。
+    # 事实核对要用全集时由调用方显式传，不与补全/方法口径混用。
     extra_items = list((meta or {}).get("pending_items") or [])
     req = str((meta or {}).get("requirement") or "")
     extra_items += _dim_pending(cases, req) + _fact_pending(cases, req) \
