@@ -52,7 +52,7 @@ def test_dialog_close_vs_keep_open_are_opposite():
 def test_tab_switch_uses_aria_selected():
     code, kind, _ = st.structured("页签切换至航线网络")
     assert kind == "det"
-    assert 'get_by_role("tab", name="航线网络")' in code
+    assert '_by_role(page, "tab", "航线网络")' in code
     assert 'aria-selected' in code              # 真机快照就是 role=tab + aria-selected
 
 
@@ -78,7 +78,7 @@ def test_button_asserted_by_role_not_text():
     """按钮文字在正文里恒真（`_NOISE` 就收了「新增」），必须按 role 断。"""
     code, kind, _ = st.structured("页面展示【新增】【导入】【导出】按钮")
     assert kind == "det"
-    assert code.count('get_by_role("button"') == 3
+    assert code.count('_by_role(page, "button"') == 3
     assert "to_contain_text" not in code
 
 
@@ -347,7 +347,7 @@ def test_tab_selected_state_phrase(monkeypatch):
     from core.ui import page_facts as _pf
     monkeypatch.setattr(_pf, "is_tab", lambda n, p="": True)
     code, kind, _ = st.structured("「甲标签」标签为选中态")
-    assert kind == "det" and 'aria-selected' in code and 'name="甲标签"' in code
+    assert kind == "det" and 'aria-selected' in code and '"甲标签"' in code
 
 
 def test_unknown_page_name_still_todo(monkeypatch):

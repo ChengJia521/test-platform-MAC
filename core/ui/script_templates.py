@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 
 from core.ui.syntax_guard import one_line
+from core.ui.login_template import LOGIN_HELPERS
 
 HEADER = '''"""Auto-generated Playwright suite.
 
@@ -25,8 +26,26 @@ import pytest
 from playwright.sync_api import Page, expect
 
 BASE_URL = "{base_url}"
+# 登录配置（来自 env_profile.login，仅列选择器与登录入口；密码不进脚本）。
+# 有 url 时登录改走应用自己的登录页，避免被根地址重定向到 SSO/IDAAS 门户。
+LOGIN_CFG = {login_cfg}
 
 {login_helpers}{locator_helpers}{head_block}{functions}'''
+
+
+def build_header(base_url: str, name: str, login_cfg: str, locator_helpers: str,
+                 head_block: str) -> str:
+    """拼脚本头（BASE_URL / LOGIN_CFG / 登录辅助 / 定位辅助 / 夹具块）。
+
+    放这儿而不是 script_generator：模板拼装属于「文本形状」；而且
+    script_generator 贴着翻译层的 300 行闸（HEAD 恰好 300 行），加几行就破闸。
+    """
+    return (HEADER.replace("{base_url}", base_url)
+                 .replace("{name}", name)
+                 .replace("{login_cfg}", login_cfg)
+                 .replace("{login_helpers}", LOGIN_HELPERS)
+                 .replace("{locator_helpers}", locator_helpers)
+                 .replace("{head_block}", head_block))
 
 # headed 模式（执行时显示浏览器窗口）的夹具块在 core/ui/headed_fixtures.py：
 # 那边把 context/page 提到 session 作用域，整套用例只开一个窗口（不再每例开关）。

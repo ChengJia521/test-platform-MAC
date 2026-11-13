@@ -54,20 +54,28 @@ def categorize(diag: dict) -> str:
     return "定位层级" if cls == _ft.F else "断言"
 
 
-def _fail_levels(run_dir: str) -> dict:
-    """locator_fail_*.json → {目标名: 层级信息}（失败即产物的证据）。"""
+def _fail_levels(run_dir: str, extra_dirs=None) -> dict:
+    """locator_fail_*.json → {目标名: 层级信息}（失败即产物的证据）。
+
+    extra_dirs：脚本目录等旁路目录。生成脚本把产物写在自己旁边（脚本目录），
+    不在 run 目录里——只扫 run 目录会丢掉整条定位层级记录（实测 by_level 全空，
+    归因就看不出「走了哪几层降级链」）。
+    """
     out: dict[str, dict] = {}
-    for path in glob.glob(os.path.join(run_dir, "**", "locator_fail_*.json"),
-                          recursive=True):
-        try:
-            data = json.load(open(path, encoding="utf-8"))
-        except Exception:                          # noqa: BLE001
-            continue
-        key = str(data.get("target") or "")
-        if key and key not in out:
-            out[key] = {"file": os.path.relpath(path, run_dir),
-                        "levels": data.get("levels") or [],
-                        "screenshot": data.get("screenshot") or ""}
+    dirs = [run_dir] + [d for d in (extra_dirs or []) if d]
+    for base in dirs:
+        for path in glob.glob(os.path.join(base, "**", "locator_fail_*.json"),
+                              recursive=True):
+            try:
+                data = json.load(open(path, encoding="utf-8"))
+            except Exception:                          # noqa: BLE001
+                continue
+            key = str(data.get("target") or "")
+            if key and key not in out:
+                out[key] = {"file": os.path.relpath(path, run_dir)
+                            if path.startswith(run_dir) else os.path.basename(path),
+                            "levels": data.get("levels") or [],
+                            "screenshot": data.get("screenshot") or ""}
     return out
 
 
@@ -130,11 +138,12 @@ def is_data_gap(message: str) -> bool:
     return all(w in msg for w in _DATA_GAP_WORDS)
 
 
-def diagnose_failures(run_dir: str, project: str = "") -> dict:
+def diagnose_failures(run_dir: str, project: str = "", extra_dirs=None) -> dict:
     """一个 run 目录 → 归因汇总。没有失败明细返回 {total: 0}。
 
     project 用于加载该项目的失败归因词表（config/vocab_failure.json，如自定义
     下拉字段名/上传入口词）；为空 = 纯通用判定。
+    extra_dirs：额外扫描的产物目录（脚本目录等），见 _fail_levels。
     """
     if not os.path.isdir(run_dir):
         return {"total": 0, "by_cat": {}, "items": []}
@@ -142,7 +151,7 @@ def diagnose_failures(run_dir: str, project: str = "") -> dict:
     rows = load_failures(run_dir)
     if not rows:
         return {"total": 0, "by_cat": {}, "items": []}
-    levels = _fail_levels(run_dir)
+    levels = _fail_levels(run_dir, extra_dirs)
     items = []
     for f in rows:
         msg = str(f.get("message") or "")
@@ -196,7 +205,7 @@ def export_drafts(run_dir: str, out_dir: str = "", project: str = "") -> str:
                   "- 现象：%s" % (it["why"] or "—"),
                   "- 修复建议：%s" % (it["fix"] or "待人工分析")]
         if it.get("locator_levels"):
-            lines.append("- 定位层级轨迹：%s" % "；".join(it["locator_levels"]))
+            lines.append("- 定位层级记录：%s" % "；".join(it["locator_levels"]))
         if it.get("screenshot"):
             lines.append("- 截图：%s" % it["screenshot"])
         lines.append("")

@@ -129,6 +129,39 @@ def batch_lines(case: dict, project: str) -> list[str]:
     ]
 
 
+# 无鉴权类用例（未登录/会话过期）：目标态是「被踢回登录页」，当前会话带着登录态，
+# 补进页导航只会把场景前提破坏掉，必须原样留给执行层跳过。
+_NOAUTH = re.compile(r"未登录|未登陆|登出|退出登录|会话过期|登录态失效")
+# 用例自己写了导航（进入/打开…）→ 交给步骤翻译器，别重复补。
+_HAS_NAV = re.compile(r"进入|打开|切换|跳转|访问|前往|回到")
+
+
+def page_lines(case: dict) -> list[str]:
+    """按「页面菜单」列补一条进页导航（`系统管理 > 用户管理` → `_nav_menu`）。
+
+    病史（2026-11-13 冷链真机）：用例的「页面菜单」写明目标页，但步骤本身不含
+    「进入/打开」字样（前置条件默认已在页面上），生成的脚本只 `_goto` 到首页，
+    于是「姓名 / 手机号码 / 所属部门」全在首页上找 → 20 条全败在首步。
+
+    规则（不猜，全部来自用例列）：
+    - 页面菜单按 `>` 切分，取最后两级（一级菜单 + 叶子）；只有一级时不补；
+    - 用例步骤/标题自己写了「进入/打开该页」→ 交给步骤翻译器，不重复；
+    - 未登录/会话过期类不补（目标态就是被踢回登录页，补了反而破坏前提）。
+    """
+    menu = str(case.get("页面菜单") or "").strip()
+    parts = [p.strip() for p in re.split(r"[>＞]", menu) if p.strip()]
+    if len(parts) < 2:
+        return []
+    text = "%s %s" % (case.get("用例标题") or "", case.get("测试步骤") or "")
+    if _NOAUTH.search(text):
+        return []
+    leaf, top = parts[-1], parts[-2]
+    if leaf and leaf in text and _HAS_NAV.search(text):
+        return []
+    return ['    _nav_menu(page, %r, %r)  # 前置导航：按「页面菜单」进入目标页'
+            '（core/ui/nav_prelude.py）' % (top, leaf)]
+
+
 def lines(case: dict, first_step: str, project: str) -> list[str]:
     """返回前置导航语句（空列表 = 不需要补）。first_step 传首步原文。"""
     batch = batch_lines(case, project)

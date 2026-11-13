@@ -49,7 +49,7 @@ def test_tab_selected_expectation_is_deterministic():
     """「「历史轨迹」table为选中态」→ 断 tab 的 aria-selected（快照有 role=tab 证据）。"""
     code, kind, note = am.one("1、「历史轨迹」table为选中态")
     assert kind == "text", (code, kind, note)
-    assert 'get_by_role("tab", name="历史轨迹")' in code
+    assert '_by_role(page, "tab", "历史轨迹")' in code
     assert 'to_have_attribute("aria-selected", "true")' in code
 
 

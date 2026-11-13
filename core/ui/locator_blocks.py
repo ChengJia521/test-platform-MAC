@@ -22,6 +22,30 @@ _HELPERS_CORE = '''
 # --------------------------------------------------------------- 定位辅助
 # 后台系统的 label 多不与控件关联，get_by_label 会 30 秒超时；placeholder /
 # aria-label / id / name 才是人手写的可信线索。所有字段动作统一走这几个函数。
+def _by_role(page, role, name):
+    """按 role + 文案取**一个**元素：同名优先，否则取首个可见的包含匹配。
+
+    为什么不用 get_by_role(name=...) 直接断言：非精确匹配会同时命中
+    aria-label="导出" 与 aria-label="导出中心" 两个 role=button，strict 模式直接
+    报「resolved to 2 elements」→ 断言变成假失败（2026-11-13 冷链真机）。
+    语义与点击侧一致：先 exact，再子串取首个可见；都不中才退回原定位器，
+    让断言按「找不到」失败（而不是解析期就炸）。
+    """
+    try:
+        got = _vis_first(page.get_by_role(role, name=name, exact=True),
+                         strict=True)
+        if got is not None:
+            return got
+    except Exception:                          # noqa: BLE001
+        pass
+    try:
+        got = _vis_first(page.get_by_role(role, name=name), strict=True)
+        if got is not None:
+            return got
+    except Exception:                          # noqa: BLE001
+        pass
+    return page.get_by_role(role, name=name).first
+
 def _field(page, label, kind: str = "text"):
     """按「映射表 → placeholder → aria-label → title → id/name → label」找控件。
 

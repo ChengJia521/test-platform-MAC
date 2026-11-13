@@ -36,7 +36,9 @@ from core.ui.headed_fixtures import ARTIFACT_BLOCK, HEADED_BLOCK, SHARED_BLOCK
 from core.ui.locator_blocks import LOCATOR_HELPERS
 from core.ui.locator_label import LABEL_HELPERS
 from core.ui.login_template import LOGIN_HELPERS
+from core.ui.recon_env import load_login_cfg
 from core.ui.script_templates import FUNC, HEADER, _doc, to_func_name  # noqa: F401
+from core.ui import script_templates as _tpl
 from core.ui import skip_rules as _skip_rules
 from core.ui.step_patterns import _translate_single  # noqa: F401  （selftest 仍在这里取）
 from core.ui.syntax_guard import cmt, enforce_body, one_line, validate_script
@@ -79,11 +81,12 @@ def _build_items(cases: list[dict], project: str = "") -> tuple[list[dict], list
         for u in units:
             u["lines"] = [ln for ln in u.get("lines") or []
                           if ln.strip() != "page.goto(BASE_URL)"]
-        # 前置导航（core/ui/nav_prelude.py）：首步就在「详情页/结果列表页」上操作、
-        # 用例又没写怎么到这里时，把「切页签 + 填车牌 + 点查询」补在最前面。
+        # 前置导航（core/ui/nav_prelude.py）：① 按「页面菜单」列先进目标页；
+        # ② 首步就在「详情页/结果列表页」上操作、用例又没写怎么到这里时，
+        # 把「切页签 + 填车牌 + 点查询」补在最前面。
         # 不补的话 #87/#88 从首页直接点【导出数据】，断在第 1 步（2026-10-29）。
-        pre = _navp.lines(case, (units[0].get("raw") or "") if units else "",
-                          project)
+        pre = _navp.page_lines(case) + _navp.lines(
+            case, (units[0].get("raw") or "") if units else "", project)
         if pre and units:
             units[0]["lines"] = list(pre) + list(units[0]["lines"])
         a_stat = _steps.attach_asserts(units, case.get("预期结果", ""), module=module,
@@ -267,17 +270,11 @@ def generate(cases: list[dict], base_url: str = "http://127.0.0.1:8081",
             deco=deco, fname=fname, doc=_doc(it["title"]),
             extra=extra, body=body))
 
-    header = (HEADER.replace("{base_url}", base_url)
-                    .replace("{name}", "test_ui_generated.py")
-                    .replace("{login_helpers}", LOGIN_HELPERS)
-                    .replace("{locator_helpers}",
-                             _selector_block(tracker.used_table())
-                             + _resolve_block(project)
-                             + LOCATOR_HELPERS + LABEL_HELPERS
-                             + ASSERT_TYPE_HELPERS + NAV_HELPERS)
-                    .replace("{head_block}",
-                             SHARED_BLOCK + ARTIFACT_BLOCK
-                             + (HEADED_BLOCK if headed else "")))
+    header = _tpl.build_header(
+        base_url, "test_ui_generated.py", repr(load_login_cfg(project)),
+        _selector_block(tracker.used_table()) + _resolve_block(project)
+        + LOCATOR_HELPERS + LABEL_HELPERS + ASSERT_TYPE_HELPERS + NAV_HELPERS,
+        SHARED_BLOCK + ARTIFACT_BLOCK + (HEADED_BLOCK if headed else ""))
     # import os 现在无条件带（登录辅助与 _data_dir 都要用），不再按 has_upload 条件化。
     # 前置流程（nav_prelude.batch_lines）也会调 `_upload(..., os.path.join(_data_dir(), …))`，
     # 这类用例本身没有上传步骤 → has_upload 为 False，但 helper 必须发出来，

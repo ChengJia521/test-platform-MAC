@@ -64,3 +64,20 @@ def _env_profile(project: str) -> dict:
     except Exception:                       # noqa: BLE001  配置缺失不拦侦察
         pass
     return {}
+
+
+def load_login_cfg(project: str) -> dict:
+    """生成脚本要注入的 LOGIN_CFG：登录入口 + 选择器（剔掉 note/密码等非渲染字段）。
+
+    为什么必须带 url：有的站点根地址会被重定向到 SSO/IDAAS 门户，门户与业务站是
+    两套账号体系——拿业务账号去填门户，只会得到「用户名或密码错误」并触发限流
+    （2026-11-13 冷链真机：18/20 条都卡在门户回环页）。配了 url 就直接走应用
+    自己的登录页；没配则行为与改造前一致（跟随跳转、按语义登录）。
+    """
+    try:
+        login = _env_profile(project).get("login") or {}
+    except Exception:                       # noqa: BLE001
+        return {}
+    drop = {"note", "password"}
+    return {k: v for k, v in login.items()
+            if k not in drop and str(v or "").strip()}

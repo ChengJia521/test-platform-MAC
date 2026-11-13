@@ -64,6 +64,24 @@ def _is_login_url(url: str) -> bool:
     return any(h in low for h in _LOGIN_URL_HINTS)
 
 
+# SSO / 统一登录门户的入口词：这些按钮点了会跳到另一套账号体系（门户），
+# 拿业务账号去登门户只会「用户名或密码错误」并触发限流，必须排除。
+# 都是通用鉴权措辞，不含任何项目名。
+_SSO_WORDS = ("统一登录", "单点登录", "sso", "oauth", "扫码", "钉钉", "注册")
+
+
+def _looks_auth_error(page) -> bool:
+    """当前页是不是「认证回环/错误页」——这种页有内容、URL 也稳定，容易被误判成业务页。
+
+    实测形态（2026-11-13 冷链）：/idaas/error?idaas_error=loop&redirect=…，
+    正文只有「登录返回后尚未建立有效身份」+「重新前往 IDAAS 登录」。判据只认
+    通用的「error + loop」回环特征，不认任何产品名：URL 里同时出现 error 与 loop
+    即视为认证回环。有配置登录地址时由 _goto 改走应用自己的登录页。
+    """
+    u = _cur_url(page).lower()
+    return "error" in u and "loop" in u
+
+
 # 落到业务页要「地址连续 N 次采样不变」才算数。未登录时给足 8 次（≈2.4 秒）：
 # SPA 从 8086/ 起跳时先渲染空壳，过 1~3 秒才被路由守卫踢到 SSO，判早了后面
 # 每条用例都会在登录页上空等 30 秒。本次会话已登录过则只需 0.6 秒。

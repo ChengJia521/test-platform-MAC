@@ -82,7 +82,7 @@ def post_analysis(run_dir: str, project: str = "") -> dict:
     analysis_file = ""
     try:
         from core.ui import defect_draft as dd
-        diag = dd.diagnose_failures(run_dir, project)
+        diag = dd.diagnose_failures(run_dir, project, extra_dirs=_script_dir(run_dir))
         if diag.get("total"):
             analysis_file = os.path.join(run_dir, "failure_analysis.json")
             with open(analysis_file, "w", encoding="utf-8") as f:
@@ -99,6 +99,20 @@ def post_analysis(run_dir: str, project: str = "") -> dict:
         paths.pop("progress_report", None)
         print("[run-report] 进度报告跳过：%s: %s" % (type(e).__name__, e))
     return paths
+
+
+def _script_dir(run_dir: str) -> list[str]:
+    """本次执行的脚本目录（定位失败产物 locator_fail_*.json 的落点）。
+
+    脚本由生成器归档在 `scripts/ui/` 下，不在 run 目录里——产物写在脚本旁边，
+    只扫 run 目录会丢掉定位层级记录。
+    """
+    try:
+        with open(os.path.join(run_dir, "result.json"), encoding="utf-8") as f:
+            script = str((json.load(f) or {}).get("script") or "")
+    except Exception:                          # noqa: BLE001
+        return []
+    return [os.path.dirname(script)] if script else []
 
 
 __all__ = ["post_analysis"]

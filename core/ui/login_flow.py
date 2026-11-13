@@ -47,9 +47,17 @@ def _click_submit(page) -> bool:
                     f'[role="button"]:has-text("{text}")'):
             loc = page.locator(sel)
             try:
-                if loc.count() and loc.first.is_visible():
-                    loc.first.click()
-                    return True
+                if not (loc.count() and loc.first.is_visible()):
+                    continue
+                # 跳过 SSO/统一登录门户入口：那是另一套账号体系，点了只会登错地方。
+                try:
+                    label = (loc.first.inner_text() or "").lower()
+                except Exception:
+                    label = ""
+                if any(w in label for w in _SSO_WORDS):
+                    continue
+                loc.first.click()
+                return True
             except Exception:
                 continue
     return False
@@ -220,7 +228,19 @@ def _goto(page, url: str = "") -> None:
             "打开 %s 失败：%s: %s%s"
             % (target, type(e).__name__, e,
                ("（现场截图：%s）" % shot) if shot else "")) from None
-    if state == "app":
+    _cfg = globals().get("LOGIN_CFG") or {}
+    _login_url = str(_cfg.get("url") or "").strip()
+    # 入口地址（根路径）常被重定向到 SSO/IDAAS 门户；门户与业务站是两套账号体系，
+    # 拿业务账号去登门户只会失败 + 限流。配了应用自己的登录地址就改走它。
+    _need_login = (state != "app") or _looks_auth_error(page)
+    if _need_login and _login_url \
+            and _login_url.lower() not in _cur_url(page).lower():
+        try:
+            page.goto(_login_url, wait_until="domcontentloaded", timeout=60000)
+            state = _wait_landing(page)
+        except Exception:              # noqa: BLE001  打不开就按原兜底报错
+            pass
+    if state == "app" and not _looks_auth_error(page):
         return
     if state == "login" and _STORAGE_LOADED and not _LOGIN_OK:
         # 带着持久化登录态却被踢回登录页 = 态已失效：删掉重登，别空跑一轮。

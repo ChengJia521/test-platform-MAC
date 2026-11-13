@@ -134,10 +134,10 @@ def state_branch(src: str, step: str = "") -> tuple[str, str, str] | None:
                 parts.append(f"expect({loc}).{verb}()")
     # ② 附带按钮状态（与复选框可同句出现：勾选后按钮可用/保持禁用）
     for mm in _BTN_DIS.finditer(src):
-        parts.append(f'expect(page.get_by_role("button", name="{mm.group(1)}"))'
+        parts.append(f'expect(_by_role(page, "button", "{mm.group(1)}"))'
                      f'.to_be_disabled()')
     for mm in _BTN_EN.finditer(src):
-        parts.append(f'expect(page.get_by_role("button", name="{mm.group(1)}"))'
+        parts.append(f'expect(_by_role(page, "button", "{mm.group(1)}"))'
                      f'.to_be_enabled()')
     if parts:
         return ("\n".join(parts[:4]), "det",
@@ -160,7 +160,7 @@ def state_branch(src: str, step: str = "") -> tuple[str, str, str] | None:
                     return None
             except Exception:                  # noqa: BLE001  无证据上下文按句式放行
                 pass
-            return (f'expect(page.get_by_role("tab", name="{name}"))'
+            return (f'expect(_by_role(page, "tab", "{name}"))'
                     f'.to_have_attribute("aria-selected", "true")', "det",
                     f"默认停留在「{name}」页签 → 断 aria-selected")
     return None

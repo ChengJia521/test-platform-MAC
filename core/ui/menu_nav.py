@@ -75,37 +75,61 @@ def _nav_menu(page, top, name):
     为什么不用真实点击（2026-11-13 真机实证）：
     - 全屏装饰性画布层压在 header 之上，真实指针事件到不了菜单，
       Playwright 的 .hover()/.click() 一律 actionability 超时；
-    - 折叠态下叶子项 display:none，真实点击还要等可见，必超时。
+    - 折叠态下二级菜单叶子 display:none，真实点击还要等可见，必超时。
     而叶子项在 DOM 中始终存在（仅视觉折叠），其 click 监听直接驱动路由跳转，
     所以这里直接派发 click 事件给目标节点，绕过遮罩与折叠态。常规系统无此类
     遮挡时，下方真实点击分支会先命中，行为不变。
+
+    两个补充（冷链真机实测，都是通用形态）：
+    1. **叶子不在 DOM 时先展开一级菜单**：折叠菜单的子项常是懒渲染的，
+       没展开就根本查不到叶子 → 点一级菜单（top）再重试。
+    2. **菜单名可能带「分组-」前缀**（用例写「规则管理-装卸频次分级规则」，
+       页面叶子只写「装卸频次分级规则」）→ 精确匹配落空时去掉前缀再试。
     """
-    # 常规系统：真实点击能直达就走真实点击（报错信息更可读）。
-    try:
-        page.get_by_text(name, exact=True).first.click(timeout=3000)
-        page.wait_for_timeout(600)
-        _loading_gone(page)
+    cands = [str(name or "").strip()]
+    if "-" in cands[0]:
+        cands.append(cands[0].split("-")[-1].strip())
+
+    def _try_leaf():
+        for cand in cands:
+            if not cand:
+                continue
+            # 常规系统：真实点击能直达就走真实点击（报错信息更可读）。
+            try:
+                page.get_by_text(cand, exact=True).first.click(timeout=3000)
+                page.wait_for_timeout(600)
+                _loading_gone(page)
+                return True
+            except Exception:            # noqa: BLE001  被遮罩/折叠态挡住
+                pass
+            # 折叠态 / 遮罩场景：直接对叶子节点派发 click，触发其路由监听。
+            for loc in (page.get_by_text(cand, exact=True).first,
+                        page.get_by_role("menuitem", name=cand, exact=True).first):
+                try:
+                    h = loc.element_handle(timeout=3000)
+                except Exception:        # noqa: BLE001  没挂上
+                    h = None
+                if h is None:
+                    continue
+                try:
+                    h.dispatch_event("click")
+                    page.wait_for_timeout(600)
+                    _loading_gone(page)
+                    return True
+                except Exception:       # noqa: BLE001  换下一个候选
+                    continue
+        return False
+
+    if _try_leaf():
         return
-    except Exception:                # noqa: BLE001  被遮罩/折叠态挡住 → 走派发
-        pass
-    # 折叠态 / 遮罩场景：直接对叶子节点派发 click，触发其路由监听。
-    targets = [page.get_by_text(name, exact=True).first,
-               page.get_by_role("menuitem", name=name, exact=True).first]
-    last = None
-    for loc in targets:
+    if top:                                  # 叶子不在 DOM：先展开一级菜单
         try:
-            h = loc.element_handle(timeout=3000)
-        except Exception:            # noqa: BLE001  没挂上
-            h = None
-        if h is None:
-            continue
-        try:
-            h.dispatch_event("click")
-            page.wait_for_timeout(600)
-            _loading_gone(page)
+            page.get_by_text(str(top), exact=True).first.click(timeout=3000)
+            page.wait_for_timeout(800)
+        except Exception:                    # noqa: BLE001  展开不了也继续试
+            pass
+        if _try_leaf():
             return
-        except Exception as e:       # noqa: BLE001  换下一个候选
-            last = e
     raise AssertionError(
         "进入菜单「%s」（一级菜单=%s）失败：真实点击与事件派发均未触发路由"
         % (name, top))

@@ -69,7 +69,7 @@ def _clean(tok: str) -> str:
 
 
 def _tab_assert(name: str) -> str:
-    return (f'expect(page.get_by_role("tab", name="{name}"))'
+    return (f'expect(_by_role(page, "tab", "{name}"))'
             f'.to_have_attribute("aria-selected", "true")')
 
 
@@ -168,10 +168,10 @@ def _button_visible(src: str, module: str, step: str):
         # 否定语境（「操作列不展示【X】按钮」）必须断**不存在**，断可见就是必假失败
         head = src[max(0, m.start() - 16):m.start()]
         if _NEG_NEAR.search(head) or _NEG_NEAR.search(src[m.end():m.end() + 8]):
-            lines.append(f'expect(page.get_by_role("button", name="{name}"))'
+            lines.append(f'expect(_by_role(page, "button", "{name}"))'
                          f'.to_have_count(0)')
         else:
-            lines.append(f'expect(page.get_by_role("button", name="{name}"))'
+            lines.append(f'expect(_by_role(page, "button", "{name}"))'
                          f'.to_be_visible()')
         if len(lines) >= 4:
             break

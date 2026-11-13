@@ -126,7 +126,7 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
         # 只在页面真有一个同名 tab 时才这么断：句子里的名字也可能是模块/菜单名，
         # 拿它 get_by_role("tab") 会 30 秒找不到（LLM 侧已经拒过一次这种情况）。
         if _tab_evidence(tab):
-            return (f'expect(page.get_by_role("tab", name="{tab}"))'
+            return (f'expect(_by_role(page, "tab", "{tab}"))'
                     f'.to_have_attribute("aria-selected", "true")', "text",
                     f"「{tab}」为选中态 → 断 tab 的 aria-selected（快照有 role=tab 证据）")
     # ⓿.6 「未通过列表第 N 行…校验失败原因「X」」必须**排在最前**：这类预期常同时
@@ -179,6 +179,22 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
     hit = value_branch(src, step)
     if hit:
         return hit
+    # ②.5 「展示「A」「B」…共 N 项」→ **逐项断存在**：只断第一项等于没断全
+    #     （实测「查询区展示 7 项条件」被断成 body 含「追踪号」，其余 6 项没断；
+    #     而「追踪号」在查询区与表头同名，按「恰好 1 处」判还会假失败）。
+    #     守卫：① 引号项要紧跟在展示类动词后；② ≥2 项；③ 「为空/不可用/未选中」
+    #     这类否定态不走这里（field_empty 等分支更早命中）。
+    if not _NEG_RE.search(src) and not re.search(r"为空|不可用|禁用|未选|不可点|置灰", src):
+        m_items = re.search(
+            r"(?:展示|显示|包含|列出|呈现)[^，。；「」『』]{0,12}"
+            r"((?:[「『][^」』]{1,20}[」』][、,和及]?){2,})", src)
+        if m_items:
+            items = re.findall(r"[「『]([^」』]{1,20})[」』]", m_items.group(1))
+            if len(items) >= 2:
+                lines = ['expect(page.get_by_text("%s", exact=True).first)'
+                         '.to_be_visible()' % it for it in items]
+                return ("\n".join(lines), "det",
+                        "「%s」等 %d 项逐项可见" % (items[0], len(items)))
     # ③.0 动态复制文案 / 测试数据守卫 / 控件状态：确认框与 Toast 复制文案、录入
     #     的合成值、复选框/下拉/页签状态都是可断言目标，不因静态查无此词落 TODO。
     from core.ui import assertion_rules_dynamic as _dyn
