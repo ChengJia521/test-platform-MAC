@@ -60,9 +60,9 @@ def setup_hooks() -> bool:
     if code:
         print("  ✗ 设置 core.hooksPath 失败：%s" % out)
         return False
-    hook = ROOT / ".githooks" / "pre-commit"
+    hook = ROOT / ".githooks" / "commit-msg"
     if not hook.is_file():
-        print("  ✗ 缺少 .githooks/pre-commit")
+        print("  ✗ 缺少 .githooks/commit-msg")
         return False
     print("  ✓ 提交闸门已启用（core.hooksPath=.githooks）")
     return True

@@ -34,8 +34,12 @@
 
 ## 0.2 提交闸门（机械执行，不依赖自觉）
 
-`.githooks/pre-commit` 已启用（`git config core.hooksPath=.githooks`）。
+`.githooks/commit-msg` 已启用（`git config core.hooksPath=.githooks`）。
 每次 `git commit` 强制检查，绕不过：
+
+> 挂 `commit-msg` 而不是 `pre-commit`：只有 commit-msg 的 `$1` 一定是**本次**消息文件。
+> pre-commit 运行时 git 还没写 `COMMIT_EDITMSG`，读到的是上一次的消息 → 豁免标记时灵
+> 时不灵（2026-11-13 实证，曾误判为「已验证通过」，实为残留内容撞巧）。
 
 1. **暂存文件 > 2 个** → 拒绝提交。确实要批量改，message 里写 `[approved]` + 原因。
 2. **改了 `core/` 但没有 `tests/` 改动** → 拒绝提交。同上豁免。
