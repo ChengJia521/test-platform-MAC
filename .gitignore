@@ -86,3 +86,6 @@ venv/
 
 # pytest / UI 执行产物（每次跑都变，不入库）
 /test-results/
+
+# 项目协作用的工作区目录（本地记忆/临时产物），不入库
+.workbuddy/
