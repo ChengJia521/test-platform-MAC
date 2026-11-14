@@ -60,6 +60,21 @@ def test_tab_switch_rejects_page_jump():
     assert st.structured("切换至详情页面")[1] == "todo"
 
 
+def test_repair_keeps_tab_phrase_unquoted_for_struct_rule():
+    """E2 导航复述不裹「X页签」：裹了会喂给字面分支，结构规则永远轮不上。
+
+    缺陷校准基线恒红的真正入口在这里（5c560f4 修的是下游正则形态，这条锁
+    上游改写形态——两处都必须守住）。
+    """
+    from core.agents.case_agent.expect_repair import rewrite_echo
+    got = rewrite_echo("1、点击「退款记录」", "1、进入退款记录页签")
+    assert "「退款记录页签」" not in got            # 不裹引号
+    assert st.structured(got.split("、", 1)[1])[1] == "det"
+    # 普通页面导航照旧复述
+    assert "页面跳转至「订单列表」" in rewrite_echo(
+        "1、点击【进入】", "1、进入订单列表页面")
+
+
 def test_tab_enter_state_phrase_asserts_aria_selected():
     """「进入X页签」状态陈述 = 和「切换至X」同一件事（2026-11-15 缺陷校准实证）。
 
