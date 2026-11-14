@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import urllib.parse
 
+from core.ui import prd_pages as _prd_pages
 from core.ui import recon as engine
 from core.ui import selectors
 
@@ -42,10 +43,33 @@ def _status_html(project: str) -> tuple[str, bool]:
             f'采集于 {esc(st.get("recon_at") or "未知")}（{stamp}）</div>', True)
 
 
+def _prd_leaves(project: str) -> list[str]:
+    """需求原文写明的菜单路径的叶子名（去重保序），用作 hints 的默认值。
+
+    为什么自动填（2026-11-14）：这些名字来自 PRD「触发方式（入口）」那句，是
+    「这次要测哪几页」的唯一出处。让人手抄一遍＝把已算好的事实丢回去；填错一个字，
+    侦察就退化成等 DOM 发现——冷链登录落点页侧边栏没有目标页链接，就此采不到。
+    """
+    try:
+        paths = _prd_pages.paths(project)
+    except Exception:                       # noqa: BLE001  需求缺失不拦采集
+        return []
+    leaves: list[str] = []
+    for p in paths:
+        leaf = str(p).split(">")[-1].strip()
+        if leaf and leaf not in leaves:
+            leaves.append(leaf)
+    return leaves
+
+
 def env_card(project: str, url: str = "", user: str = "") -> str:
     """第 2 步里的「环境快照」卡片。默认带出已保存的测试环境，留空则沿用。"""
     esc = _app().esc
     status, _ready = _status_html(project)
+    hints = _prd_leaves(project)
+    hint_note = ("已按需求原文写明的菜单路径把这些名字预填到上面的框（可删改）。"
+                 "侦察会先按名字逐级点进去，点不到才退回侧边菜单发现。"
+                 if hints else "")
     return f"""<div class="card"><h2>环境快照（可选，建议先采集再生成）</h2>
 {status}
 <div class="hint">平台会自己起浏览器登录被测系统，把每个页面的控件真值与下拉枚举
@@ -62,7 +86,8 @@ def env_card(project: str, url: str = "", user: str = "") -> str:
 <div class="bar"><label>其他页面路径（可选，一行一个）：<textarea name="paths"
  rows="2" cols="42" placeholder="留空＝只采登录后落地的页面"></textarea></label></div>
 <div class="bar"><label>重点页面/菜单名（可选，逗号分隔）：<input type="text"
- name="menu_hints" size="42" placeholder="命中菜单优先采集；留空＝按默认顺序"></label></div>
+ name="menu_hints" size="42" value="{esc('，'.join(hints))}" placeholder="命中菜单优先采集；留空＝按默认顺序"></label></div>
+<div class="hint">{hint_note}</div>
 <div class="bar"><label><input type="checkbox" name="force" value="yes">
  强制重新采集（忽略已有快照）</label>
 <label><input type="checkbox" name="follow" value="yes" checked>
@@ -101,7 +126,9 @@ def view_cases_env(form) -> str:
     raw = form.getfirst("paths") or ""
     paths = [x.strip() for x in raw.replace(",", "\n").splitlines() if x.strip()]
     raw_hints = form.getfirst("menu_hints") or ""
-    menu_hints = [x.strip() for x in raw_hints.replace(",", "\n").splitlines() if x.strip()]
+    menu_hints = [x.strip() for x in
+                   raw_hints.replace(",", "\n").replace("，", "\n").splitlines()
+                   if x.strip()]
     back = "/cases?step=2&project=" + urllib.parse.quote(project)
     if not project:
         return app.page("环境快照", "/cases",

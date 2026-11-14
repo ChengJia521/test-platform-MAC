@@ -99,3 +99,40 @@ def test_cached_recon_says_no_login(monkeypatch):
                         lambda *a, **k: {"ok": True, "cached": True, "pages": []})
     page = cev.view_cases_env(_Form(project="样本项目"))
     assert "没有登录" in page
+
+def test_card_prefills_menu_hints_from_prd_paths(monkeypatch):
+    """需求原文写了菜单路径，就把叶子名预填进 hints。
+
+    2026-11-14 冷链的教训：hints 只影响「已发现的菜单怎么排」，落地页侧边栏
+    没有目标页链接时永远匹配不上；预填叶子名才能让侦察按名字逐级点进去。
+    """
+    monkeypatch.setattr(cev, "_prd_leaves", lambda project: ["甲菜单", "乙菜单"])
+    card = cev.env_card("样本项目")
+    assert 'value="甲菜单，乙菜单"' in card
+    assert 'name="menu_hints"' in card
+    assert "已按需求原文写明的菜单路径" in card
+
+
+def test_card_without_prd_paths_keeps_hints_empty(monkeypatch):
+    """需求没写路径就不预填、不提示——不替项目猜菜单名。"""
+    monkeypatch.setattr(cev, "_prd_leaves", lambda project: [])
+    card = cev.env_card("样本项目")
+    assert 'name="menu_hints" size="42" value=""' in card
+    assert "已按需求原文写明的菜单路径" not in card
+
+
+def test_hints_accepts_full_width_comma(monkeypatch):
+    """预填用的是中文逗号，解析也得认，否则一次填 11 个名字会当成一个。"""
+    from web import app2
+    monkeypatch.setattr(app2, "_load_ui_env",
+                        lambda: {"url": "http://甲:1", "user": "u", "pass": "p"})
+    _no_save(monkeypatch)
+    seen = {}
+
+    def _fake(project, url, paths, user, pwd, **kw):
+        seen.update(kw)
+        return {"ok": True, "cached": True, "pages": []}
+
+    monkeypatch.setattr(cev.engine, "recon", _fake)
+    cev.view_cases_env(_Form(project="样本项目", menu_hints="甲菜单，乙菜单"))
+    assert seen.get("menu_hints") == ["甲菜单", "乙菜单"]
