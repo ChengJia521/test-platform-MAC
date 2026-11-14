@@ -258,6 +258,19 @@ def _run_batches(jid: str, chunks: list[str], project: str, kind: str,
             quality = check_batch(cases)
         except Exception:  # noqa: BLE001  自检是附加信息，不该拖垮生成
             pass
+        # 跨块只检编号重号，挡不住整行复制（2026-11-06 实测：写盘给重名补后缀，
+        # 产出「X」与「X（模块名）」一对）：合并后按「分组+归一标题」保先删后。
+        # 措辞变体的合并不在这里做，取舍见 case_dedup 模块 docstring。
+        try:
+            from core.generator import case_dedup
+            cases, removed = case_dedup.dedup(cases)
+            if removed:
+                _append_steps(jid, [f"[跨块去重] {case_dedup.summary(cases, removed)}："
+                                    + "、".join((r["no"] or "?") + "≡" + (r["by"] or "?")
+                                                for r in removed[:8])
+                                    + ("…" if len(removed) > 8 else "")])
+        except Exception as e:  # noqa: BLE001  去重是增益，坏了交人工审核兜底
+            _append_steps(jid, [f"[跨块去重] 跳过：{type(e).__name__}: {e}"])
     _append_steps(jid, [f"[分批生成] 并发完成：墙钟 {wall:.1f}s，"
                         f"各块模型耗时合计 {llm_elapsed:.1f}s（串行下界）"
                         + (f"，{errors} 块失败" if errors else "")])
