@@ -186,6 +186,53 @@ def _split_name_body(line: str) -> tuple[str, str]:
     return "", body
 
 
+_TIER_SPLIT_RE = re.compile(r"[；;]")
+
+
+def _multi_tier_max(text: str) -> list[int]:
+    """一行内给**同一字段**写了两档以上长度上限 → 返回各档值；不是就返回空。
+
+    病灶（2026-11-14 冷链实测）：「个人 ≤100；非个人 ≤30」被 `_max_len` 取首个
+    命中抽成单值 100，非个人的 30 直接丢了；模型又按正文各自补边界，两路口径
+    互相矛盾被评审当场抓住。多个不同上限=哪一档都定不准，与其猜一档产用例，
+    不如整行转待澄清让产品写明各档边界与提示文案。
+
+    四条判据全中才算，缺一律维持原状（宁可漏判也不误伤，误判会把可用规格变成
+    废待澄清）：
+    ① 分号分段，**每段各有一个**上限（少一段=不是「每档一个上限」的写法）；
+    ② 每段**只有一个**上限命中——一段里两个上限是「甲字段≤100、乙字段≤18」
+      那种多字段行，跟分档无关（4.8.5 查询区行实测就是这种）；
+    ③ 单位守卫 `len_unit_ok` 必须在**整行**上判：它在段内判会失真——「个人
+      ≤100」单拎出来既无长度单位也无长度语义词，按段判等于全判不成（第一版
+      实测正反例全挂在这）；整行判与 `_max_len` 用的是同一份证据，口径一致；
+    ④ 各段值互不相同（「≤100；≤100」是同值重复，单值照常可用）。
+    """
+    raw = str(text or "")
+    cuts = [m.start() for m in _TIER_SPLIT_RE.finditer(raw)]
+    if len(cuts) < 1:
+        return []
+    segs = len(cuts) + 1
+    hits: dict[int, list[int]] = {}
+    for rx in _MAX_LEN_RES:
+        for m in rx.finditer(raw):
+            try:
+                n = int(m.group(1))
+            except (TypeError, ValueError):
+                continue
+            if not (0 < n <= 10000) or not len_unit_ok(raw, m):
+                continue
+            seg = sum(1 for c in cuts if c < m.start())
+            found = hits.setdefault(seg, [])
+            if n not in found:
+                found.append(n)
+    if len(hits) != segs:
+        return []                       # 有整段没写上限
+    if any(len(v) != 1 for v in hits.values()):
+        return []                       # 某段两个上限=多字段行，不是分档
+    vals = [v[0] for _, v in sorted(hits.items())]
+    return vals if len(set(vals)) >= 2 else []
+
+
 def extract(text: str, gaps: list | None = None) -> list[dict]:
     """PRD 正文 → 字段规格列表。同一（字段, 类目集合）只保留首次出现。
 
@@ -227,6 +274,17 @@ def extract(text: str, gaps: list | None = None) -> list[dict]:
         lo, hi = _len_range(body)
         max_len = _max_len(body) or hi
         min_len = _min_len(body) or lo
+        tiers = _multi_tier_max(body)
+        if tiers:
+            # 分档写法（「个人 ≤100；非个人 ≤30」）不产边界用例、转待澄清：
+            # 只把值抽成单条会吞掉一档，拆成每档一条又会造出「非个人 31 字被
+            # 拦截」这种对另一档**根本不成立**的用例（同一字段两条互相打脸，
+            # 正是 2026-11-14 被评审抓住的口径矛盾）。各档边界与适用条件只有
+            # 产品能定，这里绝不猜。
+            if gaps is not None:
+                gaps.append({"cats": cats, "body": _clean(line)[:120],
+                             "tiers": tiers, "name": name})
+            continue
         specs.append({
             "name": name,
             "cats": cats,
