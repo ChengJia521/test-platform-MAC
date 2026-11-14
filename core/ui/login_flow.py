@@ -168,10 +168,21 @@ def _wait_logged_in(page, timeout: int = 30000) -> bool:
     return False
 
 
+# 登录熔断上限：验收口径是「全流程 ≤1 次」（storage_state._LOGIN_EVENTS 注释）。
+# 超过 3 次 = 登录链系统性失效（会话短、态没存住、限流中），继续每条用例重登
+# 只会把账号打进限流黑洞（真机 2026-11-15 实测 99 次登录尝试）。第 3 次起
+# 熔断 skip 全部剩余用例，把问题暴露在第一分钟而不是烧光额度。
+_LOGIN_MAX = 3
+
+
 def _ensure_login(page) -> None:
     """在登录页就登录：没凭证 / 有验证码 / 填不进去 / 登不上，分别说明卡在哪。"""
     if _LOGIN_ABORT:
         pytest.skip(_LOGIN_ABORT[0])
+    if len(_LOGIN_EVENTS) >= _LOGIN_MAX:
+        pytest.skip("登录链失效熔断：本轮已登录 %d 次（口径 ≤1）。"
+                    "多为会话过期快/登录态没存住，继续重登只会触发站点限流，"
+                    "请检查 storage_state 与站点会话时长" % len(_LOGIN_EVENTS))
     if not (TEST_USER and TEST_PASS):
         _abort_page("该地址需要登录，但未提供账号：请在 UI 自动化第 3 步填写测试账号"
                     f"与密码（当前停留 {_cur_url(page)}）")
@@ -187,6 +198,8 @@ def _ensure_login(page) -> None:
                     + f"（当前停留 {_cur_url(page)}）")
     _LOGIN_OK.append(True)          # 本次会话已登录：后续 _wait_landing 不再长等
     _LOGIN_EVENTS.append(time.strftime("%H:%M:%S"))
+    # 重登成功也要刷新落盘：只在第一次存的话，会话过期后 storage 是坏态，
+    # 每条用例都要先撞一次「跳回登录页」才重登（真机 2026-11-15 实测）。
     print("[login] 第 %d 次执行登录（登录态=%s）"
           % (len(_LOGIN_EVENTS), "复用失败，重登" if _STORAGE_LOADED else "全新"))
     _save_storage(page.context)     # 登录态落盘：下次起跑不再登（UI_STORAGE_STATE）

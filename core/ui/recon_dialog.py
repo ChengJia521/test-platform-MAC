@@ -44,7 +44,16 @@ def _capture_dialogs(page, project: str, path: str) -> int:
         try:
             triggers.nth(i).click(timeout=2000)
         except Exception:                        # noqa: BLE001
-            continue
+            # 真实点击被全屏遮罩/装饰画布挡住（真机 2026-11-15 冷链：弹窗字段
+            # 一条没采到，执行期 20+ 条卡在「找不到弹窗字段」）→ 事件派发兜底，
+            # 与 menu_nav._nav_menu 同一实证、同一手法。
+            try:
+                h = triggers.nth(i).element_handle(timeout=1500)
+                if h is None:
+                    continue
+                h.dispatch_event("click")
+            except Exception:                    # noqa: BLE001
+                continue
         dlg = page.locator(
             '[role="dialog"], .el-dialog, .ant-modal, [class*="modal"], '
             '[class*="dialog"]').first

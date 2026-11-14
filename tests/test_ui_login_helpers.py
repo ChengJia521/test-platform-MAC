@@ -72,6 +72,7 @@ class Loc:
 class Page:
     def __init__(self, els):
         self.els = els
+        self.context = None      # _save_storage(None) 应静默不拦
 
     def locator(self, _selector):
         return Loc(self.els)
@@ -125,6 +126,25 @@ def test_abort_page_reports_first_reason_only():
     with pytest.raises(Skip, match="第一次"):
         ns["_abort_page"]("第二次失败的原因")       # 仍报第一条
     assert ns["_LOGIN_ABORT"] == ["第一次失败的原因"]
+
+
+def test_login_circuit_breaker_after_three_attempts():
+    """重登成功过也可能会话过期快——第 4 次起必须熔断（真机 99 次登录的教训）。
+
+    `_abort_page` 挡的是「登录失败」；「登录成功但每条用例都要重登」不经过它，
+    以前没有闸。现在 _LOGIN_EVENTS≥3 直接 skip，把系统性失效暴露在第一分钟。
+    """
+    ns = _ns(TEST_USER="u", TEST_PASS="p")
+    ns["_LOGIN_EVENTS"].extend(["a", "b", "c"])
+    with pytest.raises(Skip, match="熔断"):
+        ns["_ensure_login"](Page(CASDOOR))
+    # 未到上限不熔断（正常一轮 ≤1 次绝不误伤）
+    ns2 = _ns(TEST_USER="u", TEST_PASS="p")
+    ns2["_LOGIN_EVENTS"].append("x")
+    ns2["_abort_page"] = lambda *a, **k: None
+    ns2["_fill_login"] = lambda page: "ok"
+    ns2["_save_storage"] = lambda ctx: None
+    ns2["_ensure_login"](Page(CASDOOR))          # 不抛 = 放行
 
 
 def test_ensure_login_short_circuits_after_abort():
