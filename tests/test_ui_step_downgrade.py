@@ -187,3 +187,51 @@ def test_composite_click_no_project_no_split():
     """无项目上下文（离线/单测）→ 不分拆，保持旧行为。"""
     from core.ui import step_click as sc
     assert sc._composite_parts("任意菜单-任意页签", "") == []
+
+# ------------------------------------------------ href 导航直达（2026-11-15 真机）
+
+def _href_table(tmp_path, monkeypatch):
+    """造一份「折叠菜单站点」的侦察表：入口带 href，目标页另存一表。"""
+    from core.ui import selector_map as sm
+    monkeypatch.setattr(sm, "MAP_ROOT", str(tmp_path / "selectors"))
+    sm.save_page("甲项目", "/index", {
+        "社会主体管理": {"role": "link", "name": "社会主体管理",
+                    "href": "/system/socialSubject", "count": 1},
+        "查询": {"role": "button", "name": "查询", "count": 1}},
+        url="http://x/index")
+    sm.save_page("甲项目", "/system/socialSubject", {
+        "主体名称": {"role": "textbox", "name": "主体名称", "count": 1}},
+        url="http://x/system/socialSubject")
+
+
+def test_nav_entry_with_href_goes_direct(monkeypatch, tmp_path):
+    """折叠分组里的菜单项 display:none，可见性点击全灭（真机 70 条实证）；
+    侦察实测过「点它 → 路由去 href」，导航句就该直达。"""
+    from core.ui import step_click as sc, selectors as _sel
+    _href_table(tmp_path, monkeypatch)
+    with _sel.use("甲项目"):
+        line = sc.click_line("社会主体管理", force=True, step="进入「社会主体管理」页面")
+    assert "_goto_href(page, \"/system/socialSubject\")" in line
+    assert "_click_named" not in line
+
+
+def test_button_with_href_still_clicks(monkeypatch, tmp_path):
+    """页内 a 标签（带 href 的按钮）不许被直达劫持——点击语义不变。"""
+    from core.ui import step_click as sc, selectors as _sel
+    _href_table(tmp_path, monkeypatch)
+    with _sel.use("甲项目"):
+        line = sc.click_line("查询", step="点击【查询】")
+    assert "_click_named(page, \"查询\")" in line
+
+
+def test_menuitem_entry_without_href_unchanged(monkeypatch, tmp_path):
+    """没记 href 的条目行为与改造前逐字一致（回归锁）。"""
+    from core.ui import step_click as sc, selectors as _sel
+    from core.ui import selector_map as sm
+    _href_table(tmp_path, monkeypatch)
+    sm.save_page("甲项目", "/index", {
+        "车辆查询": {"role": "menuitem", "name": "车辆查询", "count": 1}},
+        url="http://x/index")
+    with _sel.use("甲项目"):
+        line = sc.click_line("车辆查询", force=True, step="进入车辆查询页面")
+    assert "_click_named(page, \"车辆查询\")" in line

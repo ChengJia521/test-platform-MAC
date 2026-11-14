@@ -90,6 +90,25 @@ def parent_of(name: str) -> str:
 # 注入生成脚本的运行时 helper。失败不拦后续：二级菜单的点击链会给出带
 # 「试过哪些 role」的可读错误，比导航阶段吞掉异常更好定位。
 MENU_HELPERS = '''
+
+def _goto_href(page, href):
+    """按侦察记下的页面入口 href 直达路由（真机 2026-11-15 冷链：70 条卡在
+    折叠态菜单——「社会主体管理」在收起的分组里 display:none，_click_named
+    可见性全灭；而侦察自己就是 goto(href) 进的那些页，深链可达是实测事实）。
+
+    只走同源路径：href 由映射表给出（页面自己写的），不拼业务词；
+    登录后会话内跳转不触发登录链。等不到 networkidle 也继续（长轮询页）。
+    """
+    from urllib.parse import urlsplit, urlunsplit
+    _s = urlsplit(str(BASE_URL))
+    page.goto(urlunsplit((_s.scheme, _s.netloc, str(href), "", "")),
+              wait_until="domcontentloaded", timeout=60000)
+    try:
+        page.wait_for_load_state("networkidle", timeout=8000)
+    except Exception:
+        pass
+    page.wait_for_timeout(400)
+
 # --------------------------------------------------------------- 菜单导航
 def _expand_groups(page) -> bool:
     """把当前可见的**折叠菜单分组**逐个展开一遍；展开过返回 True。

@@ -106,6 +106,17 @@ def _click_line_impl(name: str, force: bool = False, step: str = "") -> str:
         return (f"    _click_named(page, {_quote(name)})"
                 "  # low-conf: 环境侦察未命中，已按 role→label→text→title/aria 语义兜底")
     if hit or force:
+        # 映射表条目带 href（侦察实测：这个入口点下去路由就去 href）→ 直达。
+        # 真机 2026-11-15 冷链：折叠分组里的菜单项 display:none，可见性点击
+        # 全灭 70 条；href 是页面自己写的事实，不猜、零项目词。
+        # 只在**导航目标**上用（force=导航句、或 role 是菜单/链接）；
+        # 页内按钮即使带 href（如 a 标签的导出）仍走点击，语义不变。
+        _href = str((entry or {}).get("href") or "").strip()
+        _role = str((entry or {}).get("role") or "")
+        if (_href.startswith("/") and not _href.startswith("//")
+                and (force or _role in ("link", "menuitem"))):
+            return (f"    _goto_href(page, {_quote(_href)})"
+                    f"  # 导航直达：映射表 href（点「{one_line(name)}」的实测去向）")
         return f"    _click_named(page, {_quote(name)})"
     # 没有映射表也**不再**生成 `get_by_role('button', …).click()` 裸猜：role 猜错
     # 就是 count=0 白等 30 秒，而且没有等待、失败也没有可读信息。统一走
