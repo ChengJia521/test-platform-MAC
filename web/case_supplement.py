@@ -196,6 +196,21 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
                 f"{ur_stat['text']} 处文案在需求与页面证据里都查不到，已改为"
                 f"「（页面名待确认）」/「（文案以实测为准）」："
                 + "、".join(ur_stat["details"][:5])])
+    # 实测口径核对（2026-11-14）：上面几道闸的判据都是「需求**或**快照里有就放行」，
+    # 于是 PRD 自己写错的叫法永远过闸（PRD 与实现改名不一致时，全批沿用错名）。
+    # 这里补最后一道：构件类引用名以**页面实测**为准——有快照且没这个词就标
+    # 【待确认】并把同页近似真名写进备注，供评审 3 秒裁决；零快照不动（没有事实
+    # 就没有资格判别人错）。只改词不改条数：功能没变只是叫法变了，整条降级会
+    # 白扔一条可执行覆盖（用户 2026-11-14 明确要求）。
+    if merged:
+        from core.generator import fact_observed
+        merged, ob_stat = fact_observed.verify(
+            merged, str((meta or {}).get("project") or ""))
+        if ob_stat["miss"]:
+            _append_steps(jid, [
+                f"[实测口径] {fact_observed.summary(ob_stat)}；"
+                f"{ob_stat['miss']} 处构件名与页面实测不一致，已标【待确认】并附"
+                f"同页真名候选：" + "、".join(ob_stat["details"][:5])])
     # 预期缺主语（「输入框显示为空」没写是哪个输入框）：从对应步骤借回控件名。
     # 必须排在 `demote_unref` **之后**——补进来的控件名来自步骤里的引号，若该名
     # 在需求/快照里查不到，先前那一步会把它换成「（页面名待确认）」，补主语就变成

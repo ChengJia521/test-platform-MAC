@@ -1,0 +1,113 @@
+# -*- coding: utf-8 -*-
+"""实测口径核对的三态回归锁：hit 放行 / miss 标待确认 / none 不动。
+
+不依赖任何具体项目：证据层用 monkeypatch 替换，业务侧只用虚构名字，
+确保规则是「按语法 + 按证据」生效，而不是按某个项目的词表。
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from core.generator import fact_observed as fo
+from core.ui import page_evidence as pe
+
+
+def _patch(monkeypatch, states: dict, corpus: str = "", suffixes=None):
+    """用假证据层替换真实快照查询，states = {名字: hit/miss/none}。
+
+    后缀表也一起伪造：2026-11-14 起共享层不再留「兜底后缀」（那等于替所有项目
+    预设命名习惯），没配置就不核对。所以测行为必须显式给规则，否则测到的是
+    「不核对」这条分支，而不是被测逻辑本身。
+    """
+    monkeypatch.setattr(pe, "check", lambda name, project="": states.get(name, "none"))
+    monkeypatch.setattr(pe, "corpus", lambda project="": corpus)
+    monkeypatch.setattr(fo, "_rules",
+                        lambda project: (tuple(suffixes or ("面板", "中心", "列表")), 2))
+    return states
+
+
+def _case(expect: str, step: str = "点击【查询】") -> dict:
+    return {"用例编号": "X-001", "用例标题": "示例", "预期结果": expect,
+            "测试步骤": step, "备注": ""}
+
+
+def test_hit_passes_through_untouched(monkeypatch):
+    g = _patch(monkeypatch, {"审批中心": "hit"})
+    case = _case("提交后进入「审批中心」")
+    out, st = fo.verify([case], "P")
+    assert out[0]["预期结果"] == "提交后进入「审批中心」"
+    assert st["hit"] == 1 and st["miss"] == 0
+
+
+def test_miss_marks_word_but_keeps_the_case(monkeypatch):
+    """用户 2026-11-14 明确：不要浪费一整条用例，只改那个词。"""
+    _patch(monkeypatch, {"旧审批面板": "miss"}, corpus="新审批面板 无关词")
+    case = _case("进入「旧审批面板」后列表刷新")
+    out, st = fo.verify([case], "P")
+    assert st["miss"] == 1
+    assert len(out) == 1                        # 条数不减
+    assert out[0]["用例标题"] == case["用例标题"]  # 其它列不动
+    assert "旧审批面板（待确认：实测口径）" in out[0]["预期结果"]
+    assert "实测口径" in out[0]["备注"]
+    assert "新审批面板" in out[0]["备注"]          # 候选真名进备注供裁决
+
+
+def test_none_leaves_case_byte_identical(monkeypatch):
+    """零快照项目：没有事实就没有资格判别人错。"""
+    _patch(monkeypatch, {"某面板": "none"}, suffixes=("面板",))
+    case = _case("进入「某面板」")
+    out, st = fo.verify([case], "P")
+    assert out[0] == case
+    assert st["none"] == 1 and st["miss"] == 0
+
+
+def test_non_component_names_are_skipped(monkeypatch):
+    """字段名、人名、输入值不是「功能区名」，不该被核对改写。"""
+    _patch(monkeypatch, {"主体名称": "miss", "张三": "miss"})
+    case = _case("输入「张三」后「主体名称」回显")
+    out, st = fo.verify([case], "P")
+    assert out[0] == case
+    assert st["skipped"] == 1
+
+
+def test_idempotent_on_second_run(monkeypatch):
+    """重复跑不叠加标记（生成链路可能被重入）。"""
+    _patch(monkeypatch, {"旧名中心": "miss"}, corpus="新名中心")
+    case = _case("进入「旧名中心」")
+    once, _ = fo.verify([case], "P")
+    twice, _ = fo.verify(once, "P")
+    assert twice[0]["预期结果"].count("实测口径") == 1
+
+
+def test_evidence_error_does_not_break_generation():
+    """证据层异常不拦生成（侦察是可选增强）。"""
+    def boom(name, project=""):
+        raise RuntimeError("snapshot broken")
+    original = pe.check
+    pe.check = boom
+    try:
+        case = _case("进入「某中心」")
+        out, st = fo.verify([case], "P")
+        assert out[0] == case and st["skipped"] >= 1
+    finally:
+        pe.check = original
+
+
+def test_summary_reports_all_states(monkeypatch):
+    _patch(monkeypatch, {"甲中心": "hit", "乙中心": "miss"}, corpus="")
+    cases = [_case("进入「甲中心」"), _case("进入「乙中心」")]
+    _out, st = fo.verify(cases, "P")
+    text = fo.summary(st)
+    assert "核对 2 条" in text and "命中 1" in text and "未命中 1" in text
+
+
+def test_no_project_config_means_no_check(monkeypatch, tmp_path):
+    """没配 observed_names.json 就不核对：无依据不判别人错（2026-11-14 后口径）。"""
+    monkeypatch.setattr(pe, "check", lambda name, project="": "miss")
+    monkeypatch.setattr(fo, "_rules", lambda project: ((), 2))   # 空后缀=不核对
+    case = {"用例编号": "X-001", "用例标题": "t", "预期结果": "进入「旧审批面板」",
+            "测试步骤": "点击【查询】", "备注": ""}
+    out, st = fo.verify([case], "未配置项目")
+    assert out[0] == case
+    assert st["checked"] == 0 and st["skipped"] == 1
