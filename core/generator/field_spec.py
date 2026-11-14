@@ -233,6 +233,58 @@ def _multi_tier_max(text: str) -> list[int]:
     return vals if len(set(vals)) >= 2 else []
 
 
+# 叙述型分区行：「查询区：主体名称（文本，最长 100 字符…）、统一信用代码（…）」
+# ——冒号前是**版面分区标题**不是字段名。2026-11-15 实测：它被当成叫「查询区」
+# 的字段、把第一个上限 100 挂上去，产出「【边界】查询区-恰好100字符时可保存」
+# ——页面上没有这个字段，评审抓住的口径矛盾三行就出自这里（交接待修复2）。
+# 判据只认形态：正文里 ≥2 个「名字（内容）」并列、且**每个括号里都真有约束**
+# （categories 非空）；名字与冒号前同名的不展开（那是主字段带括注的写法）。
+_ITEM_RE = re.compile(r"([\u4e00-\u9fa5A-Za-z0-9]{2,14})（([^（）]{2,80})）")
+
+
+def _variants(name: str, body: str, line: str) -> list[tuple[str, str]]:
+    """一行 → [(字段名, 约束文本)]；叙述分区行展开成子项，其余原样一条。"""
+    if "|" in line or not name or not body:
+        return [(name, body)]
+    items = _ITEM_RE.findall(body)
+    if len(items) < 2:
+        return [(name, body)]
+    # 连词开头的不是并列子项名（「与说明文件（≤50）」——那是前一项的伴句），
+    # 挡掉它免得展开出一个半截假字段。
+    kept = [(n.strip(), b) for n, b in items
+            if categories(b) and n.strip() != name
+            and n.strip()[0] not in "与和及或并"]
+    return kept or [(name, body)]
+
+
+def _row_specs(line: str, variants: list[tuple[str, str]],
+               seen: set) -> list[dict]:
+    """叙述分区行展开后的逐子项抽取（extract 主循环的旁路，判定同口径）。"""
+    out: list[dict] = []
+    for name, body in variants:
+        if _is_header(name, body) or _not_field_row(line, name):
+            continue
+        cats = categories(body)
+        tiers = _multi_tier_max(body)
+        if tiers:
+            continue          # 分档子项转待澄清由主路径负责，旁路不产假用例
+        lo, hi = _len_range(body)
+        max_len = _max_len(body) or hi
+        min_len = _min_len(body) or lo
+        key = (name.lower(), tuple(cats))
+        if not cats or key in seen:
+            continue
+        seen.add(key)
+        out.append({
+            "name": name, "cats": cats, "vague": False,
+            "max_len": max_len, "min_len": min_len,
+            "span": bool(hi and max_len == hi and min_len == lo),
+            "enum": _enum_values(body),
+            "source": _clean(line)[:120],
+        })
+    return out
+
+
 def extract(text: str, gaps: list | None = None) -> list[dict]:
     """PRD 正文 → 字段规格列表。同一（字段, 类目集合）只保留首次出现。
 
@@ -245,6 +297,10 @@ def extract(text: str, gaps: list | None = None) -> list[dict]:
     seen: set[tuple] = set()
     for line in str(text or "").splitlines():
         name, body = _split_name_body(line)
+        variants = _variants(name, body, line)
+        if len(variants) > 1:
+            specs.extend(_row_specs(line, variants, seen))
+            continue
         if not body or _is_header(name, body) or _not_field_row(line, name):
             continue
         cats = categories(body)

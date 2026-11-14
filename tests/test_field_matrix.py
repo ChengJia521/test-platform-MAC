@@ -65,10 +65,14 @@ def test_same_rule_set_fires_on_two_prd_shapes(prd):
 
 
 def test_length_has_both_directions():
-    """长度上限必须正反双向：恰好 N 可保存 + N+1 被拦截。"""
+    """长度上限必须正反双向：恰好 N 可通过校验 + N+1 被拦截。
+
+    build_cases 不带 plan 时默认 act=「查询」（读操作），标题动词跟着走；
+    写操作页面（plan 推导出保存/提交）仍写「可保存」。
+    """
     cases, _ = field_matrix.build_cases(field_matrix.extract(PRD_TABLE))
     titles = _titles(cases)
-    assert "【边界】台账编码-恰好20字符时可保存" in titles
+    assert "【边界】台账编码-恰好20字符时可通过校验" in titles
     assert "【边界】台账编码-超过20字符时被拦截" in titles
 
 
@@ -115,11 +119,11 @@ def test_unconfirmed_expectation_is_judgeable_not_invented():
 
 
 def test_supplement_skips_existing_and_matches_module():
-    existing = [_case("【边界】台账编码-恰好20字符时可保存"),
+    existing = [_case("【边界】台账编码-恰好20字符时可通过校验"),
                 _case("【正向】台账-列表默认加载")]
     extra, stat = field_matrix.supplement(PRD_TABLE, existing)
     assert stat["specs"] >= 5
-    assert "【边界】台账编码-恰好20字符时可保存" not in _titles(extra)
+    assert "【边界】台账编码-恰好20字符时可通过校验" not in _titles(extra)
     assert all(c["模块"] == "台账" for c in extra)
 
 
@@ -130,7 +134,7 @@ def test_supplement_reads_platform_chapter_marker():
                                                       module="车辆档案")])
     assert stat["chapters"] == ["公路基础数据"]
     assert {c["模块"] for c in extra} == {"车辆档案"}
-    assert any("恰好8字符时可保存" in t for t in _titles(extra))
+    assert any("恰好8字符时" in t for t in _titles(extra))
 
 
 # ---------------------------------------------------------------- 附加 sheet

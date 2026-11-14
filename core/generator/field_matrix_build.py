@@ -20,7 +20,7 @@
 
 from __future__ import annotations
 
-from core.generator.act_kind import accepted, no_effect
+from core.generator.act_kind import accepted, is_read, no_effect
 from core.generator.case_skeleton import case as _case, pending as _pending
 
 __all__ = ["build_cases"]
@@ -37,6 +37,9 @@ def build_cases(specs: list[dict], module: str = "", menu: str = "",
     act = str(plan.get("action") or "查询")
     res = str(plan.get("result") or "结果")
     out: list[dict] = []
+    # 标题动词跟着 act 走：查询页写「可保存」是评审那句「作者没打开过页面」
+    # 的另一半（2026-11-15 实测：「恰好100字符时可保存」的步骤是点击【查询】）。
+    ok_word = "可通过校验" if is_read(act) else "可保存"
 
     def _emit(*a, **kw):
         kw.setdefault("act", act)
@@ -59,7 +62,7 @@ def build_cases(specs: list[dict], module: str = "", menu: str = "",
             # 标题里的「超上限」「低于下限」是给人工和报告看的措辞，
             # 一眼能分出这条测的是哪一侧，别只从数字里猜。
             out.append(_emit(
-                f"【边界】{name}-恰好{n}字符时可保存", module, menu,
+                f"【边界】{name}-恰好{n}字符时{ok_word}", module, menu,
                 [f"在{pre}输入框输入 {n} 个字符。", f"点击【{act}】。"],
                 [f"输入框完整保留 {n} 个字符（末位字符不丢失）。", accepted(act, res)],
                 "P2"))
@@ -72,7 +75,7 @@ def build_cases(specs: list[dict], module: str = "", menu: str = "",
             # 下限为 1 时「少一个字符」就是空值，已被必填用例覆盖，不再重复造。
             if lo >= 2:
                 out.append(_emit(
-                    f"【边界】{name}-恰好{lo}字符时可保存", module, menu,
+                    f"【边界】{name}-恰好{lo}字符时{ok_word}", module, menu,
                     [f"在{pre}输入框输入 {lo} 个字符。", f"点击【{act}】。"],
                     [f"输入框完整保留 {lo} 个字符（末位字符不丢失）。", accepted(act, res)],
                     "P2"))
@@ -83,7 +86,7 @@ def build_cases(specs: list[dict], module: str = "", menu: str = "",
                     note=f"少于 {lo} 字符的拦截位置与提示文案以实测为准"))
         elif n:
             out.append(_emit(
-                f"【边界】{name}-恰好{n}字符时可保存", module, menu,
+                f"【边界】{name}-恰好{n}字符时{ok_word}", module, menu,
                 [f"在{pre}输入框输入 {n} 个字符。", f"点击【{act}】。"],
                 [f"输入框完整保留 {n} 个字符（末位字符不丢失）。", accepted(act, res)],
                 "P2"))

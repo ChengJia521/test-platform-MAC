@@ -91,9 +91,9 @@ def test_range_guard_needs_length_unit():
 
 def test_range_still_generates_both_bounds():
     titles = _titles("运单编号：5~20 个字符。")
-    assert "【边界】运单编号-恰好20字符时可保存" in titles
+    assert "【边界】运单编号-恰好20字符时可通过校验" in titles
     assert "【边界】运单编号-超过上限（21字符）时被拦截" in titles
-    assert "【边界】运单编号-恰好5字符时可保存" in titles
+    assert "【边界】运单编号-恰好5字符时可通过校验" in titles
     assert "【边界】运单编号-低于下限（4字符）时被拦截" in titles
 
 

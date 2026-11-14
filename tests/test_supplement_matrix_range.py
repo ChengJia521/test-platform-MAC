@@ -70,9 +70,9 @@ def test_range_forms_share_one_rule(line):
 
 def test_range_generates_both_boundaries():
     titles = _titles("运单编号：5~20 个字符。")
-    assert "【边界】运单编号-恰好20字符时可保存" in titles
+    assert "【边界】运单编号-恰好20字符时可通过校验" in titles
     assert "【边界】运单编号-超过上限（21字符）时被拦截" in titles
-    assert "【边界】运单编号-恰好5字符时可保存" in titles
+    assert "【边界】运单编号-恰好5字符时可通过校验" in titles
     assert "【边界】运单编号-低于下限（4字符）时被拦截" in titles
 
 
@@ -93,7 +93,7 @@ def test_range_boundary_expectations_are_judgeable():
 def test_upper_only_keeps_single_boundary():
     titles = _titles("航班编号：不超过 8 个字符。")
     assert "【边界】航班编号-超过8字符时被拦截" in titles
-    assert "【边界】航班编号-恰好8字符时可保存" in titles
+    assert "【边界】航班编号-恰好8字符时可通过校验" in titles
     assert not any("低于下限" in t for t in titles)   # 没写下限 → 不造
 
 

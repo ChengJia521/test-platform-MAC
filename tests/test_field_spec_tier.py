@@ -53,3 +53,25 @@ def test_supplement_emits_pending_with_field_name():
                for t in titles), titles
     assert not any("恰好100" in t and "社会主体名称" in t for t in titles)
     assert not any("30" in t and "社会主体名称" in t for t in titles)
+
+def test_narrative_section_row_expands_to_child_fields():
+    """交接待修复2 根因①：「查询区：甲（…≤100）、乙（…≤18）」不是叫查询区的字段。
+
+    2026-11-15 实测：这类叙述分区行被抽成 name=查询区、max_len=100，
+    产出「【边界】查询区-恰好100字符时可保存」——页面上没有这个字段，
+    评审看到的「未标类型却卡 100/101」就来自它。展开成子项后约束一条不丢。
+    """
+    line = ('查询区：主体名称（文本，最长 100 字符，回车触发查询）、'
+            '统一信用代码（文本，最长 18 字符）')
+    got = {sp["name"]: sp["max_len"] for sp in extract(line)}
+    assert got == {"主体名称": 100, "统一信用代码": 18}
+
+
+def test_companion_parenthetical_is_not_split():
+    """判据不误伤：「模板文件（≤20）与说明文件（≤50）」前半是主字段带括注。"""
+    line = "备注：模板文件（不超过20个字符）与说明文件（不超过50个字符）都要传"
+    names = [sp["name"] for sp in extract(line)]
+    assert "备注" in names
+    assert not any(n.startswith("与") for n in names)
+
+
