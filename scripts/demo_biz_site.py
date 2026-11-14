@@ -54,7 +54,14 @@ def _js(rows_name: str, key_label: str) -> str:
     return """
 <script>
 var ROWS = %s;
+// 缺陷开关（scripts/defect_calibration.py 唯一消费者）：URL ?defects=id,id 生效。
+// 干净站（不带该参数）行为与改造前逐字一致；缺陷只改「形态」（校验长度、
+// 结果过滤、提示文案），不带任何项目业务词，换项目的缺陷走同一套 id。
+var DEFECTS = ((location.search.match(/[?&]defects=([^&]*)/) || [])[1] || '')
+  .split(',').filter(Boolean);
+function _def(id){ return DEFECTS.indexOf(id) >= 0; }
 function showTab(id){
+  if(_def('tabpanel')){ return; }
   document.querySelectorAll('.tab').forEach(function(t){
     t.setAttribute('aria-selected', t.dataset.panel === id ? 'true' : 'false');
   });
@@ -65,7 +72,12 @@ function showTab(id){
 function render(list){
   var box = document.querySelector('.panel.on .rows');
   var empty = document.querySelector('.panel.on .empty');
-  if(!list.length){ box.innerHTML=''; empty.style.display='block'; return; }
+  if(!list.length){
+    box.innerHTML='';
+    empty.textContent = _def('emptytext') ? '无记录' : '暂无数据';
+    empty.style.display='block';
+    return;
+  }
   empty.style.display='none';
   box.innerHTML = list.map(function(r){
     return '<tr>' + r.map(function(c){ return '<td>' + c + '</td>'; }).join('') + '</tr>';
@@ -77,12 +89,17 @@ function query(){
   var alert = document.getElementById('alert');
   var toast = document.getElementById('toast');
   toast.textContent = '';
-  if(!key){ alert.textContent = '请输入%s'; render([]); return; }
-  if(key.length < 4){ alert.textContent = '%s至少4个字符'; render([]); return; }
+  if(!key){
+    alert.textContent = _def('requiredmsg') ? '此项为必填内容' : '请输入%s';
+    render([]); return;
+  }
+  var minlen = _def('minlen') ? 2 : 4;
+  if(key.length < minlen){ alert.textContent = '%s至少' + minlen + '个字符'; render([]); return; }
   alert.textContent = '';
   var hit = ROWS.filter(function(r){
     return r[0].indexOf(key) >= 0 && (!st || r[2] === st);
   });
+  if(_def('noquery')){ hit = ROWS; }
   render(hit);
 }
 function exportCsv(){
@@ -97,7 +114,8 @@ function exportCsv(){
   document.body.appendChild(a);
   a.click();
   a.remove();
-  document.getElementById('toast').textContent = '导出成功：' + name;
+  document.getElementById('toast').textContent =
+      (_def('exporttoast') ? '导出完成：' : '导出成功：') + name;
 }
 document.querySelectorAll('.tab').forEach(function(t){
   t.addEventListener('click', function(){ showTab(t.dataset.panel); });
@@ -128,7 +146,7 @@ def _page(title: str, key_label: str, tabs: tuple[tuple[str, str], ...],
     panels = "".join(
         '<div class="panel%s" id="%s"><table><thead><tr>%s</tr></thead>'
         '<tbody class="rows"></tbody></table>'
-        '<div class="empty" style="display:none">暂无数据</div></div>'
+        '<div class="empty" style="display:none"></div></div>'
         % (" on" if i == 0 else "", pid, heads)
         for i, (pid, _n) in enumerate(tabs))
     return """<!doctype html><html lang="zh"><head><meta charset="utf-8">
@@ -184,6 +202,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *a):                          # 静音，别刷屏
         pass
+
+
+# 缺陷清单（scripts/defect_calibration.py 的唯一出处）：id → 注入后页面行为。
+# 归因交给「哪条用例失败了」，不写「该由哪类用例抓」——后者要预设命名习惯，
+# 换项目就串味；干净站基线全过的前提下，任何失败都是真实行为差异。
+# 值 = (注入后的行为, 已知宽容点)。宽容点不是漏检：平台**刻意**不把它判成
+# 失败（文档措辞与页面措辞不一致不等于缺陷，判死会批量假失败）——校准报告
+# 分开列，免得把设计行为当成检测力缺失读。
+DEFECTS = {
+    "requiredmsg": ("必填提示改成与需求文案不同的一句", "form_error 兜底：措辞不同判过"),
+    "minlen": ("关键字最短长度 4 改成 2（边界值失守）", ""),
+    "noquery": ("查询条件被忽略，总是返回全部数据", ""),
+    "emptytext": ("空态提示文案改成另一种写法", ""),
+    "tabpanel": ("页签点击不生效，停在当前面板", ""),
+    "exporttoast": ("导出成功提示措辞改掉", ""),
+}
 
 
 def serve(port: int = 0) -> ThreadingHTTPServer:
