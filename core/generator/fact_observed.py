@@ -17,13 +17,17 @@
 为什么保留整条用例只改词：用户 2026-11-14 明确「不要浪费一整条用例」——
 功能没变只是叫法变了，整条降级成待澄清会白扔一条可执行覆盖。
 
-只处理一类引用，避免误伤：「X」里的 X 以**构件类后缀**结尾时才核对（页面/列表/
-面板/中心…）。后缀表不写死在本文件——按平台通用化口径放项目配置：
-`data/projects/<项目>/config/observed_names.json` 的 `suffixes`（可选
-`min_share`），换项目只改配置不改代码。没配时用 `_DEFAULT_SUFFIXES` 兜底
-（只收最中性的几个，业务性强的后缀交给各项目自己声明）。
-
-字段名（如「主体名称」）与输入值不在此列——前者未渲染属缺陷，后者是我们填的。
+两类「构件引用」才核对，其余「」内容（输入值、文案）不碰：
+① 「X」以项目声明的**构件后缀**结尾（页面/列表/面板/中心…）——后缀表是项目
+   命名习惯，放 `data/projects/<项目>/config/observed_names.json` 的
+   `suffixes`（可选 `min_share`），换项目只改配置不改代码，没配就不按①核对；
+② 「X」后面**紧跟通用界面名词**（「主体名称」输入框、「新增主体」弹窗）——
+   界面名词是语言结构不是项目事实，可留共享层。2026-11-15 实测（冷链 120 条
+   稿）：按①只有 1 个词被核对（核对覆盖率低的根因，交接待修复4），模型实际
+   几乎全按②的写法点名；②判据在真稿上识别 15 个不同构件名、零数据值误伤。
+   两个判据都只取「」内内容，不做裸词切分（中文无词边界，三次试错证明必误伤）。
+   「X」行**的**不算：那是「某值的行」，不是叫「行」的控件——`(?![的])` 挡的
+   就是这个语法差异（实测「张三」行的【修改】这类写法全靠它挡掉）。
 """
 
 from __future__ import annotations
@@ -57,6 +61,12 @@ def _rules(project: str) -> tuple[tuple, int]:
     return sfx, max(1, share)
 # 用例文本里的引号引用（「」是断言对象的主要载体）。
 _QUOTED = re.compile(r"「([^」\n]{2,20})」")
+# 判据②：「X」+ 紧跟的通用界面名词 = X 是那个控件的名字（语言结构，非项目词）。
+# 名词表长的在前；行末位 (?!的) 挡「某值的行/列」这类数据值写法。
+_CONTROL_NOUN = ("输入框|下拉框|按钮|勾选框|复选框|单选框|输入项|对话框|"
+                 "弹窗|面板|页签|标签|列表|菜单|字段|控件|区域|开关|下拉|"
+                 "页面|列|行")
+_QUOTED_CONTROL = re.compile(r"「([^」\n]{2,20})」(?:%s)(?!的)" % _CONTROL_NOUN)
 # 备注里用来标记「这条已按实测核对过、有差异」的前缀，便于重复运行幂等。
 _MARK = "待确认：实测口径"
 
@@ -111,13 +121,11 @@ def verify(cases: list[dict], project: str = "",
             out.append(case)
             continue
         blob = " ".join(str(case.get(c) or "") for c in cols)
-        names = [n.strip() for n in _QUOTED.findall(blob)]
-        # 只核「」引用，**不在标题/正文里做裸词分词**（2026-11-14 三次试错后定）：
-        # 中文无词边界，任何「整串以构件后缀结尾」的判据都会把动词短语当名字
-        # （「查询主体列表」→ 被当成名字，正则切分版还切出过「体列表」碎片）。
-        # 「」是作者主动标注的命名，零误判。漏掉的裸词不靠核对层猜——那是生成期
-        # 该规范的事（模型写名字时加「」），猜错的代价是把好句子改坏。
-        names = [n for n in dict.fromkeys(names) if n.endswith(suffixes)]
+        # 只核「」内的引用，不在裸文本里切词（判据与误伤教训见模块头）。
+        quoted = [n.strip() for n in _QUOTED.findall(blob)]
+        names = [n for n in quoted if n.endswith(suffixes)]
+        names += [n.strip() for n in _QUOTED_CONTROL.findall(blob)]
+        names = list(dict.fromkeys(names))
         if not names:
             stats["skipped"] += 1
             out.append(case)

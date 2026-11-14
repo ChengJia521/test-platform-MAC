@@ -111,3 +111,24 @@ def test_no_project_config_means_no_check(monkeypatch, tmp_path):
     out, st = fo.verify([case], "未配置项目")
     assert out[0] == case
     assert st["checked"] == 0 and st["skipped"] == 1
+
+def test_control_noun_adjacency_is_checked_without_suffixes(monkeypatch):
+    """判据②：「X」+通用界面名词 即核对，不依赖项目后缀表（交接待修复4）。
+
+    2026-11-15 实测：模型写控件名几乎全用「主体名称」输入框这种形态，
+    按后缀只有 1 个词进核对——覆盖率低的根因在判据，不在模型。
+    """
+    _patch(monkeypatch, {"旧名称": "miss"}, corpus="新名称 无关词", suffixes=())
+    case = _case("在「旧名称」输入框输入值")
+    out, st = fo.verify([case], "P")
+    assert st["checked"] == 1 and st["miss"] == 1
+    assert "旧名称（待确认：实测口径）" in out[0]["预期结果"]
+
+
+def test_data_values_before_control_noun_are_not_checked(monkeypatch):
+    """「张三」行的【修改】：行/列前面是数据值不是控件名——靠 (?!的) 形态区分。"""
+    _patch(monkeypatch, {"张三": "miss", "冷链测试企业A": "miss"},
+           corpus="张三 冷链测试企业A", suffixes=())
+    case = _case("4、点击「张三」行的【修改】\n查看「冷链测试企业A」列的取值")
+    out, st = fo.verify([case], "P")
+    assert st["skipped"] == 1 and out[0] == case
