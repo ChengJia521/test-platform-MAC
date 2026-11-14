@@ -145,7 +145,7 @@ def _scan_path(page, project: str, path: str, url: str) -> dict:
 
 def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
           headed: bool = False, force: bool = False,
-          follow_menus: bool = True) -> dict:
+          follow_menus: bool = True, menu_hints: list | None = None) -> dict:
     """跑一次侦察。返回 {ok, pages:[…], login, map_files, elapsed, error}。
 
     失败一律返回 `ok=False` + 可读原因（不抛异常）：侦察是「生成前的可选增强」，
@@ -218,7 +218,7 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
                     except Exception as e:      # noqa: BLE001
                         print("[storage] 侦察登录态保存失败 %s: %s"
                               % (type(e).__name__, e))
-                pages_result = _walk_site(page, project, base_url, paths, follow_menus)
+                pages_result = _walk_site(page, project, base_url, paths, follow_menus, menu_hints)
             finally:
                 browser.close()                 # 用完就关：不留孤儿 Chromium
     except Exception as e:                      # noqa: BLE001
@@ -237,8 +237,34 @@ def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
             "elapsed": round(time.time() - started, 1)}
 
 
-def _walk_site(page, project: str, url: str, paths, follow_menus: bool) -> list[dict]:
-    """按队列走页面：登录落点 → 用户给的 paths → 顺路发现的侧边菜单页面（限 MAX_MENU）。"""
+def _hint_first(menus: list[dict], hints: list[str]) -> list[dict]:
+    """把菜单名命中提示词的排到前面（双向包含：菜单名含提示 或 提示含菜单名）。
+
+    为什么需要：`_walk_site` 按侧边菜单**发现顺序**入队且封顶 MAX_MENU，
+    这次要测的那几页常排在后面，一轮采不到，生成时就只能把控件真值写
+    【待确认】（2026-11-14 实测：目标页没快照，控件真名只能退回 PRD 口径）。
+    命中不了就原序返回，绝不因为提示词写得糙而漏采别的页。
+    """
+    if not hints:
+        return list(menus or [])
+    hit, rest = [], []
+    for m in menus or []:
+        name = str(m.get("name") or "").strip()
+        if name and any(h in name or name in h for h in hints):
+            hit.append(m)
+        else:
+            rest.append(m)
+    return hit + rest
+
+
+def _walk_site(page, project: str, url: str, paths, follow_menus: bool,
+               menu_hints: list | None = None) -> list[dict]:
+    """按队列走页面：登录落点 → 用户给的 paths → 顺路发现的侧边菜单页面（限 MAX_MENU）。
+
+    menu_hints 是「这次要测哪几页」的菜单名片段（调用方从勾选章节带过来），
+    只影响**走页顺序**，不影响采什么、不放宽 MAX_MENU/MAX_PAGES 上限。
+    """
+    hints = [str(h or "").strip() for h in (menu_hints or []) if str(h or "").strip()]
     landing = rc.path_of(page.url)
     queue = _targets(landing, paths)
     out: list[dict] = []
@@ -262,7 +288,7 @@ def _walk_site(page, project: str, url: str, paths, follow_menus: bool) -> list[
         out.append(res)
         if not follow_menus or menus_used >= MAX_MENU or res.get("error"):
             continue
-        for menu in res.get("menus") or []:
+        for menu in _hint_first(res.get("menus") or [], hints):
             target = entries_mod.href_path(menu.get("href"))
             if target and target not in seen and target not in queue:
                 queue.append(target)

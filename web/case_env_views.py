@@ -61,6 +61,8 @@ def env_card(project: str, url: str = "", user: str = "") -> str:
  placeholder="留空＝沿用已保存的"></label></div>
 <div class="bar"><label>其他页面路径（可选，一行一个）：<textarea name="paths"
  rows="2" cols="42" placeholder="留空＝只采登录后落地的页面"></textarea></label></div>
+<div class="bar"><label>重点页面/菜单名（可选，逗号分隔）：<input type="text"
+ name="menu_hints" size="42" placeholder="命中菜单优先采集；留空＝按默认顺序"></label></div>
 <div class="bar"><label><input type="checkbox" name="force" value="yes">
  强制重新采集（忽略已有快照）</label>
 <label><input type="checkbox" name="follow" value="yes" checked>
@@ -98,6 +100,8 @@ def view_cases_env(form) -> str:
     pwd = (form.getfirst("pwd") or "").strip() or env["pass"]
     raw = form.getfirst("paths") or ""
     paths = [x.strip() for x in raw.replace(",", "\n").splitlines() if x.strip()]
+    raw_hints = form.getfirst("menu_hints") or ""
+    menu_hints = [x.strip() for x in raw_hints.replace(",", "\n").splitlines() if x.strip()]
     back = "/cases?step=2&project=" + urllib.parse.quote(project)
     if not project:
         return app.page("环境快照", "/cases",
@@ -110,7 +114,8 @@ def view_cases_env(form) -> str:
                         back=(back, "返回到用例生成"))
     res = engine.recon(project, url, paths, user, pwd,
                        force=form.getfirst("force") == "yes",
-                       follow_menus=form.getfirst("follow") != "no")
+                       follow_menus=form.getfirst("follow") != "no",
+                       menu_hints=menu_hints)
     if not res.get("ok"):
         return app.page("环境快照", "/cases", f"""
 <h1>环境快照未采到</h1>
