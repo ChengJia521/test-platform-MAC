@@ -63,9 +63,13 @@ _MARK = "待确认：实测口径"
 def _near(word: str, corpus: str, limit: int = 3, min_share: int = _MIN_SHARE_DEFAULT) -> list[str]:
     """从证据里找字面重合的短名候选，按重合度降序（不猜语义，只列事实）。
 
-    排序不是洁癖：候选第一个位置就是评审要看的答案。2026-11-14 实测
-    两个字面相近的功能区名，正确候选与错名重合 3 字，而一批无关的「××中心」
-    只重合 2 字；不排序时噪音会挤到前面，评审还得自己挑。
+    **这里不做、也做不到「谁是真名」的判断**：本函数只按字面重合度列候选。
+    2026-11-14 实测：正确候选与两个无关候选的字面得分完全相同（三者只共享
+    同一个构词后缀）——真正区分它们的是同义词对应（如两个近义动词），字面
+    匹配看不见。所以不要把它当排序答案看，
+    它只是把「同页还有哪些像的名字」摆出来供人裁决。
+    排序仍须完全确定：同分时若交给 set 迭代顺序，跨进程会因字符串哈希随机化
+    而变（实测同一输入两次跑出不同顺序）。故末位用名字字典序兜底。
     """
     if not word or not corpus:
         return []
@@ -76,8 +80,10 @@ def _near(word: str, corpus: str, limit: int = 3, min_share: int = _MIN_SHARE_DE
         share = len(set(cand) & set(word))
         if share >= min(min_share, len(word)):
             scored.append((share, cand))
-    # 重合字数降序；同分时短名优先（更可能是控件名而不是长句子片段）
-    scored.sort(key=lambda t: (-t[0], len(t[1])))
+    # 排序必须**完全确定**：同分时若交给 set 的迭代顺序，跨进程会因字符串哈希
+    # 随机化而变（2026-11-14 实测同一输入两次跑出不同首位）。备注里候选的顺序
+    # 本身就是答案，不稳定等于给评审两个不同结论。故末位用名字字典序兜底。
+    scored.sort(key=lambda t: (-t[0], len(t[1]), t[1]))
     out: list[str] = []
     for _share, cand in scored:
         if cand not in out:
@@ -139,7 +145,7 @@ def verify(cases: list[dict], project: str = "",
             notes: list[str] = []
             for name in miss_names:
                 near = _near(name, corpus, min_share=min_share)
-                hint = ("同页近似真名： " + "、".join(near)) if near else "同页无近似真名"
+                hint = ("同页字面相近名（需人工判断，非自动结论）： " + "、".join(near)) if near else "同页未找到字面相近的候选"
                 notes.append(f"「{name}」{hint}")
                 for col in cols:
                     text = str(patched.get(col) or "")
