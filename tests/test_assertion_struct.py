@@ -60,6 +60,19 @@ def test_tab_switch_rejects_page_jump():
     assert st.structured("切换至详情页面")[1] == "todo"
 
 
+def test_tab_enter_state_phrase_asserts_aria_selected():
+    """「进入X页签」状态陈述 = 和「切换至X」同一件事（2026-11-15 缺陷校准实证）。
+
+    夹具预期「进入退款记录页签」曾落字面断言，断的文本页面根本没有 →
+    干净站基线恒红一条，还把 tabpanel 缺陷盖成漏检。
+    """
+    for e in ("进入退款记录页签", "页面跳转至「退款记录页签」"):
+        code, kind, _ = st.structured(e)
+        assert kind == "det" and 'aria-selected' in code, e
+    # 反例：进入**页面**是导航不是页签状态，不许被吃掉
+    assert st._tab_switch("进入退款记录页面", "", "") is None
+
+
 # ---------------------------------------------------------------- 字段空值
 def test_field_empty_uses_control_value():
     code, kind, _ = st.structured("「车牌号」输入框为空")

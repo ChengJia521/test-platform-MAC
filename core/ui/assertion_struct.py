@@ -36,6 +36,13 @@ _CLOSE = re.compile(r"(?:窗口|弹窗|对话框|提示框|浮层|面板)\s*(?:�
 _KEEP_OPEN = re.compile(r"(?:窗口|弹窗|对话框)\s*(?:保持打开|不关闭|仍打开)")
 _TAB = re.compile(r"(?:页签|标签页|tab|Tab)?\s*切换(?:至|到)\s*[「『\"]?"
                   r"([^」』\"，。；]{2,16})[」』\"]?")
+# 「进入X页签」状态陈述：2026-11-15 缺陷校准实测——夹具预期就这么写，落字面
+# 断言后断的是页面上不存在的文本「退款记录页签」（tab 名只是「退款记录」），
+# 基线 1 条恒红。名字在「页签」之前、动词在最前，与 _TAB 是同一件事两种语序。
+# 「跳转至」也在：预期复述层（expect_repair E2）会把「进入X页签」改写成
+# 「页面跳转至「X页签」」，引号把结构后缀一起裹了进去——两种写法都得认。
+_TAB_ENTER = re.compile(r"(?:进入|位于|停留在|跳转至|跳转到)\s*[「『\"]?"
+                        r"([^」』\"，。；]{2,16}?)[」』\"]?\s*(?:页签|标签页|tab|Tab)")
 # 字段为空：`「X」为空` / `「X」输入框为空` / `「X」内容显示为空` 都是同一件事。
 # 「显示/展示」是 2026-11-03 补的：真机「「查询时段」内容显示为空」因为多一个
 # 「显示」被漏判成字面量句 → 落「「为空」页面查无此词」，其实它是控件取值断言。
@@ -110,7 +117,7 @@ def _dialog_close(src: str, module: str, step: str):
 
 def _tab_switch(src: str, module: str, step: str):
     """「页签切换至航线网络」/「「X」标签为选中态」→ 该 tab 的 aria-selected 为 true。"""
-    m = _TAB.search(src) or _TAB_ON.search(src)
+    m = _TAB.search(src) or _TAB_ON.search(src) or _TAB_ENTER.search(src)
     if not m:
         return None
     name = _clean(m.group(1))
