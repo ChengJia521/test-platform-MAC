@@ -368,6 +368,11 @@ value="{esc(project)}" title="沿用第 1 步填写的项目名"></label>
 <span class="hint">沿用上传时填写的名称，要改请回第 1 步重传</span></div>
 <div class="bar"><label>补充约束：<input type="text" name="extra" size="60"
 placeholder="选填：不测的范围、特殊环境、已知缺陷等"></label></div>
+<div class="bar"><label><input type="checkbox" name="with_deps" value="1">
+带出被引章节</label>
+<label>背景章节号：<input type="text" name="background" size="30"
+placeholder="选填：只作上下文、不为其生成用例的章节号，逗号分隔"></label>
+<span class="hint">勾选章节为测试重点；被引章节与此处章节只作背景，不为其生成用例</span></div>
 <div class="bar"><span class="hint">其他生成方式：</span>
 {bug_views.bugs_entry_html(project)}
 <button class="btn sm gray" type="button" disabled title="即将支持">存量回归/冒烟 · 即将支持</button>
@@ -628,6 +633,8 @@ from core.generator.chapter_scope import (  # noqa: E402
 )
 from core.generator.chapter_scope import (  # noqa: E402
     build_requirement as _build_requirement,
+    compose as _compose,
+    normalize_keys as _normalize_keys,
 )
 
 
@@ -666,7 +673,15 @@ def view_cases_run(form):
     keys = [k for k in picked if k in a_ch]
     if not keys and a_ch:
         keys = list(a_ch)[:1]        # 一个都没勾时默认第一章，与旧行为一致
-    requirement = _build_requirement(keys, a_ch, extra, b_text)
+    if (b_text or "").strip():
+        # A+B：章节作背景、变更作重点，沿用历史拼法，不改重点角色
+        requirement = _build_requirement(keys, a_ch, extra, b_text)
+    else:
+        # 纯按章节：接 compose，让「被引用章节 / 手动背景章节」只作上下文
+        bg = _normalize_keys(form.getfirst("background") or "", a_ch)
+        with_deps = bool((form.getfirst("with_deps") or "").strip())
+        requirement = _compose(keys, a_ch, extra, "",
+                               background=bg, with_deps=with_deps)
     if not requirement:              # 防御：空需求绝不丢给 Agent 烧 token
         return page("无法生成", "/cases", f"""
 <h1>无法生成</h1><div class="card">

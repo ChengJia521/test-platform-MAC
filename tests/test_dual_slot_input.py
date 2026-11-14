@@ -234,3 +234,52 @@ def test_pick_diff_auto_detects_and_ignores_plain_text():
     # 显式字段不是 diff 时退回自动识别，绝不把普通文本当 diff
     assert app._pick_diff(_F({"diff": "普通文本"}), diff) == diff.strip()
     assert app._pick_diff(_F({"diff": "普通文本"}), "也是普通文本") == ""
+
+
+# ===================== 6. web 章节模式接 compose =====================
+def test_run_chapter_mode_default_unchanged(tmp_root, monkeypatch):
+    """不勾开关、不填背景：compose 无背景退化为历史拼法，逐字不变。"""
+    _put_baseline(A, "默认")
+    captured = {}
+    monkeypatch.setattr(app.case_jobs, "create",
+        lambda p, k, req, keys=None, **kw: captured.update(req=req) or "jTEST")
+    app.view_cases_run(_F({"project": "默认", "kind": "ui"},
+                          lists={"chapter": ["1.1"]}))
+    assert captured["req"] == app._build_requirement(["1.1"], A, "")
+    assert app.BASELINE_LABEL not in captured["req"]
+
+
+def test_run_chapter_mode_manual_background(tmp_root, monkeypatch):
+    """纯按章节生成：手动背景章节只作上下文，不抢勾选章节的重点。"""
+    _put_baseline(A, "跨章")
+    captured = {}
+    monkeypatch.setattr(app.case_jobs, "create",
+        lambda p, k, req, keys=None, **kw: captured.update(
+            req=req, keys=list(keys or [])) or "jTEST")
+    app.view_cases_run(_F({"project": "跨章", "kind": "ui", "background": "1.3"},
+                          lists={"chapter": ["1.1"]}))
+    r = captured["req"]
+    assert captured["keys"] == ["1.1"]                    # 只有重点章节进 keys
+    assert app.BASELINE_LABEL in r and app.CHANGE_LABEL in r
+    base = r[r.index(app.BASELINE_LABEL):r.index(app.CHANGE_LABEL)]
+    assert "【1.3" in base and "导出正文" in base         # 背景章节在背景段
+    focus = r[r.index(app.CHANGE_LABEL):]
+    assert "【1.1" in focus and "登录正文" in focus       # 勾选章节是重点
+    assert "导出正文" not in focus                       # 不为背景章节生成用例
+
+
+def test_run_chapter_mode_with_deps_brings_referenced(tmp_root, monkeypatch):
+    """勾「带出被引章节」：正文里引用到的章节号自动进背景。"""
+    ch = {"2.1": {"title": "重点", "text": "规则见 2.2 的字段说明"},
+          "2.2": {"title": "字段", "text": "字段说明正文"}}
+    _put_baseline(ch, "依赖")
+    captured = {}
+    monkeypatch.setattr(app.case_jobs, "create",
+        lambda p, k, req, keys=None, **kw: captured.update(req=req) or "jTEST")
+    app.view_cases_run(_F({"project": "依赖", "kind": "ui", "with_deps": "1"},
+                          lists={"chapter": ["2.1"]}))
+    r = captured["req"]
+    assert app.BASELINE_LABEL in r
+    base = r[r.index(app.BASELINE_LABEL):r.index(app.CHANGE_LABEL)]
+    assert "【2.2" in base and "字段说明正文" in base    # 被引章节作背景
+    assert "【2.1" in r[r.index(app.CHANGE_LABEL):]      # 勾选章节是重点
