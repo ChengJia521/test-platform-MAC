@@ -122,7 +122,11 @@ def rewrite_echo(steps: str, expected: str) -> str:
                        f"的取值为「{bare.group(2)}」")
             continue
         nav = _ECHO_NAV.match(body)
-        if nav and not re.search(r"[「」【】]", nav.group(1)):
+        # 「X页签」不裹引号：裹了会把结构后缀喂进字面断言分支，断的文本页面
+        # 根本没有（2026-11-15 缺陷校准基线恒红实证）。原句留给翻译层的
+        # 「进入X页签 → 断 aria-selected」结构规则处理。
+        if nav and not re.search(r"[「」【】]", nav.group(1)) \
+                and not re.search(r"(?:页签|标签页|[Tt]ab)$", nav.group(1)):
             out.append(f"{pre}页面跳转至「{nav.group(1).strip()}」")
         else:
             out.append(e)
