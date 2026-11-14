@@ -46,10 +46,15 @@ def targets(project: str, hints, limit: int = MAX_PATHS) -> list[str]:
     return out[:limit]
 
 
-def walk(page, paths, limit: int = MAX_PATHS) -> list[str]:
+def walk(page, paths, limit: int = MAX_PATHS, take=None) -> list[str]:
     """逐条路径点进去，返回真正到达的页面路径（去重、保序）。
 
     单条路径点不动只跳过：目标页采不到是「少一份快照」，把整轮侦察拖垮才是事故。
+
+    `take(path)` 在**每次点进成功后立刻**回调：调用方要当场扫这一页，否则等
+    walk 全跑完页面已停在最后一条路径上，前面的页采出来全是最后一页的内容
+    （2026-11-15 实测：`/system/dept` 快照存的是社会主体页的 44 个元素——
+    名字对、内容错，比采不到更难发现）。
     """
     got: list[str] = []
     ns = None
@@ -70,4 +75,6 @@ def walk(page, paths, limit: int = MAX_PATHS) -> list[str]:
             continue
         if path and path not in got:
             got.append(path)
+            if take is not None:
+                take(path)
     return got

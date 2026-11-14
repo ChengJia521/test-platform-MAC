@@ -41,35 +41,58 @@ def test_walk_skips_unreachable_path(monkeypatch):
 
 
 class _FakePage:
-    url = "http://x/index"
+    def __init__(self):
+        self.url = "http://x/index"
 
     def goto(self, url, **kw):
         self.url = url
 
 
 def _patch(monkeypatch, visited, prd_hits):
+    """visited 记 (路径, 扫描时页面停在哪)——两列都要对，只对路径对不上内容的坑。"""
+    page = _FakePage()
     monkeypatch.setattr(R, "_targets", lambda landing, paths: ["/index"])
-    monkeypatch.setattr(R.rc, "path_of", lambda u: "/index")
+    monkeypatch.setattr(R.rc, "path_of", lambda u: u.replace("http://x", "") or "/index")
     monkeypatch.setattr(R.rc, "abs_url", lambda base, p: "http://x" + p)
 
     def fake_scan(page, project, path, url):
-        visited.append(path)
+        visited.append((path, page.url))
         return {"path": path, "menus": [], "count": 0}
+
+    def fake_walk(page, paths, limit=None, take=None):
+        # 与真实 walk 同语义：点进去 → 页面停在目标页 → 当场回调
+        got = []
+        for hit in list(prd_hits):
+            page.url = "http://x" + hit
+            got.append(hit)
+            if take is not None:
+                take(hit)
+        return got
 
     monkeypatch.setattr(R, "_scan_path", fake_scan)
     monkeypatch.setattr(recon_path, "targets", lambda p, h: ["甲 > 乙"])
-    monkeypatch.setattr(recon_path, "walk", lambda page, paths: list(prd_hits))
+    monkeypatch.setattr(recon_path, "walk", fake_walk)
+    return page
 
 
 def test_walk_site_scans_prd_targets_once(monkeypatch):
     visited = []
-    _patch(monkeypatch, visited, ["/target"])
-    R._walk_site(_FakePage(), "p", "http://x", None, True, ["乙"])
-    assert visited == ["/index", "/target"], visited
+    page = _patch(monkeypatch, visited, ["/target"])
+    R._walk_site(page, "p", "http://x", None, True, ["乙"])
+    assert [v[0] for v in visited] == ["/index", "/target"], visited
+
+
+def test_each_target_is_scanned_while_still_on_that_page(monkeypatch):
+    """回归：walk 跑完再扫，前面几页全采成最后一页（名字对、内容错）。"""
+    visited = []
+    page = _patch(monkeypatch, visited, ["/a", "/b"])
+    R._walk_site(page, "p", "http://x", None, True, ["乙"])
+    assert visited == [("/index", "http://x/index"),
+                       ("/a", "http://x/a"), ("/b", "http://x/b")], visited
 
 
 def test_walk_site_no_hits_unchanged(monkeypatch):
     visited = []
-    _patch(monkeypatch, visited, [])
-    R._walk_site(_FakePage(), "p", "http://x", None, True, ["乙"])
-    assert visited == ["/index"], visited
+    page = _patch(monkeypatch, visited, [])
+    R._walk_site(page, "p", "http://x", None, True, ["乙"])
+    assert [v[0] for v in visited] == ["/index"], visited

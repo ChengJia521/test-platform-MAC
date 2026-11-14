@@ -163,6 +163,27 @@ def _rules_of(project: str, path: str) -> list[dict]:
         return []
 
 
+def _aliases(item: dict) -> list[str]:
+    """这一页在界面上叫什么：侦察表里 href 指回本页的菜单名（含自指）。
+
+    名字与路径的对应关系是**页面自己写的**，不靠任何项目词表：菜单项
+    `{name: 社会主体管理, href: /system/socialSubject}` 直接把两者绑在一起。
+    模型问的是「社会主体管理」，用户从 PRD 抄的也是这个名字，路径只是实现细节。
+    """
+    from core.ui.recon_entries import href_path
+
+    path = str((item.get("meta") or {}).get("page") or item.get("page") or "")
+    out: list[str] = []
+    for name, entry in (item.get("table") or {}).items():
+        href = str(entry.get("href") or "") if isinstance(entry, dict) else ""
+        if not href or href_path(href).rstrip("/") != path.rstrip("/"):
+            continue
+        label = str(name).split("@")[0].strip()   # 「个人中心@面板」只取菜单名
+        if label and label not in out:
+            out.append(label)
+    return out
+
+
 def _page_rows(project: str) -> list[dict]:
     """本项目所有**有表单字段**的已侦察页面。"""
     out: list[dict] = []
@@ -174,6 +195,7 @@ def _page_rows(project: str) -> list[dict]:
         _merge(fields, _rules_of(str(project or ""), str(item.get("page") or "")))
         out.append({
             "page": str(item.get("page") or ""),
+            "names": _aliases(item),
             "fields": fields,
             "contexts": [str(g.get("label") or "") for g in (meta.get("groups") or [])
                          if isinstance(g, dict) and g.get("label")],
@@ -191,11 +213,18 @@ def _match(pages: list[dict], page: str) -> list[tuple[dict, set[str] | None]]:
     （含不带上下文的公共字段），否则模型会把别的 tab 的字段写进当前用例。
     """
     want = str(page or "").strip().lower()
-    out: list[tuple[dict, set[str] | None]] = []
+    if not want:
+        return [(p, None) for p in pages]
+    out: list[tuple[dict, set[str] | None]] = [
+        (p, None) for p in pages if want in p["page"].lower()]
+    if out:                                      # 路径直接命中就不再往下猜
+        return out
+    # 中文页名/菜单名命中整页：模型和 PRD 用的都是这个名字，路径是侦察的内部表示。
+    out = [(p, None) for p in pages
+           if any(want in str(n).lower() for n in p.get("names") or ())]
+    if out:
+        return out
     for p in pages:
-        if not want or want in p["page"].lower():
-            out.append((p, None))
-            continue
         exact = {c for c in p["contexts"] if c.lower() == want}
         if exact:
             out.append((p, exact))

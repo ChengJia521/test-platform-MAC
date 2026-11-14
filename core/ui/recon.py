@@ -294,11 +294,15 @@ def _walk_site(page, project: str, url: str, paths, follow_menus: bool,
         out.append(res)
         if prd_paths and not prd_done:
             prd_done = True
-            for hit in recon_path.walk(page, prd_paths):
+
+            def _take(hit):
+                # 当场扫：walk 继续往下点，页面会挪走，事后再扫就是别人的内容
                 if hit in seen or len(out) >= MAX_PAGES:
-                    continue
+                    return
                 seen.add(hit)
                 out.append(_scan_path(page, project, hit, url))
+
+            recon_path.walk(page, prd_paths, take=_take)
         if not follow_menus or menus_used >= MAX_MENU or res.get("error"):
             continue
         for menu in _hint_first(res.get("menus") or [], hints):

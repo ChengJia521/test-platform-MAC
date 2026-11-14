@@ -98,6 +98,28 @@ def test_page_and_context_matching(maproot):
     assert pf.summary("甲项目", "查无此页")["ok"] is False
 
 
+def test_page_matched_by_menu_name(maproot):
+    """模型/PRD 说的是菜单名，映射表存的是 URL 路径——两者靠菜单项自身的 href 对应。
+
+    2026-11-15 实测：`page_fields(项目, "社会主体管理")` 返回 ok=false 可用页面
+    只有路径，模型于是拿不到任何字段，把整页规格全标【待确认】。
+    """
+    sm.save_page("丙项目", "/system/subject", {
+        "主体名称": {"role": "textbox", "name": "主体名称", "label": "主体名称",
+                 "count": 1},
+        # 菜单项自己指回本页：名字与路径的对应关系是页面写的，不是词表
+        "社会主体管理": {"role": "menuitem", "name": "社会主体管理",
+                   "href": "/system/subject", "count": 1},
+        "别的菜单": {"role": "menuitem", "name": "别的菜单",
+                 "href": "/system/other", "count": 1}}, url="http://x/system/subject")
+    by_menu = pf.summary("丙项目", "社会主体管理")
+    assert by_menu["ok"] and by_menu["pages"] == ["/system/subject"]
+    assert "主体名称" in by_menu["text"]
+    assert pf.summary("丙项目", "/system/subject")["count"] == 1   # 老口径不变
+    # 别的页面地址不得被「名字像」拉进来
+    assert pf.summary("丙项目", "别的菜单")["ok"] is False
+
+
 def test_context_exact_match_wins_over_substring(maproot):
     """「查询面板」不能把「开启批量查询面板」也拉进来。"""
     sm.save_page("甲项目", "/demo2", {
