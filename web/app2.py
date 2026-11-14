@@ -2873,21 +2873,21 @@ def _finalize_run(run: dict, script: str, env: dict, rc: int, out: str,
 
 
 def _ui_post_analysis(run: dict) -> None:
-    """UI 跑完自动落三份分析文件（归因/缺陷草稿/进度报告）。
+    """UI 跑批收尾：落三份产物（失败分析/缺陷草稿/进度简报），只读不写结论。
 
-    V3.2 配套能力：判完自动沉淀，不再靠手动跑 diagnose_failures.py。
-    只追加文件、不改 result.json 的计数口径；异常静默（增益不是依赖）。
+    静默失败：这是增益不是依赖，绝不让分析把执行结论搞坏。非 UI run 直接跳过。
     """
-    if str(run.get("kind") or "ui") != "ui":
-        return
     try:
         from core.ui import run_report
-        made = run_report.post_analysis(str(run.get("dir") or ""),
-                                        str(run.get("project") or ""))
-        if made:
-            print("[run-report] 已生成：%s" % "、".join(made.values()))
+        if str(run.get("kind") or "") != "ui":
+            return
+        run_dir = str(run.get("dir") or "")
+        if not run_dir:
+            return
+        project = str(run.get("project") or "")
+        run_report.post_analysis(run_dir, project)
     except Exception as e:  # noqa: BLE001
-        print(f"[run-report] 分析跳过：{type(e).__name__}: {e}")
+        print(f"[ui-post-analysis] 跳过：{type(e).__name__}: {e}")
 
 
 def _kb_writeback(run: dict) -> None:

@@ -68,12 +68,11 @@ def _fail_levels(run_dir: str, extra_dirs=None) -> dict:
                               recursive=True):
             try:
                 data = json.load(open(path, encoding="utf-8"))
-            except Exception:                          # noqa: BLE001
+            except Exception:                      # noqa: BLE001
                 continue
             key = str(data.get("target") or "")
             if key and key not in out:
-                out[key] = {"file": os.path.relpath(path, run_dir)
-                            if path.startswith(run_dir) else os.path.basename(path),
+                out[key] = {"file": os.path.relpath(path, run_dir),
                             "levels": data.get("levels") or [],
                             "screenshot": data.get("screenshot") or ""}
     return out
@@ -143,7 +142,7 @@ def diagnose_failures(run_dir: str, project: str = "", extra_dirs=None) -> dict:
 
     project 用于加载该项目的失败归因词表（config/vocab_failure.json，如自定义
     下拉字段名/上传入口词）；为空 = 纯通用判定。
-    extra_dirs：额外扫描的产物目录（脚本目录等），见 _fail_levels。
+    extra_dirs：旁路目录（脚本目录等），见 _fail_levels。
     """
     if not os.path.isdir(run_dir):
         return {"total": 0, "by_cat": {}, "items": []}
@@ -205,7 +204,7 @@ def export_drafts(run_dir: str, out_dir: str = "", project: str = "") -> str:
                   "- 现象：%s" % (it["why"] or "—"),
                   "- 修复建议：%s" % (it["fix"] or "待人工分析")]
         if it.get("locator_levels"):
-            lines.append("- 定位层级记录：%s" % "；".join(it["locator_levels"]))
+            lines.append("- 定位层级轨迹：%s" % "；".join(it["locator_levels"]))
         if it.get("screenshot"):
             lines.append("- 截图：%s" % it["screenshot"])
         lines.append("")
