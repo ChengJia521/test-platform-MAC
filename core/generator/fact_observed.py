@@ -112,7 +112,12 @@ def verify(cases: list[dict], project: str = "",
             continue
         blob = " ".join(str(case.get(c) or "") for c in cols)
         names = [n.strip() for n in _QUOTED.findall(blob)]
-        names = [n for n in names if n.endswith(suffixes)]
+        # 只核「」引用，**不在标题/正文里做裸词分词**（2026-11-14 三次试错后定）：
+        # 中文无词边界，任何「整串以构件后缀结尾」的判据都会把动词短语当名字
+        # （「查询主体列表」→ 被当成名字，正则切分版还切出过「体列表」碎片）。
+        # 「」是作者主动标注的命名，零误判。漏掉的裸词不靠核对层猜——那是生成期
+        # 该规范的事（模型写名字时加「」），猜错的代价是把好句子改坏。
+        names = [n for n in dict.fromkeys(names) if n.endswith(suffixes)]
         if not names:
             stats["skipped"] += 1
             out.append(case)
