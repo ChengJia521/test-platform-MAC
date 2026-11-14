@@ -108,7 +108,7 @@ def test_summary_line_shape():
     res = audit8.audit([], "需求")
     line = audit8.summary_line(res)
     assert line.startswith("结论：")
-    assert "/16" in line
+    assert "/20" in line
 
 
 def test_degenerate_only_flags_flat_sentences():
@@ -292,3 +292,30 @@ def test_rewrite_echo_keeps_real_assertions():
     c = {"用例标题": "【正向】a", "测试步骤": "1、在【备注】输入框中输入「abc」",
          "预期结果": "1、结果区显示 3 行，分页总数为 3"}
     assert "结果区显示 3 行" in repair_case(c)["预期结果"]
+
+def test_dim_I_flags_write_case_without_cleanup():
+    """I 清理完备：写型用例没交代残留数据怎么办要扣分（外部评审清单补的维度）。"""
+    ok = [{"用例编号": "X-1", "用例标题": "【异常】新增为空被拦截",
+           "测试步骤": "1、点击【新增】\n2、点击【保存】",
+           "前置条件": "1. 数据起始状态：本用例所需数据由测试步骤现场构造",
+           "预期结果": "1、出现必填提示", "备注": ""}]
+    bad = [{"用例编号": "X-2", "用例标题": "【正向】新增成功",
+            "测试步骤": "1、点击【新增】\n2、输入名称\n3、点击【保存】",
+            "前置条件": "1. 已登录", "预期结果": "1、保存成功", "备注": ""}]
+    assert audit8_dims.run_dim("I", ok)[0] == 2
+    sc, ev = audit8_dims.run_dim("I", bad)
+    assert sc < 2 and "清理" in "；".join(ev)
+
+
+def test_dim_J_flags_positive_heavy_batch():
+    """J 类型配比：全是【正向】的大批量要亮红灯（E 查「齐不齐」查不出这个）。"""
+    cases = [{"用例编号": f"X-{i}", "用例标题": "【正向】查询列表 %d" % i,
+              "测试步骤": "1、点击【查询】", "预期结果": "1、列表展示",
+              "前置条件": "", "备注": ""} for i in range(12)]
+    sc, ev = audit8_dims.run_dim("J", cases)
+    assert sc <= 1 and ("边界" in "；".join(ev))
+    mixed = cases[:8] + [
+        {"用例编号": "Y-%d" % i, "用例标题": "【边界】超长 %d" % i,
+         "测试步骤": "1、输入超长值", "预期结果": "1、被拦截",
+         "前置条件": "", "备注": ""} for i in range(4)]
+    assert audit8_dims.run_dim("J", mixed)[0] == 2

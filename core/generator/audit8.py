@@ -19,9 +19,12 @@
 
 ## 三档判定
 
-    15-16 且无 0 分项     → pass（可交付）
-    12-14 或 1 个 0 分项   → conditional（有条件交付，必须给必改项）
-    <=11 或 >=2 个 0 分项  → reject（打回重做）
+    19-20 且无 0 分项     → pass（可交付）
+    15-18 或 1 个 0 分项   → conditional（有条件交付，必须给必改项）
+    <=14 或 >=2 个 0 分项  → reject（打回重做）
+    （2026-11-15 由 8 维 16 分升 10 维 20 分：+I 清理完备、J 类型配比——
+      外部评审清单与缺陷校准指向的两个结构性盲区；分档为旧口径 ×1.25 平移，
+      同一批用例的**结论档**与历史可比，分数不可。）
     strict=True：任一 0 分项即 reject
 """
 
@@ -40,6 +43,8 @@ DIMMETA = {
     "F": "编号与命名",
     "G": "独立性",
     "H": "缺陷可捕获性",
+    "I": "清理完备",
+    "J": "类型配比",
 }
 VERDICT_ZH = {"pass": "可交付", "conditional": "有条件交付", "reject": "打回重做"}
 
@@ -81,9 +86,9 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
     zero = [s["dim"] for s in scores if s["score"] == 0]
     if strict and zero:
         verdict = "reject"
-    elif total >= 15 and not zero:
+    elif total >= 19 and not zero:
         verdict = "pass"
-    elif total <= 11 or len(zero) >= 2:
+    elif total <= 14 or len(zero) >= 2:
         verdict = "reject"
     else:
         verdict = "conditional"
@@ -98,4 +103,4 @@ def summary_line(res: dict) -> str:
     v = str(res.get("verdict") or "reject")
     z = res.get("zero_items") or []
     tail = ("｜" + "、".join(f"{d} {DIMMETA.get(d, d)}" for d in z)) if z else "｜无 0 分项"
-    return f"结论：{VERDICT_ZH.get(v, v)}｜{res.get('score', 0)}/16{tail}"
+    return f"结论：{VERDICT_ZH.get(v, v)}｜{res.get('score', 0)}/20{tail}"

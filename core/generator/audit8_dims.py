@@ -93,7 +93,12 @@ def _a(cases, requirement: str, project: str):
         known = "".join(page_texts.known_texts(project) or [])
     except Exception:  # noqa: BLE001  没探针数据就只按原文核
         known = ""
+    # 数据值 vs 断言文案分家（2026-11-15 缺陷校准 6 轮实证）：预期里的引号
+    # 值若是**本用例自己前置/步骤里构造的数据**（「输入框取值为「上海冷链测试
+    # 企业」」），它回显什么由执行人自己造，编不编造都不算缺陷出处问题；
+    # 只有「页面对**外部来源**说了什么话」才要求出处。放行按形态判，不配词表。
     for c in cases:
+        own = str(c.get("前置条件") or "") + str(c.get("测试步骤") or "")
         for q in re.findall(r"「([^」]{2,})」", str(c.get("预期结果") or "")):
             qb = _bare(q)      # 字段名 + 括注补充（全半角括号混用）算同一个名字
             if (q in requirement or q in known or _PURE_VALUE.match(q)
@@ -101,6 +106,8 @@ def _a(cases, requirement: str, project: str):
                 continue
             if _DATA_LIKE.match(q):
                 continue                    # 标识符类测试数据，不是断言文案
+            if q in own:
+                continue                    # 本用例自备的数据值（回显断言）
             if not re.search(r"[\u4e00-\u9fa5]", q):
                 continue                    # 非中文片段多半是输入值/字段名
             bad += 1
@@ -217,7 +224,57 @@ def _g(cases):
     return 2, ["无跨用例顺序依赖"]
 
 
-DIMS = {"A": _a, "C": _c, "D": _d, "E": _e, "F": _f, "G": _g}
+# ── I 清理完备（外部清单：有副作用的用例必须含清理/数据自备说明）─────────
+# 写型动作（新增/导入/提交…）会留残留数据，执行人复跑同一批就被污染——
+# 「可直接拿来测试用」缺的就是这一句。判据只认动作形态，不认业务对象。
+_WRITE_ACT = re.compile(r"新增|导入|提交|上传|创建|保存|发布|绑定")
+_CLEANUP = re.compile(r"清理|还原|恢复|删除|撤回|注销|自备|造数据|现场构造|"
+                      r"不影响其他|回滚|撤销")
+
+
+def _i(cases):
+    """I 清理完备：写型用例的备注/前置要交代残留数据怎么办（清理或自备）。"""
+    bad, ev = 0, []
+    for c in cases:
+        text = "%s %s" % (c.get("测试步骤") or "", c.get("前置条件") or "")
+        if not _WRITE_ACT.search(text):
+            continue
+        cover = "%s %s" % (c.get("备注") or "", c.get("前置条件") or "")
+        if _CLEANUP.search(cover):
+            continue
+        bad += 1
+        if len(ev) < 5:
+            ev.append(f"{cid(c)}：写型用例没交代残留数据怎么清理/是否自备")
+    if not bad:
+        return 2, ["写型用例都有清理或数据自备说明"]
+    return _grade(bad / max(len(cases), 1)), ev
+
+
+# ── J 类型配比（外部清单：正向远多于边界/异常 = 覆盖结构风险信号）────────
+# E 判「每个模块三类齐不齐」，整模块缺某一类才算；这批全齐但**比例**严重
+# 偏正向（边界/异常是缺陷高发区）时 E 照样满分——J 补的就是这层。
+def _j(cases):
+    """J 类型配比：【正向】占比 >70% 且边界+异常合计 <3 成 → 预警降分。"""
+    n = {"正向": 0, "异常": 0, "边界": 0}
+    for c in cases:
+        m = _PREFIX.match(str(c.get("用例标题") or ""))
+        if m:
+            n[m.group(1)] += 1
+    tot = sum(n.values())
+    if not tot:
+        return 2, ["（无三类前缀可判，不扣分）"]
+    pos = n["正向"] / tot
+    neg = (n["异常"] + n["边界"]) / tot
+    if pos > 0.70 and neg < 0.30:
+        return 1, [f"正向 {n['正向']}/{tot}（{pos:.0%}），边界+异常仅 "
+                   f"{n['异常'] + n['边界']} 条——边界/异常是缺陷高发区，配比失衡"]
+    if n["边界"] == 0 and tot >= 10:
+        return 0, [f"{tot} 条里边界为 0，长度/阈值类约束大概率没测到边缘"]
+    return 2, [f"三类配比正常（正 {n['正向']} / 异 {n['异常']} / 边 {n['边界']}）"]
+
+
+DIMS = {"A": _a, "C": _c, "D": _d, "E": _e, "F": _f, "G": _g,
+        "I": _i, "J": _j}
 
 
 def run_dim(dim: str, cases: list[dict], requirement: str = "",
