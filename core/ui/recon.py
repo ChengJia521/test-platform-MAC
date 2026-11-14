@@ -26,6 +26,7 @@ import time
 
 from core.ui import recon_collect as rc
 from core.ui import recon_entries as entries_mod
+from core.ui import recon_path
 from core.ui import recon_scan as scan
 from core.ui import selectors
 # 登录命名空间 / 环境档案在 recon_env（_login_ns 供脚本与 recon_fill 复用，此处再导出）；
@@ -270,6 +271,11 @@ def _walk_site(page, project: str, url: str, paths, follow_menus: bool,
     out: list[dict] = []
     menus_used = 0
     seen: set[str] = set()
+    # 定向补采（2026-11-14）：需求原文写了菜单路径的，直接按路径点进去——
+    # 侧边栏没有指向目标页的链接时（冷链「社会主体管理」实测 count=0），
+    # 等 DOM 发现永远等不到。命中不了就返回空，行为与本改动前一致。
+    prd_paths = recon_path.targets(project, hints) if hints else []
+    prd_done = False
     while queue and len(out) < MAX_PAGES:
         path = queue.pop(0)
         if path in seen:
@@ -286,6 +292,13 @@ def _walk_site(page, project: str, url: str, paths, follow_menus: bool,
                 continue
         res = _scan_path(page, project, path, url)
         out.append(res)
+        if prd_paths and not prd_done:
+            prd_done = True
+            for hit in recon_path.walk(page, prd_paths):
+                if hit in seen or len(out) >= MAX_PAGES:
+                    continue
+                seen.add(hit)
+                out.append(_scan_path(page, project, hit, url))
         if not follow_menus or menus_used >= MAX_MENU or res.get("error"):
             continue
         for menu in _hint_first(res.get("menus") or [], hints):

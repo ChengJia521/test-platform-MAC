@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 from core import project_config
 
@@ -67,6 +68,45 @@ def page_for(project: str, module: str) -> str:
     if not isinstance(exact, dict):
         return ""
     return str(exact.get(key) or "").strip()
+
+
+_PATH_SEP = re.compile(r"\s*(?:→|›|>|＞)\s*")
+_QUOTED = re.compile(r"[\"“「]([^\"”」\n]{2,80})[\"”」]")
+_MENU_WORD = re.compile(r"菜单|入口")
+NEAR = 12               # 引号串前后多少字内出现「菜单/入口」才算入口声明
+
+
+def paths(project: str) -> list[str]:
+    """需求原文写明的**多级菜单路径**，形如 `A > B > C`，按出现顺序去重。
+
+    为什么要单独抽（2026-11-14）：侦察等 DOM 发现入口，可登录落点页的侧边栏
+    可能根本没有指向目标页的链接（实测 `社会主体` available count=0），
+    只能按原文写的层级自己点进去。原文这一句是
+    `触发方式（入口）：内网"平台运营管理 → 用户与权限管理 → 社会主体管理"菜单`。
+
+    判据只认结构：引号串里含层级分隔符、每段 2~20 字、引号附近有「菜单/入口」。
+    不认任何业务词，没写路径的项目返回空（行为与改造前逐字一致）。
+    """
+    try:
+        from core.generator import chapter_scope
+        chapters = chapter_scope.load_chapters(project)
+    except Exception:                    # noqa: BLE001  需求缺失不拦调用方
+        return []
+    out: list[str] = []
+    for ch in (chapters or {}).values():
+        text = str((ch or {}).get("text") or "")
+        for m in _QUOTED.finditer(text):
+            segs = [x.strip() for x in _PATH_SEP.split(m.group(1)) if x.strip()]
+            if len(segs) < 2 or any(not (2 <= len(s) <= 20) for s in segs):
+                continue
+            near = (text[max(0, m.start() - NEAR):m.start()]
+                    + text[m.end():m.end() + NEAR])
+            if not _MENU_WORD.search(near):
+                continue
+            path = " > ".join(segs)
+            if path not in out:
+                out.append(path)
+    return out
 
 
 def save(project: str, mapping: dict, source: str = "") -> int:
