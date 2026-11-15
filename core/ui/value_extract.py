@@ -74,10 +74,20 @@ def _is_cjk(s: str) -> bool:
 _ACTION_VERBS = ("点击", "输入", "填写", "填入", "选择", "勾选")
 _VERIFY_WORDS = ("查看", "检查", "验证", "确认", "观察")
 
+# 字段名/按钮名常带注解：「统一信用代码（待确认：实测口径）」。注解是**给人看的
+# 说明**，不是名字的一部分——判噪前先摘掉，否则注解里的「确认」「验证」会把整个
+# 字段名判成噪音（2026-11-15 实测：该字段两步全落 TODO）。
+_ANNOT_RE = re.compile(r"[（(【\[][^）)】\]]{0,30}[）)】\]]")
+
+
+def strip_note(txt: str) -> str:
+    """去掉名字里的括号注解：「A（待确认：×）」→「A」；只摘注解，不动别的字。"""
+    return _ANNOT_RE.sub("", str(txt or "")).strip()
+
 
 def is_noisy(txt: str) -> bool:
-    """字段名/值里是否混入了其他动作词。"""
-    t = str(txt or "")
+    """字段名/值里是否混入了其他动作词（括号注解先摘掉再判）。"""
+    t = strip_note(txt)
     return (any(w in t for w in _ACTION_VERBS)
             or any(w in t for w in _VERIFY_WORDS))
 

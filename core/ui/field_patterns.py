@@ -29,7 +29,7 @@ from core.ui.field_patterns_select import (  # noqa: F401  选择分支组（门
     select_by as _select_by,
     select_tail as _select_tail,
 )
-from core.ui.value_extract import clean_value, is_empty_step, is_noisy
+from core.ui.value_extract import clean_value, is_empty_step, is_noisy, strip_note
 
 __all__ = ["translate_field"]
 
@@ -139,13 +139,13 @@ def _fill_verb(s: str):
 
 
 def _fill(s: str):
-    """输入：字段名在「输入/填写/填入」之前，2~12 字。
+    """输入：字段名在「输入/填写/填入」之前，2~20 字（含「（待确认：…）」注解）。
 
     `(?!框|为|中)` 挡住「…输入框为空」——否则「输入」会命中「输入框」里的
     输入、把「框为空」当值。字段名必须是中文，除非它本来就被引号括起来。
     """
     m = re.search(
-        r"在?\s*[「'\"\[]?([^」「'\"\[\]，。；、]{2,12}?)[」'\"\]]?\s*"
+        r"在?\s*[「'\"\[]?([^」「'\"\[\]，。；、]{2,20}?)[」'\"\]]?\s*"
         r"(?:输入框|框|字段)?\s*(?:中)?\s*(?:输入|填写|填入)\s*(?!框|为|中)"
         r"[「'\"\[]?([^」『』'\"“”‘’]+)[」'\"\]]?", s)
     if not m:
@@ -156,7 +156,10 @@ def _fill(s: str):
     # split_field 当成「字段名+值」切掉前 6 字，填进去的值与用例原文不符）。
     val_quoted = re.search(r"[「'\"\[]\s*$", s[:m.start(2)]) is not None
     if val_quoted:
-        label, val = m.group(1).strip(), m.group(2).strip()
+        # 注解不是名字的一部分（「A（待确认：×）」→「A」）；值原样保留——引号里
+        # 只有空格也是用例的真实取值（「在「X」输入框输入「 」」测的就是空白），
+        # strip 掉就把整步丢成 TODO。
+        label, val = strip_note(m.group(1).strip()), m.group(2)
     else:
         label, val = clean_value(m.group(2), m.group(1).strip())
     # 「在「模板选择」输入框输入「模板A」」：字段名带引号、后面紧跟「输入框」，
