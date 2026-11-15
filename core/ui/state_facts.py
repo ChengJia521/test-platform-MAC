@@ -85,12 +85,15 @@ def save(project: str, path: str, probes: list[dict], url: str = "") -> str:
     """
     whole = load_raw(project)
     key = page_name(path)
-    old = ((whole.get(key) or {}).get("probes") or [])
+    page_old = whole.get(key) or {}
+    old = (page_old.get("probes") or [])
     merged: dict[str, dict] = {str(p.get("name") or ""): p for p in old if isinstance(p, dict)}
     for p in probes or []:
         merged[str(p.get("name") or "")] = dict(
             p, added=[t for t in (p.get("added") or []) if keep(t)])
+    # sig/sig_at 是门控基准，重探写回 probes 时不能丢（丢了下次永远没基准可比）
     whole[key] = {
+        **{k: v for k, v in page_old.items() if k.startswith("sig")},
         "path": path, "url": url, "at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "probes": list(merged.values()),
     }
@@ -104,9 +107,14 @@ def save(project: str, path: str, probes: list[dict], url: str = "") -> str:
 
 
 def load_raw(project: str) -> dict:
-    """本项目全部页的原始内容（坏文件跳过，绝不让一个脏 json 毁掉生成）。"""
+    """本项目全部页的原始内容（坏文件跳过，绝不让一个脏 json 毁掉生成）。
+
+    `_` 前缀文件是台账（`_stale.json`），不是页面事实，不参与合并。
+    """
     out: dict = {}
     for path in sorted(glob.glob(os.path.join(dir_of(project), "*.json"))):
+        if os.path.basename(path).startswith("_"):
+            continue
         try:
             with open(path, encoding="utf-8") as fh:
                 data = json.load(fh)

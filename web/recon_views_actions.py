@@ -156,6 +156,20 @@ def _probe_card(project: str) -> str:
                      f'<td>{app.esc(texts)}</td>'
                      f'<td class="hint">{app.esc(c["action"])}</td></tr>')
     total = len({t for c in rows for t in c["added"]})
+    # 漂移台账（P1）：执行期「库里有但页面找不到」的文案在这里挂出，重采命中即销账。
+    stale = ""
+    try:
+        rows_stale = state_facts.stale_list(project)[:8]
+    except Exception:                              # noqa: BLE001
+        rows_stale = []
+    if rows_stale:
+        li = "".join('<li>%s <span class="hint">（失败 %s 次，最近 %s）</span></li>'
+                     % (app.esc(str(r.get("phrase"))), r.get("count"),
+                        app.esc(str(r.get("at") or "")[:16]))
+                     for r in rows_stale)
+        stale = ('<div class="hint" style="margin-top:8px"><b>疑似文案已改动，待复采 '
+                 '%d 条</b>（执行时页面上找不到这些字；重跑侦察再见到即自动销账）'
+                 '<ul>%s</ul></div>' % (len(rows_stale), li))
     try:                                         # 查询后整页 DOM：结果区的原始出处
         from core.ui import state_snapshot as _snap
         shots = len(_snap.files(project))
@@ -166,6 +180,7 @@ def _probe_card(project: str) -> str:
     return f"""<div class="card"><h2>状态探针 · 采到 {total} 条动态文案</h2>
 <div class="hint">这些字只在动作之后才出现（校验提示、结果区字段），静态快照抓不到。
 现在它们是断言的<b>真值来源</b>，不需要人工补充；截图证据在
-data/kb/states/{app.esc(project)}/ 下{dom}。</div>
+data/kb/states/{app.esc(project)}/ 下{dom}。DOM 没变的页面重扫时自动跳过探针，
+只有改过的页才重探。</div>
 <table><tr><th>页面</th><th>试探</th><th>采到的文案</th><th>触发动作</th></tr>
-{"".join(items)}</table></div>"""
+{"".join(items)}</table>{stale}</div>"""

@@ -171,6 +171,18 @@ def scan_page(page, project: str, path: str, url: str) -> dict:
     # 触发按钮（批量导入在「实时位置」面板里）会被藏住、点不到。
     if done:
         _restore()
+
+    # 签名门控（P1）：这页探过、且默认视图 DOM 的文本签名与上次落库一致 →
+    # 本轮全部只读探针跳过（探针是侦察里唯一分钟级的部分），结构照常重采。
+    # 必须在上面 _restore() 回默认视图之后比对；签名在结尾落库。
+    sig_note = ""
+    _live = ""
+    if _probe_on:
+        from core.ui import state_gate as _sg
+        _live, _skip = _sg.gate(page, project, path)
+        if _skip:
+            _probe_on = False
+            sig_note = "签名与上次一致·探针跳过（结构已重采）"
     try:
         page.on("filechooser", lambda _fc: None)   # 上传按钮会弹系统文件框，吞掉
     except Exception:                              # noqa: BLE001
@@ -243,6 +255,16 @@ def scan_page(page, project: str, path: str, url: str) -> dict:
         if more:
             notes.append(more)
         _restore()
+
+    # 门控收尾：签名落库 + 快照里还在的待复采文案销账（state_gate 内部静错）。
+    if sig_note or _probe_on:
+        _gone = _sg.finish(page, project, path, _live,
+                           [g.get("html") for g in groups if g.get("html")])
+        if _gone:
+            sig_note = (sig_note + "；" if sig_note else "") + \
+                "%d 条待复采文案在快照里还在，已销账" % _gone
+    if sig_note:
+        notes.append(sig_note)
 
     return {"path": path, "url": page.url, "table": merged, "count": len(merged),
             "states": states,

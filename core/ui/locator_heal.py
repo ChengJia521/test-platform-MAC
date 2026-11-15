@@ -21,6 +21,11 @@ _TAG = re.compile(r"<[^>]+>")
 _WS = re.compile(r"\s+")
 
 
+def text_sig(raw: str) -> str:
+    """HTML → 规整文本签名（截 1500 字符）。侦察门控与 L2.5 必须同一口径。"""
+    return _WS.sub(" ", _TAG.sub(" ", str(raw or ""))).strip()[:1500]
+
+
 def load_page_sigs(project: str, root: str = "") -> dict:
     """data/kb/selectors/<项目>/*.html 快照 → {页名: 规整文本签名}（L2.5 用）。"""
     base = root or os.getcwd()
@@ -36,9 +41,9 @@ def load_page_sigs(project: str, root: str = "") -> dict:
                        errors="ignore").read()
         except Exception:                          # noqa: BLE001
             continue
-        text = _WS.sub(" ", _TAG.sub(" ", raw)).strip()
+        text = text_sig(raw)
         if text:
-            sigs[name[:-5]] = text[:1500]
+            sigs[name[:-5]] = text
     return sigs
 
 

@@ -171,6 +171,18 @@ def diagnose_failures(run_dir: str, project: str = "", extra_dirs=None) -> dict:
         if hit:
             item["locator_levels"] = hit["levels"]
             item["screenshot"] = item.get("screenshot") or hit["screenshot"]
+        # 漂移回捞（P1，借 Healenium 治愈台账）：库里探到过、这次真机报
+        # 「页面上不存在」（B 类）→ 这句话八成被开发改了，记 _stale.json 待复采。
+        # 只认「库里有」的文案：断言本来抄错的不算漂移，别淹台账。
+        if diag.get("cls") == _ft.B and diag.get("expect") and project:
+            try:
+                from core.ui import state_facts as _sf
+                if _sf.has(str(diag["expect"]), project):
+                    _sf.mark_stale(project, str(diag["expect"]),
+                                   case=str(f.get("nodeid") or ""))
+                    item["drift_suspect"] = True
+            except Exception:                     # noqa: BLE001  回捞是增益不是依赖
+                pass
         items.append(item)
     by_cat: dict[str, int] = {c: 0 for c in CATGS}
     for it in items:
