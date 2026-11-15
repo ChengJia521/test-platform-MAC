@@ -178,3 +178,28 @@ def test_route_emits_goto_href_not_click():
     joined = "\n".join(out)
     assert '_goto_href(page, "/system/socialSubject")' in joined
     assert "_click_named(page, \"/system/socialSubject\")" not in joined
+
+
+def test_self_mark_suffix_keeps_nav_target():
+    """平台自加的「（待确认：实测口径）」尾缀不能吞掉导航目标。
+
+    真机 2026-11-15：第 1 步「进入「下载中心（待确认：实测口径）」页面」解析出
+    targets=[]，该步变成空 pass，后面断言全在没打开的页面上找元素。
+    两处成因都得拦住：尾缀含全角冒号（_run 不能引号内截断），
+    以及尾缀把场所名结尾锚定（_strip 先剥尾缀再判 _PLACE_SUFFIX）。
+    """
+    r = nav.parse("进入「下载中心（待确认：实测口径）」页面")
+    assert r["targets"] == ["下载中心"], r
+
+
+def test_self_mark_suffix_not_stripped_inside_plain_parens():
+    """只剥「待确认」标记，页面名自带的括号原样保留。"""
+    r = nav.parse("进入「用户管理（含子账号）」页面")
+    assert r["targets"] == ["用户管理（含子账号）"], r
+
+
+def test_run_boundary_still_cuts_outside_quotes():
+    """引号外照旧按句读截断，修复不能把整个句子都吃进来。"""
+    r = nav.parse("进入「社会主体管理」页面，点击【新增主体】")
+    assert r["targets"] == ["社会主体管理"]
+    assert r["rest"] == "，点击【新增主体】"

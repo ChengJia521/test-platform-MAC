@@ -20,6 +20,11 @@ from __future__ import annotations
 import contextvars
 import re
 
+# 剥「（待确认…）」复用核对路径那一份（与 fact_refs 共用同一套写法，两处不漂移）。
+# 层级上 ui→generator 有先例（core/ui/ui_subset.py 已 import generator.dimensions），
+# fact_guard 只在函数内按需 import core.ui，故模块级导入不成环。
+from core.generator.fact_refs import strip_self_mark
+
 __all__ = ["parse", "begin_step", "mark", "seen", "missing_tab_click"]
 
 # 长词在前：「切换到」必须先于「切换」匹配，否则 run 的起点会落在中间。
@@ -85,8 +90,19 @@ _BOUND = "，,。；;：:\n"
 
 
 def _strip(name: str) -> str:
-    """剥掉名字两端的介词与方位词（「至车辆查询页中」→「车辆查询」）。"""
-    n = re.sub(r"^(?:至|到|向|往|该|此|本)", "", (name or "").strip())
+    """剥掉平台自加的「（待确认…）」尾缀，再剥两端的介词与方位词。
+
+    尾缀必须先剥：`_PLACE_SUFFIX`（中心/管理/工作台…）匹配的是**结尾**，
+    尾缀是括号 → 结尾不变 → 场所判定失效 → `_ok()` 判假 → 目标被整个丢掉，
+    产物只剩「无法解析导航目标」注释，该步变成空 pass，后面所有断言都在
+    **没打开的**页面上找元素。真机 2026-11-15 实测：带尾缀的步骤 targets=[]
+    而同一页面名去尾缀后正常。这是 `e5fec96` 剥尾缀只覆盖核对路径、
+    没覆盖导航解析留下的缺口。
+
+    只剥平台自加的核对标记，页面名自带的正常括号不动。
+    """
+    n = strip_self_mark(str(name or ""))
+    n = re.sub(r"^(?:至|到|向|往|该|此|本)", "", n.strip())
     return re.sub(r"(?:中|里|内|上|下)$", "", n).strip()
 
 
@@ -106,13 +122,31 @@ def _ok(name: str) -> bool:
     return re.search(r"[\w\u4e00-\u9fff]", n) is not None
 
 
+_QUOTE_OPEN = "「『【\"'（("
+_QUOTE_SHUT = {"「": "」", "『": "』", "【": "】", '"': '"', "'": "'", "（": "）", "(": ")"}
+
+
 def _run(text: str, start: int) -> tuple[str, int]:
-    """一个导航动词的作用范围：到句读为止，或被下一个导航动词截断。"""
+    """一个导航动词的作用范围：到句读为止，或被下一个导航动词截断。
+
+    引号段内部不截断：`_BOUND` 含全角冒号，而平台标的「（待确认：…）」尾缀
+    冒号在引号里 —— 在冒号处切会得到引号不闭合的半截，`_NAME_RE` 取不到名字，
+    该步退化成空 pass。真机 2026-11-15 实测：带该尾缀的步骤原本 targets=[]。
+    """
     end = len(text)
-    for ch in _BOUND:
-        i = text.find(ch, start)
-        if i != -1:
-            end = min(end, i)
+    quote = ""
+    for i in range(start, len(text)):
+        ch = text[i]
+        if quote:
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in _QUOTE_OPEN:
+            quote = _QUOTE_SHUT[ch]
+            continue
+        if ch in _BOUND:
+            end = i
+            break
     nxt = _NAV_RE.search(text, start)
     if nxt and nxt.start() < end:
         end = nxt.start()
