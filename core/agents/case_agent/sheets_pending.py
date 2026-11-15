@@ -92,13 +92,21 @@ def as_question(text: str) -> str:
 
 
 def is_whole_expectation(text: str) -> bool:
-    """这段文字是不是「整段预期结果」而不是一句可答的问题。"""
+    """这段文字是不是「整段预期结果」而不是一句可答的问题。
+
+    超长**不再直接判死**（2026-11-15）：平台自己产的合法提问本来就长——
+    「「法人身份证号」PRD 提到需要校验但未写明口径（允许的取值、边界、提示文案），
+    请补充。」44 字，被 40 字线判死后 question() 回退到标题残片
+    「法人身份证号校验口径未定义」，产品看到这句不知道要答什么（实测 5 条）。
+    改成：超长**且没有任何提问特征**才算整段正文——`as_question` 用的是同一套
+    `_ASK_HINT`，两处口径一致。
+    """
     s = str(text or "").strip()
     if not s:
         return True
-    if len(s) > _QUESTION_MAX:
+    if _STEP_NUM.search(s):
         return True
-    return bool(_STEP_NUM.search(s))
+    return len(s) > _QUESTION_MAX and not any(k in s for k in _ASK_HINT)
 
 
 def missing_fragment(text: str) -> str:
