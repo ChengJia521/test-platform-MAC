@@ -1,0 +1,67 @@
+{
+ "project": "商用大数据",
+ "count": 15,
+ "note": "仅文件名索引，不含内容；台账依据列引用这里的 file 值",
+ "files": [
+  {
+   "file": "bsk_menu_tree.json",
+   "bytes": 467
+  },
+  {
+   "file": "index.json",
+   "bytes": 2740
+  },
+  {
+   "file": "vehicle-query.html",
+   "bytes": 303190
+  },
+  {
+   "file": "vehicle-query.json",
+   "bytes": 3213
+  },
+  {
+   "file": "vehicle-query.png",
+   "bytes": 256796
+  },
+  {
+   "file": "vehicle-query.probe.html",
+   "bytes": 303975
+  },
+  {
+   "file": "vehicle-query.历史轨迹.html",
+   "bytes": 303218
+  },
+  {
+   "file": "vehicle-query.历史轨迹.png",
+   "bytes": 244316
+  },
+  {
+   "file": "vehicle-query.历史轨迹.probe.html",
+   "bytes": 307391
+  },
+  {
+   "file": "vehicle-query.开启批量查询面板.html",
+   "bytes": 307167
+  },
+  {
+   "file": "vehicle-query.开启批量查询面板.png",
+   "bytes": 128891
+  },
+  {
+   "file": "vehicle-query.打开下载中心面板.html",
+   "bytes": 314077
+  },
+  {
+   "file": "vehicle-query.打开下载中心面板.png",
+   "bytes": 291180
+  },
+  {
+   "file": "vehicle-query.查询面板.html",
+   "bytes": 307169
+  },
+  {
+   "file": "vehicle-query.查询面板.png",
+   "bytes": 128891
+  }
+ ]
+}
