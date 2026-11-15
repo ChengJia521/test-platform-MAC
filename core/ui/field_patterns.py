@@ -237,11 +237,12 @@ def _note_field(stmt: str) -> str:
 
 
 def _annotate(hit):
-    """有表却未命中字段 → 不生成猜测语句，直接落 TODO；命中则消掉泛化 TODO。
+    """有表却未命中字段：文本输入照生成并标低置信，下拉选择落 TODO。
 
-    字段（输入框/下拉）没有多 role 兜底可言：`_fill` 最终会退回 placeholder/label
-    猜测链，猜错就是 30 秒超时。因此未命中时宁可不生成可执行语句，把用例标成
-    「未实现」，也不让一个猜出来的定位器混进脚本。
+    文本输入有真实的语义兜底链（placeholder → aria-label → id/name → label 盒），
+    生成期查不到表**不等于**运行时定位不到；落 TODO 会把整条用例标「未实现」空跑，
+    表现为「步骤没执行」，比跑红更难查。下拉选择不猜（选中错项会被当成成功），
+    仍落 TODO。命中则只消掉泛化 TODO。
     """
     cut, stmt, tail = hit
     m = _LOCATED_RE.search(stmt or "")
@@ -262,7 +263,15 @@ def _annotate(hit):
                     f'    _click_named(page, {_q(ctx)})'
                     f"  # 字段「{label}」只在【{ctx}】下，自动补切换\n{body}",
                     tail)
-        hint = _sel.hint(label) or "字段未在侦察映射表中命中，请按真实页面补 role/selector"
+        hint = _sel.hint(label)
+        if "_fill(" in stmt:
+            # 文本输入有占位符/标签兜底链，照生成、标低置信，执行页可配跳过
+            # （LOWCONF_SKIP=1）；落 TODO 会让整条用例空跑，看不出到底哪里错。
+            reason = "字段未在侦察映射表中命中，已按 placeholder→label 语义兜底"
+            _sel.classify("low-conf", hint or reason, label, "field")
+            body = stmt.replace(_TODO_FIELD, "").rstrip()
+            return cut, f"{body}  # low-conf: {hint or reason}", tail
+        hint = hint or "字段未在侦察映射表中命中，请按真实页面补 role/selector"
         _sel.classify("todo", hint, label, "field")
         return cut, f"    # TODO 手工补充: 字段「{label}」{hint}", tail
     note = _note_field(stmt)

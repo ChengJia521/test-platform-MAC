@@ -103,6 +103,7 @@ def test_click_miss_uses_low_conf_fallback(tmp_path, monkeypatch):
 
 
 def test_field_miss_is_todo_not_guessed_fill(tmp_path, monkeypatch):
+    """下拉不猜：未命中就不生成 _select_value（选中错项会被当成成功）。"""
     _patch(tmp_path, monkeypatch)
     sel.save_page("P", "/v", MAP)
     rep = {}
@@ -112,6 +113,24 @@ def test_field_miss_is_todo_not_guessed_fill(tmp_path, monkeypatch):
     assert "TODO 手工补充" in script and "车牌颜色" in script
     assert '_select_value(page, "车牌颜色"' not in script
     assert rep["unimplemented"] and rep["executable"] == 0
+
+
+def test_field_miss_fill_is_low_conf_not_todo(tmp_path, monkeypatch):
+    """文本输入未命中：照生成 + 标低置信，不让整条用例空跑。
+
+    生成期查不到表不等于运行时定位不到——_fill 的兜底链（placeholder/aria/id）能命中。
+    """
+    _patch(tmp_path, monkeypatch)
+    sel.save_page("P", "/v", MAP)
+    rep = {}
+    script, _ = generate([_case("1、在「法人身份证号」输入框输入「110101199001011234」")],
+                         "http://x", "P", report=rep)
+    ast.parse(script)
+    line = next(ln for ln in script.splitlines() if '_fill(page, "法人身份证号"' in ln)
+    assert "# low-conf" in line
+    assert "TODO 手工补充" not in script
+    assert rep["unimplemented"] == [] and rep["low_conf"] >= 1
+    assert rep["executable"] == 1
 
 
 def test_miss_report_written_to_project(tmp_path, monkeypatch):
