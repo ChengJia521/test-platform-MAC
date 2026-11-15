@@ -1,0 +1,1151 @@
+{
+ "project": "冷链物流综合平台",
+ "count": 286,
+ "note": "仅文件名索引，不含内容；台账依据列引用这里的 file 值",
+ "files": [
+  {
+   "file": "bsk_menu_tree.json",
+   "bytes": 1070
+  },
+  {
+   "file": "bsk_routes.json",
+   "bytes": 4265
+  },
+  {
+   "file": "ego_menu_tree.json",
+   "bytes": 1161
+  },
+  {
+   "file": "exportCenter.html",
+   "bytes": 90815
+  },
+  {
+   "file": "exportCenter.json",
+   "bytes": 5067
+  },
+  {
+   "file": "exportCenter.page2.html",
+   "bytes": 84640
+  },
+  {
+   "file": "exportCenter.tab.2.html",
+   "bytes": 90825
+  },
+  {
+   "file": "exportCenter.tab.3.html",
+   "bytes": 84640
+  },
+  {
+   "file": "feedback-create.html",
+   "bytes": 70211
+  },
+  {
+   "file": "feedback-create.json",
+   "bytes": 6502
+  },
+  {
+   "file": "feedback-list.dialog.1.fields.json",
+   "bytes": 236
+  },
+  {
+   "file": "feedback-list.dialog.1.html",
+   "bytes": 16623
+  },
+  {
+   "file": "feedback-list.html",
+   "bytes": 159315
+  },
+  {
+   "file": "feedback-list.json",
+   "bytes": 6861
+  },
+  {
+   "file": "feedback-list.page2.html",
+   "bytes": 156263
+  },
+  {
+   "file": "idaas-error.json",
+   "bytes": 477
+  },
+  {
+   "file": "index.html",
+   "bytes": 163014
+  },
+  {
+   "file": "index.json",
+   "bytes": 13012
+  },
+  {
+   "file": "index.page2.html",
+   "bytes": 163423
+  },
+  {
+   "file": "index.png",
+   "bytes": 5851
+  },
+  {
+   "file": "industryNews-list.dialog.1.fields.json",
+   "bytes": 1119
+  },
+  {
+   "file": "industryNews-list.dialog.1.html",
+   "bytes": 10163
+  },
+  {
+   "file": "industryNews-list.html",
+   "bytes": 98370
+  },
+  {
+   "file": "industryNews-list.json",
+   "bytes": 4733
+  },
+  {
+   "file": "industryNews-list.page2.html",
+   "bytes": 122637
+  },
+  {
+   "file": "lock.html",
+   "bytes": 162990
+  },
+  {
+   "file": "lock.json",
+   "bytes": 12672
+  },
+  {
+   "file": "lock.page2.html",
+   "bytes": 163399
+  },
+  {
+   "file": "operationmanagement-coldchain-coldStorage.dialog.1.fields.json",
+   "bytes": 1329
+  },
+  {
+   "file": "operationmanagement-coldchain-coldStorage.dialog.1.html",
+   "bytes": 25703
+  },
+  {
+   "file": "operationmanagement-coldchain-coldStorage.dialog.2.fields.json",
+   "bytes": 1329
+  },
+  {
+   "file": "operationmanagement-coldchain-coldStorage.dialog.2.html",
+   "bytes": 29487
+  },
+  {
+   "file": "operationmanagement-coldchain-coldStorage.html",
+   "bytes": 221340
+  },
+  {
+   "file": "operationmanagement-coldchain-coldStorage.json",
+   "bytes": 11076
+  },
+  {
+   "file": "operationmanagement-coldchain-coldStorage.page2.html",
+   "bytes": 337670
+  },
+  {
+   "file": "operationmanagement-coldchain-coldStorage.tab.2.html",
+   "bytes": 337293
+  },
+  {
+   "file": "operationmanagement-coldchain-enterprise.html",
+   "bytes": 213235
+  },
+  {
+   "file": "operationmanagement-coldchain-enterprise.json",
+   "bytes": 9265
+  },
+  {
+   "file": "operationmanagement-coldchain-enterprise.page2.html",
+   "bytes": 212203
+  },
+  {
+   "file": "operationmanagement-coldchain-goodsCategory.dialog.1.fields.json",
+   "bytes": 468
+  },
+  {
+   "file": "operationmanagement-coldchain-goodsCategory.dialog.1.html",
+   "bytes": 6442
+  },
+  {
+   "file": "operationmanagement-coldchain-goodsCategory.html",
+   "bytes": 108260
+  },
+  {
+   "file": "operationmanagement-coldchain-goodsCategory.json",
+   "bytes": 5824
+  },
+  {
+   "file": "operationmanagement-coldchain-goodsCategory.page2.html",
+   "bytes": 81817
+  },
+  {
+   "file": "operationmanagement-coldchain-vehicle.dialog.1.fields.json",
+   "bytes": 2664
+  },
+  {
+   "file": "operationmanagement-coldchain-vehicle.dialog.1.html",
+   "bytes": 36261
+  },
+  {
+   "file": "operationmanagement-coldchain-vehicle.html",
+   "bytes": 229770
+  },
+  {
+   "file": "operationmanagement-coldchain-vehicle.json",
+   "bytes": 9744
+  },
+  {
+   "file": "operationmanagement-coldchain-vehicle.page2.html",
+   "bytes": 293925
+  },
+  {
+   "file": "operationmanagement-economicCircle.dialog.1.fields.json",
+   "bytes": 418
+  },
+  {
+   "file": "operationmanagement-economicCircle.dialog.1.html",
+   "bytes": 4288
+  },
+  {
+   "file": "operationmanagement-economicCircle.html",
+   "bytes": 98263
+  },
+  {
+   "file": "operationmanagement-economicCircle.json",
+   "bytes": 6259
+  },
+  {
+   "file": "operationmanagement-economicCircle.page2.html",
+   "bytes": 147008
+  },
+  {
+   "file": "operationmanagement-operationDashboard.html",
+   "bytes": 89922
+  },
+  {
+   "file": "operationmanagement-operationDashboard.json",
+   "bytes": 3568
+  },
+  {
+   "file": "operationmanagement-protocol.html",
+   "bytes": 95765
+  },
+  {
+   "file": "operationmanagement-protocol.json",
+   "bytes": 6687
+  },
+  {
+   "file": "operationmanagement-protocol.page2.html",
+   "bytes": 75131
+  },
+  {
+   "file": "operationmanagement-protocol.png",
+   "bytes": 104796
+  },
+  {
+   "file": "operationmanagement-protocol.中数联面板.html",
+   "bytes": 112803
+  },
+  {
+   "file": "operationmanagement-protocol.中数联面板.png",
+   "bytes": 107733
+  },
+  {
+   "file": "operationmanagement-rule-loadingUnloadingFrequency.json",
+   "bytes": 6694
+  },
+  {
+   "file": "operationmanagement-rule-vehicleTrackingControl.dialog.1.fields.json",
+   "bytes": 851
+  },
+  {
+   "file": "operationmanagement-rule-vehicleTrackingControl.dialog.1.html",
+   "bytes": 13647
+  },
+  {
+   "file": "operationmanagement-rule-vehicleTrackingControl.html",
+   "bytes": 129017
+  },
+  {
+   "file": "operationmanagement-rule-vehicleTrackingControl.json",
+   "bytes": 6072
+  },
+  {
+   "file": "operationmanagement-rule-vehicleTrackingControl.page2.html",
+   "bytes": 116792
+  },
+  {
+   "file": "operationmanagement-rule-vehicleTrackingControl.tab.2.html",
+   "bytes": 105667
+  },
+  {
+   "file": "operationmanagement-rule-vehicleTrackingControl.tab.3.html",
+   "bytes": 116792
+  },
+  {
+   "file": "operationmanagement-vehicleTrackingAuthorizationManage.html",
+   "bytes": 164334
+  },
+  {
+   "file": "operationmanagement-vehicleTrackingAuthorizationManage.json",
+   "bytes": 8837
+  },
+  {
+   "file": "operationmanagement-vehicleTrackingAuthorizationManage.page2.html",
+   "bytes": 164334
+  },
+  {
+   "file": "operationmanagement-vehicleTrackingAuthorizationManage.png",
+   "bytes": 99100
+  },
+  {
+   "file": "operationmanagement-vehicleTrackingAuthorizationManage.中数联面板.html",
+   "bytes": 187482
+  },
+  {
+   "file": "operationmanagement-vehicleTrackingAuthorizationManage.中数联面板.png",
+   "bytes": 102673
+  },
+  {
+   "file": "paging.json",
+   "bytes": 25237
+  },
+  {
+   "file": "register.html",
+   "bytes": 15771
+  },
+  {
+   "file": "register.json",
+   "bytes": 774
+  },
+  {
+   "file": "resourceVisual-categoryFlow.html",
+   "bytes": 112764
+  },
+  {
+   "file": "resourceVisual-categoryFlow.json",
+   "bytes": 6133
+  },
+  {
+   "file": "resourceVisual-coldChainEnterprise.html",
+   "bytes": 143553
+  },
+  {
+   "file": "resourceVisual-coldChainEnterprise.json",
+   "bytes": 9645
+  },
+  {
+   "file": "resourceVisual-coldChainEnterprise.page2.html",
+   "bytes": 142882
+  },
+  {
+   "file": "resourceVisual-coldStorageResource.html",
+   "bytes": 163028
+  },
+  {
+   "file": "resourceVisual-coldStorageResource.json",
+   "bytes": 13244
+  },
+  {
+   "file": "resourceVisual-coldStorageResource.page2.html",
+   "bytes": 163437
+  },
+  {
+   "file": "resourceVisual-coldStorageResource.png",
+   "bytes": 1046465
+  },
+  {
+   "file": "resourceVisual-lineFreightPortrait.html",
+   "bytes": 124045
+  },
+  {
+   "file": "resourceVisual-lineFreightPortrait.json",
+   "bytes": 15761
+  },
+  {
+   "file": "resourceVisual-loadingUnloadingHeat.html",
+   "bytes": 152485
+  },
+  {
+   "file": "resourceVisual-loadingUnloadingHeat.json",
+   "bytes": 9297
+  },
+  {
+   "file": "resourceVisual-loadingUnloadingHeat.page2.html",
+   "bytes": 145250
+  },
+  {
+   "file": "resourceVisual-vehicleDistribution.html",
+   "bytes": 116720
+  },
+  {
+   "file": "resourceVisual-vehicleDistribution.json",
+   "bytes": 6064
+  },
+  {
+   "file": "selector_registry.json",
+   "bytes": 234829
+  },
+  {
+   "file": "system-area.dialog.1.fields.json",
+   "bytes": 450
+  },
+  {
+   "file": "system-area.dialog.1.html",
+   "bytes": 11332
+  },
+  {
+   "file": "system-area.html",
+   "bytes": 100879
+  },
+  {
+   "file": "system-area.json",
+   "bytes": 5541
+  },
+  {
+   "file": "system-area.page2.html",
+   "bytes": 134083
+  },
+  {
+   "file": "system-area.png",
+   "bytes": 78455
+  },
+  {
+   "file": "system-area.中数联面板.html",
+   "bytes": 111896
+  },
+  {
+   "file": "system-area.中数联面板.png",
+   "bytes": 80713
+  },
+  {
+   "file": "system-config.dialog.1.fields.json",
+   "bytes": 641
+  },
+  {
+   "file": "system-config.dialog.1.html",
+   "bytes": 4521
+  },
+  {
+   "file": "system-config.html",
+   "bytes": 131220
+  },
+  {
+   "file": "system-config.json",
+   "bytes": 5828
+  },
+  {
+   "file": "system-config.page2.html",
+   "bytes": 135597
+  },
+  {
+   "file": "system-config.png",
+   "bytes": 104521
+  },
+  {
+   "file": "system-config.中数联面板.html",
+   "bytes": 142038
+  },
+  {
+   "file": "system-config.中数联面板.png",
+   "bytes": 107151
+  },
+  {
+   "file": "system-dept.dialog.1.fields.json",
+   "bytes": 476
+  },
+  {
+   "file": "system-dept.dialog.1.html",
+   "bytes": 6957
+  },
+  {
+   "file": "system-dept.html",
+   "bytes": 122044
+  },
+  {
+   "file": "system-dept.json",
+   "bytes": 4791
+  },
+  {
+   "file": "system-dept.page2.html",
+   "bytes": 132631
+  },
+  {
+   "file": "system-dept.png",
+   "bytes": 106117
+  },
+  {
+   "file": "system-dept.中数联面板.html",
+   "bytes": 133010
+  },
+  {
+   "file": "system-dept.中数联面板.png",
+   "bytes": 108483
+  },
+  {
+   "file": "system-dict-data.html",
+   "bytes": 40258
+  },
+  {
+   "file": "system-dict-data.json",
+   "bytes": 2050
+  },
+  {
+   "file": "system-dict.dialog.1.fields.json",
+   "bytes": 395
+  },
+  {
+   "file": "system-dict.dialog.1.html",
+   "bytes": 5455
+  },
+  {
+   "file": "system-dict.html",
+   "bytes": 148675
+  },
+  {
+   "file": "system-dict.json",
+   "bytes": 6135
+  },
+  {
+   "file": "system-dict.page2.html",
+   "bytes": 110726
+  },
+  {
+   "file": "system-dict.png",
+   "bytes": 104597
+  },
+  {
+   "file": "system-dict.中数联面板.html",
+   "bytes": 159603
+  },
+  {
+   "file": "system-dict.中数联面板.png",
+   "bytes": 107250
+  },
+  {
+   "file": "system-field.html",
+   "bytes": 102943
+  },
+  {
+   "file": "system-field.json",
+   "bytes": 5730
+  },
+  {
+   "file": "system-field.png",
+   "bytes": 102171
+  },
+  {
+   "file": "system-field.中数联面板.html",
+   "bytes": 113768
+  },
+  {
+   "file": "system-field.中数联面板.png",
+   "bytes": 104629
+  },
+  {
+   "file": "system-log-interface-log.html",
+   "bytes": 104508
+  },
+  {
+   "file": "system-log-interface-log.json",
+   "bytes": 5850
+  },
+  {
+   "file": "system-log-interface-log.page2.html",
+   "bytes": 104508
+  },
+  {
+   "file": "system-log-logininfor.html",
+   "bytes": 122871
+  },
+  {
+   "file": "system-log-logininfor.json",
+   "bytes": 7135
+  },
+  {
+   "file": "system-log-logininfor.page2.html",
+   "bytes": 123437
+  },
+  {
+   "file": "system-log-operlog.html",
+   "bytes": 177444
+  },
+  {
+   "file": "system-log-operlog.json",
+   "bytes": 9121
+  },
+  {
+   "file": "system-log-operlog.page2.html",
+   "bytes": 177804
+  },
+  {
+   "file": "system-menu.dialog.1.fields.json",
+   "bytes": 579
+  },
+  {
+   "file": "system-menu.dialog.1.html",
+   "bytes": 16561
+  },
+  {
+   "file": "system-menu.dialog.2.fields.json",
+   "bytes": 458
+  },
+  {
+   "file": "system-menu.dialog.2.html",
+   "bytes": 25010
+  },
+  {
+   "file": "system-menu.dialog.3.fields.json",
+   "bytes": 458
+  },
+  {
+   "file": "system-menu.dialog.3.html",
+   "bytes": 10853
+  },
+  {
+   "file": "system-menu.html",
+   "bytes": 998280
+  },
+  {
+   "file": "system-menu.json",
+   "bytes": 5195
+  },
+  {
+   "file": "system-menu.page2.html",
+   "bytes": 1010926
+  },
+  {
+   "file": "system-menu.png",
+   "bytes": 91447
+  },
+  {
+   "file": "system-menu.中数联面板.html",
+   "bytes": 1013957
+  },
+  {
+   "file": "system-menu.中数联面板.png",
+   "bytes": 93713
+  },
+  {
+   "file": "system-menu.展开当前行面板.html",
+   "bytes": 1014130
+  },
+  {
+   "file": "system-menu.展开当前行面板.png",
+   "bytes": 125763
+  },
+  {
+   "file": "system-notice.dialog.1.fields.json",
+   "bytes": 432
+  },
+  {
+   "file": "system-notice.dialog.1.html",
+   "bytes": 17177
+  },
+  {
+   "file": "system-notice.html",
+   "bytes": 125439
+  },
+  {
+   "file": "system-notice.json",
+   "bytes": 6426
+  },
+  {
+   "file": "system-notice.page2.html",
+   "bytes": 157342
+  },
+  {
+   "file": "system-notice.png",
+   "bytes": 108604
+  },
+  {
+   "file": "system-notice.中数联面板.html",
+   "bytes": 136262
+  },
+  {
+   "file": "system-notice.中数联面板.png",
+   "bytes": 110979
+  },
+  {
+   "file": "system-online.html",
+   "bytes": 78724
+  },
+  {
+   "file": "system-online.json",
+   "bytes": 4224
+  },
+  {
+   "file": "system-online.page2.html",
+   "bytes": 78719
+  },
+  {
+   "file": "system-online.png",
+   "bytes": 79571
+  },
+  {
+   "file": "system-online.中数联面板.html",
+   "bytes": 89711
+  },
+  {
+   "file": "system-online.中数联面板.png",
+   "bytes": 82917
+  },
+  {
+   "file": "system-post.dialog.1.fields.json",
+   "bytes": 601
+  },
+  {
+   "file": "system-post.dialog.1.html",
+   "bytes": 5665
+  },
+  {
+   "file": "system-post.html",
+   "bytes": 87564
+  },
+  {
+   "file": "system-post.json",
+   "bytes": 5535
+  },
+  {
+   "file": "system-post.page2.html",
+   "bytes": 93085
+  },
+  {
+   "file": "system-post.png",
+   "bytes": 79540
+  },
+  {
+   "file": "system-post.中数联面板.html",
+   "bytes": 98453
+  },
+  {
+   "file": "system-post.中数联面板.png",
+   "bytes": 82093
+  },
+  {
+   "file": "system-role-auth.html",
+   "bytes": 40258
+  },
+  {
+   "file": "system-role-auth.json",
+   "bytes": 2050
+  },
+  {
+   "file": "system-role.dialog.1.fields.json",
+   "bytes": 533
+  },
+  {
+   "file": "system-role.dialog.1.html",
+   "bytes": 10545
+  },
+  {
+   "file": "system-role.html",
+   "bytes": 111146
+  },
+  {
+   "file": "system-role.json",
+   "bytes": 5863
+  },
+  {
+   "file": "system-role.page2.html",
+   "bytes": 121538
+  },
+  {
+   "file": "system-role.png",
+   "bytes": 104584
+  },
+  {
+   "file": "system-role.中数联面板.html",
+   "bytes": 119192
+  },
+  {
+   "file": "system-role.中数联面板.png",
+   "bytes": 107000
+  },
+  {
+   "file": "system-socialSubject.dialog.1.fields.json",
+   "bytes": 866
+  },
+  {
+   "file": "system-socialSubject.dialog.1.html",
+   "bytes": 10091
+  },
+  {
+   "file": "system-socialSubject.dialog.2.fields.json",
+   "bytes": 697
+  },
+  {
+   "file": "system-socialSubject.dialog.2.html",
+   "bytes": 8707
+  },
+  {
+   "file": "system-socialSubject.html",
+   "bytes": 111355
+  },
+  {
+   "file": "system-socialSubject.json",
+   "bytes": 6143
+  },
+  {
+   "file": "system-socialSubject.page2.html",
+   "bytes": 123475
+  },
+  {
+   "file": "system-socialSubject.png",
+   "bytes": 92002
+  },
+  {
+   "file": "system-socialSubject.中数联面板.html",
+   "bytes": 122206
+  },
+  {
+   "file": "system-socialSubject.中数联面板.png",
+   "bytes": 94616
+  },
+  {
+   "file": "system-user-auth.html",
+   "bytes": 40258
+  },
+  {
+   "file": "system-user-auth.json",
+   "bytes": 2050
+  },
+  {
+   "file": "system-user.dialog.1.fields.json",
+   "bytes": 1166
+  },
+  {
+   "file": "system-user.dialog.1.html",
+   "bytes": 12270
+  },
+  {
+   "file": "system-user.html",
+   "bytes": 211926
+  },
+  {
+   "file": "system-user.json",
+   "bytes": 10850
+  },
+  {
+   "file": "system-user.page2.html",
+   "bytes": 235129
+  },
+  {
+   "file": "system-user.png",
+   "bytes": 8517
+  },
+  {
+   "file": "system-user.中数联面板.html",
+   "bytes": 218645
+  },
+  {
+   "file": "system-user.中数联面板.png",
+   "bytes": 123349
+  },
+  {
+   "file": "system-user.导入面板.html",
+   "bytes": 95355
+  },
+  {
+   "file": "system-user.导入面板.png",
+   "bytes": 60392
+  },
+  {
+   "file": "trajectoryTracking.html",
+   "bytes": 52562
+  },
+  {
+   "file": "trajectoryTracking.json",
+   "bytes": 3808
+  },
+  {
+   "file": "trajectoryTracking.png",
+   "bytes": 632215
+  },
+  {
+   "file": "trajectoryTracking.中数联面板.html",
+   "bytes": 71133
+  },
+  {
+   "file": "trajectoryTracking.中数联面板.png",
+   "bytes": 635108
+  },
+  {
+   "file": "uploadCenter.html",
+   "bytes": 47977
+  },
+  {
+   "file": "uploadCenter.json",
+   "bytes": 2979
+  },
+  {
+   "file": "user-feedback-list.html",
+   "bytes": 155163
+  },
+  {
+   "file": "user-feedback-list.json",
+   "bytes": 7025
+  },
+  {
+   "file": "user-feedback-list.page2.html",
+   "bytes": 121937
+  },
+  {
+   "file": "userbase-abnormalAlarmRecord.html",
+   "bytes": 95932
+  },
+  {
+   "file": "userbase-abnormalAlarmRecord.json",
+   "bytes": 5960
+  },
+  {
+   "file": "userbase-abnormalAlarmRecord.page2.html",
+   "bytes": 95943
+  },
+  {
+   "file": "userbase-abnormalAlarmRecord.tab.2.html",
+   "bytes": 95942
+  },
+  {
+   "file": "userbase-abnormalAlarmRecord.tab.3.html",
+   "bytes": 95943
+  },
+  {
+   "file": "userbase-abnormalAlarmStatistics.html",
+   "bytes": 85131
+  },
+  {
+   "file": "userbase-abnormalAlarmStatistics.json",
+   "bytes": 3853
+  },
+  {
+   "file": "userbase-abnormalAlarmStatistics.page2.html",
+   "bytes": 85131
+  },
+  {
+   "file": "userbase-basicInfo.dialog.1.fields.json",
+   "bytes": 217
+  },
+  {
+   "file": "userbase-basicInfo.dialog.1.html",
+   "bytes": 2637
+  },
+  {
+   "file": "userbase-basicInfo.html",
+   "bytes": 139584
+  },
+  {
+   "file": "userbase-basicInfo.json",
+   "bytes": 8944
+  },
+  {
+   "file": "userbase-basicInfo.page2.html",
+   "bytes": 150325
+  },
+  {
+   "file": "userbase-basicInfo.png",
+   "bytes": 56099
+  },
+  {
+   "file": "userbase-basicInfo.tab.2.html",
+   "bytes": 142132
+  },
+  {
+   "file": "userbase-basicInfo.中数联面板.html",
+   "bytes": 150376
+  },
+  {
+   "file": "userbase-basicInfo.中数联面板.png",
+   "bytes": 59559
+  },
+  {
+   "file": "userbase-basicInfo.查询面板.html",
+   "bytes": 150468
+  },
+  {
+   "file": "userbase-basicInfo.查询面板.png",
+   "bytes": 65014
+  },
+  {
+   "file": "userbase-basicInfo.车辆.html",
+   "bytes": 150453
+  },
+  {
+   "file": "userbase-basicInfo.车辆.png",
+   "bytes": 82313
+  },
+  {
+   "file": "userbase-drivingAnomalyRule.dialog.1.fields.json",
+   "bytes": 922
+  },
+  {
+   "file": "userbase-drivingAnomalyRule.dialog.1.html",
+   "bytes": 11994
+  },
+  {
+   "file": "userbase-drivingAnomalyRule.dialog.2.fields.json",
+   "bytes": 922
+  },
+  {
+   "file": "userbase-drivingAnomalyRule.dialog.2.html",
+   "bytes": 16146
+  },
+  {
+   "file": "userbase-drivingAnomalyRule.html",
+   "bytes": 89375
+  },
+  {
+   "file": "userbase-drivingAnomalyRule.json",
+   "bytes": 6596
+  },
+  {
+   "file": "userbase-drivingAnomalyRule.page2.html",
+   "bytes": 122261
+  },
+  {
+   "file": "userbase-drivingAnomalyRule.tab.2.html",
+   "bytes": 119674
+  },
+  {
+   "file": "userbase-drivingAnomalyRule.tab.3.html",
+   "bytes": 122261
+  },
+  {
+   "file": "userbase-feedback-list.dialog.1.fields.json",
+   "bytes": 236
+  },
+  {
+   "file": "userbase-feedback-list.dialog.1.html",
+   "bytes": 16623
+  },
+  {
+   "file": "userbase-feedback-list.html",
+   "bytes": 159352
+  },
+  {
+   "file": "userbase-feedback-list.json",
+   "bytes": 6888
+  },
+  {
+   "file": "userbase-feedback-list.page2.html",
+   "bytes": 156300
+  },
+  {
+   "file": "userbase-index.html",
+   "bytes": 76717
+  },
+  {
+   "file": "userbase-index.json",
+   "bytes": 3560
+  },
+  {
+   "file": "userbase-index.page2.html",
+   "bytes": 84274
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.dialog.1.fields.json",
+   "bytes": 636
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.dialog.1.html",
+   "bytes": 25218
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.dialog.2.fields.json",
+   "bytes": 636
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.dialog.2.html",
+   "bytes": 25271
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.dialog.3.fields.json",
+   "bytes": 532
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.dialog.3.html",
+   "bytes": 17957
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.html",
+   "bytes": 133761
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.json",
+   "bytes": 8305
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.page2.html",
+   "bytes": 122485
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.png",
+   "bytes": 115069
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.tab.2.html",
+   "bytes": 148776
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.tab.3.html",
+   "bytes": 122485
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.中数联面板.html",
+   "bytes": 144577
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.中数联面板.png",
+   "bytes": 117704
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.导入面板.html",
+   "bytes": 69050
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.导入面板.png",
+   "bytes": 47889
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.整车授权-6.html",
+   "bytes": 110085
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.整车授权-6.png",
+   "bytes": 87547
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.整车被授权-0.html",
+   "bytes": 78672
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.整车被授权-0.png",
+   "bytes": 44136
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.轨迹被授权-0.html",
+   "bytes": 83844
+  },
+  {
+   "file": "userbase-vehicleTrackingAuthorization.轨迹被授权-0.png",
+   "bytes": 46420
+  },
+  {
+   "file": "vehicle-portrait.html",
+   "bytes": 40258
+  },
+  {
+   "file": "vehicle-portrait.json",
+   "bytes": 2050
+  },
+  {
+   "file": "zhongshulian-vip.html",
+   "bytes": 55520
+  },
+  {
+   "file": "zhongshulian-vip.json",
+   "bytes": 2188
+  }
+ ]
+}
