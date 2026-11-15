@@ -241,6 +241,9 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 7. **引号里的内容都是字面量，注解不进名字**：既不能按噪音丢（`is_noisy` 命中「验证/确认」会把边界值整步打成 TODO），也不能再让 `clean_value` 从里面切字段名（32 字「测试企业名称三十一…」被 `split_field` 吃成「字段名 + 26 字值」）。`core/ui/field_patterns.py::_fill` 用 `val_quoted = re.search(r"[「'\"\[]\s*$", s[:m.start(2)])` 判**值**是否带引号——`quoted` 那个变量指的是**字段名**，别复用。
    - 字段名带注解（`「统一信用代码（待确认：实测口径）」`）时先 `value_extract.strip_note` 摘掉注解再判噪/再进 label——注解里的「确认」曾把整个字段名判成噪音，`_fill` 字段名上限也从 12 放宽到 20 字。
    - 引号里**只有空格**也是真实取值（「输入「 」」测空白），值不许 strip 成空串。
+9. **字段叫什么名字是项目事实，代码里一个字都不写**：用例写「统一信用代码」而页面叫「统一社会信用代码」时，只加 `data/projects/<项目>/config/vocab_alias.json` 的 `{"field_alias": {"文档名": ["页面真名"]}}`；生成期由 `core/ui/gen_inject.py::_resolve_block` 注入 `FIELD_ALIAS` 常量，运行时 `_field()` 命中不到原名就按别名再试一轮。配置为空 = 零变化。**别在 core 里加同义词表**（`scripts/verify_generality.py` 会红）。
+10. **字段名后的括号注解不算名字**：`「A（待确认：实测口径）」` 里的注解是给人看的，页面不可能有 → `_field()` 入口统一 `_strip_note()`（摘空了退回原文，防把名字整个吃掉）。生成侧 `_fill` 也先摘，但**运行时那一道不能省**：断言等其他路径的 label 仍可能带注解。
+11. **「仅保留前 N 位」是长度断言**：`_expect_value_len(page, "A", 18)`，不能落弱断言——`expect(page.locator("body")).to_contain_text(…)` 在 input 上永远假失败（值在 value 属性里，不在正文）。
 8. **预期里的「N 个字符」是长度不是值**：「「A」输入框显示 31 个字符」须走 `_expect_value_len(page, "A", 31)`（`core/ui/assertion_rules_value.py` 的 `_CHAR_LEN_RE` 分支，排在字段取值分支之前）；落到取值分支会生成 `_expect_value(page, "A", "31")`，真机必红。新增断言 helper 要同时在 `core/ui/step_guard.py::_ASSERT_LINE` 与 `core/ui/assert_stats.py` 的 expect 行前缀里登记，否则审计当它不存在。
 
 **平台层**

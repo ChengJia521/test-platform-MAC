@@ -28,7 +28,11 @@ def _resolve_block(project: str) -> str:
     「L1 语义链 → L2 contains」，行为与改造前一致，不会凭空报错。
     末尾附登录态复用块：UI_STORAGE_STATE 未设环境变量时按项目给默认落盘路径。
     """
+    from core.ui import field_alias as _fa
     out = ["# 定位降级链生成期常量（来源：heal_kb / 快照签名 / 选择器注册表）",
+           # 文档字段名 → 页面字段名（项目 config/vocab_alias.json 的 field_alias）。
+           # 空表 = 零变化；字段叫什么名字是项目事实，代码里一个字都不写。
+           "FIELD_ALIAS = %r" % (_fa.current() if project else {}),
            "KB_PATCHES = %r" % (load_kb_patches(project) if project else {}),
            "PAGE_SIGS = %r" % (load_page_sigs(project) if project else {}),
            "REG_STRUCTS = %r" % (load_reg_structs(project) if project else {}),
