@@ -110,7 +110,8 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 | 测试报告深化 | **概述+执行环境+失败明细+覆盖度全部自动化**（`deepening.py`）；版本/人员仍无数据源留空 |
 | 接禅道/Jira | 占位按钮 |
 | 判据误报（2026-11-15 已修，别再重查） | 菜单声明认全角/半角/中文引号（93 处误报→0）；待澄清提问不被 40 字线判死；`ci_gate.min_passed` 对齐实测。三个提交 `e993b29`/`70bcdb6`/`a2d0a76` |
-| 弹窗捕获零采集（2026-11-15 已修，别再重查） | 根因不是点不开，是**选错元素**：页面常驻多个 `display:none` 弹窗空壳，旧代码取 DOM 第一个 → 永远命中隐藏壳 → `wait_for(visible)` 必超时。改 `recon_dialog._pick_dialog`：候选集加 `:visible` 且取 `.last`。提交 `8170500`，回归锁 `tests/test_recon_dialog_pick.py` |
+| 弹窗捕获零采集（2026-11-15 真机修通，别再重查） | 两个错处叠加：① `:visible` 拼在逗号串末尾只修饰最后一段，`[role=dialog]` 分支仍命中隐藏空壳；② 全可见后候选仍有 10 个，空壳 innerHTML 是 0~几字节，真表单位于 `.u-overlay-dialog`（9700+ 字节），按 DOM 顺序取 first/last 都会随机命中空壳。现按 **innerHTML 长度挑最大** + 轮询等异步渲染（≤3s）。提交 `8d8fb1b`（真机 0 份 → 6 份，字段标签完整），回归锁 `tests/test_recon_dialog_pick.py`。**旧的 `8170500` 只改 `.first`→`.last` 是无效修法，别照着它理解** |
+| `scripts/recon.py --dialogs` 崩溃（2026-11-15 已修） | `recon.recon` 签名缺 `dialogs/options`，而 dispatch 统一透传 → `TypeError`。已与 `recon_bsk.recon` 对齐并有意忽略（playwright 后端本就无条件采弹窗）。同属 `8d8fb1b` |
 | 「菜单只有一级 → 走不到目标页」（2026-11-15 核实：**不成立**） | 已由 `b56af1b` 的 href 路由直达覆盖：步骤含「进入 X 页面」时生成 `_goto_href(page, href)`，与菜单层级无关。实测一级/三级菜单生成的脚本逐字相同，故未改代码 |
 
 ### 字段校验矩阵 + 耗时留痕（2026-10-31 验收）
