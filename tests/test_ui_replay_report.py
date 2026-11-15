@@ -88,7 +88,9 @@ def test_broken_ledger_degrades(kb, monkeypatch):
     monkeypatch.setattr(assertion_cache, "load", boom)
     rep = rr.build("P")                           # 不抛
     assert rep["counts"]["采纳"] == 0
-    assert rr.write("P", out_dir="/dev/null/nope") == ""   # 落盘失败返回空串
+    blocker = kb / "not-a-dir"
+    blocker.write_text("", encoding="utf-8")      # 父路径是文件，两个系统都建不了目录
+    assert rr.write("P", out_dir=str(blocker / "sub")) == ""   # 落盘失败返回空串
 
 
 def test_card_html_renders_groups(kb, monkeypatch):
