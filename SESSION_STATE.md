@@ -238,6 +238,8 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 4. **模型返回非 dict**：JSON 数组元素可能是字符串/标量，渲染前必须 `isinstance(c, dict)` 过滤。
 5. **`parse_qs` 默认 latin-1**：中文 URL 参数必须 `encoding='utf-8'`。
 6. **openpyxl 合并单元格只读**：清行前先 `unmerge_cells`。
+7. **步骤里的值只要被引号括住就是字面量**：既不能按噪音丢（`is_noisy` 命中「验证/确认」会把边界值整步打成 TODO），也不能再让 `clean_value` 从里面切字段名（32 字「测试企业名称三十一…」被 `split_field` 吃成「字段名 + 26 字值」）。`core/ui/field_patterns.py::_fill` 用 `val_quoted = re.search(r"[「'\"\[]\s*$", s[:m.start(2)])` 判**值**是否带引号——`quoted` 那个变量指的是**字段名**，别复用。
+8. **预期里的「N 个字符」是长度不是值**：「「A」输入框显示 31 个字符」须走 `_expect_value_len(page, "A", 31)`（`core/ui/assertion_rules_value.py` 的 `_CHAR_LEN_RE` 分支，排在字段取值分支之前）；落到取值分支会生成 `_expect_value(page, "A", "31")`，真机必红。新增断言 helper 要同时在 `core/ui/step_guard.py::_ASSERT_LINE` 与 `core/ui/assert_stats.py` 的 expect 行前缀里登记，否则审计当它不存在。
 
 **平台层**
 
