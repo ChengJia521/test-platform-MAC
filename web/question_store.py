@@ -107,6 +107,36 @@ def close(project: str, qid: str, answer: str, status: str = "closed") -> dict:
         return state
 
 
+def archive(project: str, keys: set[str] | None = None, reason: str = "") -> dict:
+    """把问题置 archived（历史批次作废，不再进追问文档）。
+
+    keys 为 norm_q 集合；为空表示把当前所有 open 全归档。与 close/na 一样只
+    改 status 与 answer，不删条目——问题文本是稳定锚点，删了下次同题会重新
+    变成新编号，评审看到的历史就断了（2026-11-16 重做批次时定的口径）。
+    """
+    with _LOCK:
+        state = load(project)
+        for it in state["items"]:
+            if it.get("status") != "open":
+                continue
+            if keys is not None and norm_q(it.get("question")) not in keys:
+                continue
+            it["status"] = "archived"
+            if reason:
+                it["answer"] = str(reason)
+        save(project, state)
+        return state
+
+
+def counts(project: str) -> dict:
+    """各状态条数：open/closed/na/archived。"""
+    out = {"open": 0, "closed": 0, "na": 0, "archived": 0}
+    for it in items(project):
+        st = str(it.get("status") or "open")
+        out[st] = out.get(st, 0) + 1
+    return out
+
+
 def items(project: str) -> list[dict]:
     return load(project)["items"]
 
