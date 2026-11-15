@@ -13,6 +13,20 @@ from __future__ import annotations
 import os
 import re
 
+# 弹窗容器的跨框架候选（Element / Ant / u-ui / 原生 aria 都能命中）。
+_DLG_SEL = ('[role="dialog"], .el-dialog, .ant-modal, '
+            '[class*="modal"], [class*="dialog"]')
+
+
+def _pick_dialog(page):
+    """取当前**可见**的弹窗。
+
+    必须带 `:visible`：同一页常驻多个 display:none 的弹窗空壳（真机实测 10 个
+    role=dialog），取 DOM 第一个永远命中隐藏壳 → wait_for 必超时 → 一份都采不到。
+    取 `.last` 而非 `.first`：弹窗挂载在末尾，越晚出现的越是刚点开的那个。
+    """
+    return page.locator(_DLG_SEL + ":visible").last
+
 
 def _safe_count(locator) -> int:
     try:
@@ -54,9 +68,7 @@ def _capture_dialogs(page, project: str, path: str) -> int:
                 h.dispatch_event("click")
             except Exception:                    # noqa: BLE001
                 continue
-        dlg = page.locator(
-            '[role="dialog"], .el-dialog, .ant-modal, [class*="modal"], '
-            '[class*="dialog"]').first
+        dlg = _pick_dialog(page)
         try:
             dlg.wait_for(state="visible", timeout=2500)
         except Exception:                        # noqa: BLE001  没弹窗（跳转/抽屉/提示）→ 忽略
