@@ -43,6 +43,15 @@ def test_page_lines_skips_noauth_cases():
     assert nav_prelude.page_lines(case) == []
 
 
+def test_page_lines_accepts_hyphen_separator():
+    """「页面菜单」列也可能用连字符分层，不能只认 `>`（否则整条导航丢失）。"""
+    case = {"页面菜单": "某平台-系统管理-用户管理", "用例标题": "【正向】新增用户",
+            "测试步骤": "1、在「姓名」输入框输入「张三」"}
+    lines = nav_prelude.page_lines(case)
+    assert len(lines) == 1
+    assert "_nav_menu(page, '系统管理', '用户管理')" in lines[0]
+
+
 def test_page_lines_ignores_single_level_menu():
     assert nav_prelude.page_lines({"页面菜单": "仅一级菜单"}) == []
     assert nav_prelude.page_lines({}) == []
