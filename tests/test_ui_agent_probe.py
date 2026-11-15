@@ -34,9 +34,26 @@ def test_filter_rejects_hallucination_and_forbidden():
     assert "删除" not in [s["target"] for s in out]
 
 
+def test_filter_dedupes_same_target():
+    """真机回归：模型对多条文案全押同一个按钮，不能连点 5 次。"""
+    plan = [{"phrase": p, "action": "click", "target": "查询"} for p in PHRASES * 3]
+    out = ap.filter_plan(plan, CLICKS + ["查询"], HOVERS, PHRASES)
+    assert len(out) == 1
+
+
+def test_ui_feedback_not_evidence():
+    """展开/收起/查询中 是操作反馈，不是页面文案。"""
+    for t in ("收起条件", "展开条件", "查询中...", "加载中", "请稍候"):
+        assert ap._UI_FEEDBACK.match(t), t
+    for t in ("查询成功0条", "请输入正确经度", "暂无数据"):
+        assert not ap._UI_FEEDBACK.match(t), t
+
+
 def test_filter_caps_actions():
-    plan = [{"phrase": PHRASES[0], "action": "click", "target": "详情"}] * 20
-    assert len(ap.filter_plan(plan, CLICKS, HOVERS, PHRASES)) == ap.MAX_ACTIONS
+    # 目标各不相同才测得到上限（同一目标会被去重压成 1）
+    many = ["目标%d" % i for i in range(20)]
+    plan = [{"phrase": PHRASES[0], "action": "click", "target": t} for t in many]
+    assert len(ap.filter_plan(plan, many, HOVERS, PHRASES)) == ap.MAX_ACTIONS
 
 
 @pytest.fixture()
@@ -114,6 +131,29 @@ def test_probe_loop_into_facts(kb, monkeypatch):
     # 闭环：补到的文案进了事实库，pending 必须清空（断言层据此升回真断言）
     assert sf.has(PHRASES[0], "P")
     assert ap.pending_phrases("P") == []
+
+
+def test_repeat_click_same_popup_not_counted_twice(kb, monkeypatch):
+    """真机回归：连点两次同一开弹窗按钮，第二次不能把同一批文案再算一遍新增。
+
+    根因是基线取「此刻可见文本」——弹窗关掉后文案离开 DOM，下一步重开又算新增。
+    正确语义是「累计已见」。
+    """
+    sf.reset_cache()
+    page = _FakePage(["上级部门", "添加部门", "请选择部门类型"])
+    monkeypatch.setattr(ap, "_call_llm", lambda p: [
+        {"phrase": "", "action": "click", "target": "详情", "why": "弹窗"}])
+    monkeypatch.setattr(ap, "candidates", lambda p: (["详情"], []))
+    res = ap.probe_page_agent(page, "P", "/dept", ["上级部门"])
+    assert res["ran"] == 1
+    # 同一批文案只入库一次
+    got = [c for c in sf.catalog("P") if c["probe"].startswith("agent:")]
+    assert sum(len(c["added"]) for c in got) == 3
+    # 再跑一次同一页：这些文案已在库/基线里，不应产生重复条目
+    page.now = ["上级部门", "添加部门", "请选择部门类型"]
+    ap.probe_page_agent(page, "P", "/dept", ["上级部门"])
+    got2 = [c for c in sf.catalog("P") if c["probe"].startswith("agent:")]
+    assert sum(len(c["added"]) for c in got2) == 3
 
 
 def test_probe_no_candidates_no_llm(kb, monkeypatch):

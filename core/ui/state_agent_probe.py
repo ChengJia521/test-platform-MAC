@@ -25,11 +25,17 @@ import re
 import time
 
 from core.ui import state_facts
-from core.ui.state_probe import _FORBIDDEN, _shot, _texts
+from core.ui.state_probe import _FORBIDDEN, _shot, _stable_texts, _texts
 
 MAX_ACTIONS = 6         # 单页最多执行几步（LLM 给多了截断，控时长）
 MAX_PAGES = 30          # 单轮最多过几页（控 token：每页 1 次调用）
 MAX_PHRASES = 40        # 喂给模型的待补文案上限（超了下轮再补）
+
+# 操作反馈不是「页面文案」：开合按钮自身文字会随点击翻转（真机「更多筛选条件 展开条件」
+# 点完变「收起条件」），加载态也不算证据（真机「查询中...」被当成一条文案入库）。
+# 只按形态判，不认项目词——任何项目的开合控件都是这个规律。
+_UI_FEEDBACK = re.compile(
+    r"^(展开|收起|加载中|查询中|请稍候|正在(查询|加载|渲染))[^，。；]{0,6}[.…。]*$")
 
 # 悬停候选：title/aria-describedby 挂着的说明文本（CSS tooltip 挂载前不在 DOM）
 _HOVER_JS = """() => Array.from(document.querySelectorAll('[title],[aria-describedby]'))
@@ -46,12 +52,17 @@ _CLICK_JS = """() => Array.from(document.querySelectorAll(
   .filter(t => t && t.length >= 2 && t.length <= 24)"""
 
 _SYSTEM = (
-    "你在替测试工程师采集一个 Web 页面的动态文案证据。给你：待补的文案列表、"
-    "页面上可点的元素名、可悬停的元素。只对**能直接推进取证**的动作出计划："
-    "hover 拿悬停提示，click 打开详情/弹窗/页签拿里面的文案。"
-    "不许发明元素——target 必须一字不差来自我给的两份清单。"
-    "只输出 JSON 数组，每项 {\"phrase\":\"待补文案原文\",\"action\":\"hover|click\","
-    "\"target\":\"元素名\",\"why\":\"一句话\"}，没有把握就输出 []。"
+    "你在替测试工程师采集一个 Web 页面的动态文案证据——那些只有操作之后才出现的字"
+    "（校验提示、悬停说明、弹窗里的字段名与状态）。给你：页面有哪些区域、待补的文案、"
+    "可点元素、可悬停元素。\n"
+    "规则：\n"
+    "1) 按「这个动作之后，哪种文案最可能出现」来配对：点查询/筛选可能出校验与空态，"
+    "悬停指标/字段可能出 tooltip，点详情/查看可能带出弹窗字段；\n"
+    "2) 同一目标只出一次，不要把一个按钮重复押给多条文案；\n"
+    "3) target 必须一字不差来自清单，不许发明；\n"
+    "4) 挑最有把握的 1–3 个动作即可，全无可能才输出 []；\n"
+    "5) 只输出 JSON 数组，每项 {\"phrase\":\"待补文案原文\",\"action\":\"hover|click\","
+    "\"target\":\"元素名\",\"why\":\"一句话\"}。"
 )
 
 
@@ -87,6 +98,33 @@ def pending_phrases(project: str, limit: int = MAX_PHRASES) -> list[str]:
     return out
 
 
+def page_hint(page) -> str:
+    """页面区域的一句话概括（喂模型的场景线索）。
+
+    只按元素构成推断，不认项目词：有 input 就当有筛选/表单，有表格就当有列表，
+    有角色 button 多就当操作密集。猜错也只是少一条线索，不影响过滤。
+    """
+    n = {}
+    for tag, sel in (("input", "input,textarea,select"),
+                     ("table", "table,[role=table],[role=grid]"),
+                     ("tab", "[role=tab]"),
+                     ("img", "img,canvas")):
+        try:
+            n[tag] = page.locator(sel).count()
+        except Exception:                          # noqa: BLE001
+            n[tag] = 0
+    bits = []
+    if n["input"] >= 3:
+        bits.append("有筛选/表单区（%d 个输入）" % n["input"])
+    if n["table"]:
+        bits.append("有列表/表格")
+    if n["tab"]:
+        bits.append("有页签（切页签可能藏着不同文案）")
+    if n["img"]:
+        bits.append("有图表/图片区域")
+    return "；".join(bits) or "普通页面"
+
+
 def candidates(page) -> tuple[list[str], list[str]]:
     """本轮页面实采的 (可点元素名, 可悬停元素名)——模型只能在里面选。"""
     try:
@@ -106,9 +144,14 @@ def candidates(page) -> tuple[list[str], list[str]]:
 
 def filter_plan(plan, clicks: list[str], hovers: list[str],
                 phrases: list[str]) -> list[dict]:
-    """硬过滤（信任边界）：动作合法 + 目标实采 + 非提交词 + 文案在待补清单。"""
+    """硬过滤（信任边界）：动作合法 + 目标实采 + 非提交词 + 文案在待补清单。
+
+    同一目标只保留第一条：真机 2026-11-15 模型对 5 条文案全押「点查询」，
+    不去重就是同一个按钮连点 5 次（第 2 次起页面已变，采到的是操作反馈）。
+    """
     ok_click, ok_hover, want = set(clicks), set(hovers), set(phrases)
     out: list[dict] = []
+    seen: set[tuple[str, str]] = set()
     for step in plan or []:
         if not isinstance(step, dict):
             continue
@@ -120,6 +163,9 @@ def filter_plan(plan, clicks: list[str], hovers: list[str],
             pass
         else:
             continue                               # 幻觉目标/越权动作/提交词，丢
+        if (act, tgt) in seen:
+            continue                               # 同一动作同一目标只做一次
+        seen.add((act, tgt))
         if ph and ph not in want:
             step = dict(step, phrase="")           # 文案对不上清单：仍执行但别冒领
         out.append(step)
@@ -128,12 +174,15 @@ def filter_plan(plan, clicks: list[str], hovers: list[str],
     return out
 
 
-def _do_step(page, step: dict, before: set[str]) -> dict:
-    """执行一步：动作 → 等渲染 → diff 新文本 → Escape 收浮层。失败只记 error。
+def _do_step(page, step: dict, before: set[str]) -> tuple[dict, set[str]]:
+    """执行一步：动作 → 等稳定取文本 → diff → 关浮层。返回 (结果行, 步后基线)。
 
-    定位主路径按文本（模型给的就是元素文本），click 失败再按 role=button 兜一次
-    （图标按钮文本挂在 title 上，text 选不到）。hover 没有兜底：悬停不到就是
-    没有这条提示，不硬造。
+    基线必须由本函数返回：弹窗文案要「开着时」采，而基线必须是「关掉后」的现场。
+    调用方若自己重取，会拿关窗后的文本当基线，下一步再点开同一弹窗时同一批文案
+    会**重复算成新增**（真机 2026-11-15 实测：连点三次「新增」各采同样 6 条）。
+
+    文本用 `_stable_texts` 等稳定：查询是异步的，抓早了只会拿到「查询中...」中间态。
+    操作反馈词（展开/收起/加载中）不入库。
     """
     act, tgt = step["action"], step["target"]
     err, added = "", []
@@ -146,8 +195,13 @@ def _do_step(page, step: dict, before: set[str]) -> dict:
                 loc.click(timeout=4000)
             except Exception:                      # noqa: BLE001  按角色再点一次
                 page.get_by_role("button", name=tgt).first.click(timeout=4000)
-        page.wait_for_timeout(500)                 # 弹窗/toast 渲染要一拍
-        added = sorted({t for t in _texts(page) if state_facts.keep(t)} - before)
+        after = _stable_texts(page)                # 浮层开着时取，才采得到里面的字
+        added = sorted({t for t in after
+                        if state_facts.keep(t) and not _UI_FEEDBACK.match(t)} - before)
+        # 基线必须是「累计已见」而不是「此刻可见」：弹窗关掉后其文案离开 DOM，
+        # 用可见文本当基线会让下一步重开同一弹窗再算一遍新增（真机连点三次「新增」
+        # 各采 6 条）。累计集只增不减，才等价于「这条文案我已经采过了」。
+        before = before | after
     except Exception as e:                         # noqa: BLE001  点不到/页面跳走
         err = "%s: %s" % (type(e).__name__, str(e)[:80])
     try:
@@ -155,10 +209,10 @@ def _do_step(page, step: dict, before: set[str]) -> dict:
         page.wait_for_timeout(200)
     except Exception:                              # noqa: BLE001
         pass
-    return {"name": "agent:%s:%s" % (act, tgt),
-            "action": "%s「%s」%s" % ("悬停" if act == "hover" else "点开",
-                                      tgt, step.get("why") or ""),
-            "added": added, "shot": "", "error": err}
+    return ({"name": "agent:%s:%s" % (act, tgt),
+             "action": "%s「%s」%s" % ("悬停" if act == "hover" else "点开",
+                                       tgt, step.get("why") or ""),
+             "added": added, "shot": "", "error": err}, before)
 
 
 def probe_page_agent(page, project: str, path: str, phrases: list[str]) -> dict:
@@ -166,8 +220,8 @@ def probe_page_agent(page, project: str, path: str, phrases: list[str]) -> dict:
     clicks, hovers = candidates(page)
     if not (clicks or hovers):
         return {"ran": 0, "hits": [], "note": "页面上没有可采的候选元素"}
-    prompt = ("待补文案：%s\n可点元素：%s\n可悬停元素：%s"
-              % (json.dumps(phrases, ensure_ascii=False),
+    prompt = ("页面区域：%s\n待补文案：%s\n可点元素：%s\n可悬停元素：%s"
+              % (page_hint(page), json.dumps(phrases, ensure_ascii=False),
                  json.dumps(clicks[:120], ensure_ascii=False),
                  json.dumps(hovers[:60], ensure_ascii=False)))
     steps = filter_plan(_call_llm(prompt), clicks, hovers, phrases)
@@ -175,10 +229,9 @@ def probe_page_agent(page, project: str, path: str, phrases: list[str]) -> dict:
         return {"ran": 0, "hits": [], "note": "模型认为这些文案不在本页"}
     saved: list[dict] = []
     hits: list[str] = []
-    before = set(_texts(page))
+    before = _stable_texts(page)                   # 基线也要等稳定，否则逐步抖动
     for step in steps:
-        row = _do_step(page, step, before)
-        before = set(_texts(page))                 # 下一步的基线=上一步之后的现场
+        row, before = _do_step(page, step, before)  # 基线由 _do_step 交回（关窗后）
         if row["added"]:
             row["shot"] = _shot(page, project, path, row["name"])
             saved.append(row)
