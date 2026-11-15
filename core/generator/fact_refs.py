@@ -197,17 +197,37 @@ def _is_trail(name: str) -> bool:
 # 需求里**明确声明为菜单/入口**的名字（`[甲菜单]进入菜单`、`点击【乙入口】`）。
 # 导航路径的第一段必须是其中之一——否则就是「两个页面名拼起来」的假路径，
 # 例如把章节标题「A/B」里的 `/` 换成 `-` 后当菜单写，真机上点不到。
+#
+# 2026-11-15 修：补半角/中文双引号，长度 12 → 30。真实 PRD 写的是
+#   触发方式（入口）：内网"平台运营管理 → 用户与权限管理 → 社会主体管理"菜单
+# 旧判据只认 [ 【 「 且限 12 字（整条路径 27 字），13 处声明一处都没认出；
+# 路径首段进不了声明集合 → 逐段核对必失败 → 一份 115 条交付稿误报 93 处。
+# 引号种类是**文档排版差异**，不是业务事实，判据该全收。12 字的原意是防
+# 长句被当菜单，改由「首段必须整段等于某声明」+ 分段长度 ≥2 兜住。
+_QUOTE = r"[\[【「“‘\"'［『]"
+_QUOTE_END = r"[\]】」”’\"'］』]"
+_DECL_BODY = r"([^\]】」”’\"'］』]{2,30})"
 _MENU_DECL = re.compile(
-    r"[\[【「]([^\]】」]{2,12})[\]】」]\s*(?:菜单|入口)"
-    r"|点击\s*[\[【「]([^\]】」]{2,12})[\]】」]")
+    _QUOTE + _DECL_BODY + _QUOTE_END + r"\s*(?:菜单|入口)"
+    r"|点击\s*" + _QUOTE + _DECL_BODY + _QUOTE_END)
 
 
 def _menu_decl(requirement: str) -> set[str]:
+    """需求里声明为菜单/入口的名字（归一化）。
+
+    除整串外还收**路径的每一段**：PRD 声明的是整条路径 `A → B → C`，
+    用例里常只写其中一段（「经菜单「B」进入」），那段同样有出处。
+    """
     out: set[str] = set()
     for m in _MENU_DECL.finditer(str(requirement or "")):
         tag = (m.group(1) or m.group(2) or "").strip()
-        if tag:
-            out.add(_norm(tag))
+        if not tag:
+            continue
+        out.add(_norm(tag))
+        for seg in _TRAIL_SPLIT.split(tag):
+            seg = seg.strip()
+            if len(seg) >= 2:
+                out.add(_norm(seg))
     return out
 
 

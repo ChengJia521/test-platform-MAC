@@ -169,3 +169,39 @@ def test_observed_control_is_not_reported_as_clause_title(monkeypatch):
             "测试步骤": "1、在「甲条件与乙条件」下拉框选择「甲」。",
             "预期结果": "1、下拉框显示「甲」。"}
     assert fr.audit([case], req, "演示项目")["clause_as_ctrl"] == []
+
+
+# ---- 菜单声明要认文档里的各种引号（2026-11-15）-----------------------------
+# 真实 PRD 写的是半角双引号：内网"平台运营管理 → 用户与权限管理 → 社会主体管理"菜单。
+# 旧判据只认 [ 【 「 且限 12 字，整条路径 27 字 → 13 处声明一处没认出，
+# 路径首段进不了声明集合，一份 115 条交付稿误报 93 处「菜单名编造」。
+# 引号种类是排版差异不是业务事实，判据必须全收。
+
+_NAV_REQ = (
+    '触发方式（入口）：内网"平台运营管理 → 用户与权限管理 → 社会主体管理"菜单。\n'
+    '另一处写：[乙模块]进入菜单\n'
+)
+
+
+def _nav_case(menu: str) -> dict:
+    c = _case("1、点击【查询】。")
+    c["页面菜单"] = menu
+    return c
+
+
+def test_halfwidth_quoted_menu_path_is_grounded():
+    """半角双引号声明的多级路径：整条与各段都算有出处。"""
+    r = fr.audit([_nav_case("平台运营管理-用户与权限管理-社会主体管理")], _NAV_REQ)
+    assert r["bad_menus"] == []
+
+
+def test_menu_path_segment_alone_is_grounded():
+    """用例只写声明路径的某一段（经菜单「用户与权限管理」进入）也放行。"""
+    r = fr.audit([_nav_case("用户与权限管理")], _NAV_REQ)
+    assert r["bad_menus"] == []
+
+
+def test_undeclared_path_segment_is_still_reported():
+    """放宽引号与长度，但不能放过真编造：首段不在声明里的路径照旧要报。"""
+    r = fr.audit([_nav_case("凭空顶级菜单-用户与权限管理-社会主体管理")], _NAV_REQ)
+    assert [n for _, n in r["bad_menus"]] == ["凭空顶级菜单-用户与权限管理-社会主体管理"]
