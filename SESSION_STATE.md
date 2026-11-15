@@ -215,10 +215,16 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 | # | 事项 | 卡在什么 |
 |---|---|---|
 | 0 | **UI / 接口自动化「参考技能包再超越」**（用户 2026-11-02 明确）：以 `requirement-test-workbench` + `testcase-generator` 为下限基线，两块都要做出它没有的（真机回归 / 断言证据链 / 可判定率 / 门禁）。**先只打磨用例生成，收口后再开** | 用例生成这一环尚未收口 |
-| 1 | UI 侦察 + selector 映射表 | 已可用（`/ui/recon` 与 `/cases/env` 两个入口）；剩「快照过期提醒」与未命中项的局部补采 |
+| 1 | UI 侦察 + selector 映射表 | **已可用**（`/ui/recon` 与 `/cases/env` 两个入口）。原子项「快照过期提醒」「未命中项局部补采」**2026-11-15 核实均已实现**，已删：过期提醒在 `web/recon_views.py:37`（「已过期，建议重新侦察」，另有 `selector_tracker.py:151`）；局部补采在 `web/server2.py:276` 注册的 `/ui/recon/fill`（实现在 `web/recon_views_actions.py:13`，卡片表单在 `web/recon_views.py:241`） |
 | 2 | 接口脚本的请求体/断言深化（当前只发无参请求） | 需真实接口文档 + 可访问环境 |
 | 3 | 接禅道/Jira | 等平台稳定 |
-| 4 | **核前剥掉平台自加后缀**：`下载中心（待确认：实测口径）`/`统一信用代码（待确认：实测口径）` 这类，后缀是平台自己贴的却参与出处核对 → 交付稿还剩 10 处误报（页面名 3 + 字段名 7）。改 `core/generator/fact_refs.py` 的 `page_refs`/`field_refs`，一行剥后缀即可 | 无，随时可做 |
+
+> **已删**（2026-11-15，原待办 4「核前剥掉平台自加后缀」）——已修并提交 `e5fec96`：
+> `core/generator/fact_refs.py` 新增 `strip_self_mark()`，`page_refs`/`menu_refs`/
+> `field_refs` 与「页面菜单」列取值处统一剥掉**尾缀位置**的「（待确认…）」；
+> 页面名自带的正常括号不动，叠加标记循环剥。回归锁 4 条在
+> `tests/test_fact_refs.py` 末尾「平台自加尾缀」段（含「带尾缀与不带尾缀核对结果
+> 必须一致」）。验证：该模块 23 passed、全量 2345 passed、通用性双域通过。
 
 ---
 
