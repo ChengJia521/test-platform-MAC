@@ -10,7 +10,7 @@
 > ⚠️ **本文只写「现在是什么状态」，不写「历史流水账」。**
 > 每修一个 bug 就往这里加一行，会让每个新会话的固定成本不断膨胀。
 > 修完的 bug 不必记录；只有**还可能再次踩的约束**才写进第七节。
-> 最近更新：2026-10-31
+> 最近更新：2026-11-15
 
 ---
 
@@ -24,7 +24,7 @@
   → 按用户模板导出 Word/Markdown
 ```
 
-- 工作目录：`D:\WrokBuddy\搭建全自动化测试平台\Test-Agent\test-platform`
+- 工作目录：`~/Documents/deepseek-harness/Test-Agent/test-platform`（macOS）
 - 被测项目：物流车船轨迹可视化查询（中数联冷链平台）
 
 ### 关键决策（勿推翻重议）
@@ -44,12 +44,22 @@
 
 ## 二、怎么跑起来
 
-```bat
-start.bat
-:: 等价于 .venv\Scripts\python.exe start.py 8932
+```bash
+./start.sh
+# 等价于 .venv/bin/python start.py 8932
 ```
 
 访问 http://127.0.0.1:8932/ （首页/用例生成/UI自动化/接口测试/性能测试/测试报告/设置）
+
+**当前基线（2026-11-15 实测，改代码前先对一遍）**：
+
+```bash
+env -u PYTHONPATH .venv/bin/python -m pytest tests/ -q -p no:randomly   # 2338 passed, 2 skipped
+.venv/bin/python scripts/verify_generality.py                          # 双域 OK（6/6、5/5，违规 0）
+```
+
+`config/ci_gate.json` 的 `min_passed` 必须等于上面那个通过数（现 2338）——它是防「测试被删掉还显示绿」的唯一抓手。
+`start.sh` 需要可执行位（`chmod +x`），否则 `./start.sh` 报 Permission denied；这一位在 git 里有记录，别在别的机器上丢。
 
 `start.py` 负责三件事：① 优先用项目自带 `.venv`；② 把 `.env` 导进环境变量（**平台代码不读 .env**，少了这步 AI 功能直接失败）；
 ③ 固定 `PYTEST_PY` 指向同一解释器，并把 localhost 加进 `NO_PROXY`（本机有代理，否则接口用例 502）。
@@ -99,6 +109,7 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 | UI 侦察 + selector 映射 | 卡在无可访问的被测环境（内网环境 不通） |
 | 测试报告深化 | **概述+执行环境+失败明细+覆盖度全部自动化**（`deepening.py`）；版本/人员仍无数据源留空 |
 | 接禅道/Jira | 占位按钮 |
+| 判据误报（2026-11-15 已修，别再重查） | 菜单声明认全角/半角/中文引号（93 处误报→0）；待澄清提问不被 40 字线判死；`ci_gate.min_passed` 对齐实测。三个提交 `e993b29`/`70bcdb6`/`a2d0a76` |
 
 ### 字段校验矩阵 + 耗时留痕（2026-10-31 验收）
 
@@ -204,6 +215,7 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 | 1 | UI 侦察 + selector 映射表 | 已可用（`/ui/recon` 与 `/cases/env` 两个入口）；剩「快照过期提醒」与未命中项的局部补采 |
 | 2 | 接口脚本的请求体/断言深化（当前只发无参请求） | 需真实接口文档 + 可访问环境 |
 | 3 | 接禅道/Jira | 等平台稳定 |
+| 4 | **核前剥掉平台自加后缀**：`下载中心（待确认：实测口径）`/`统一信用代码（待确认：实测口径）` 这类，后缀是平台自己贴的却参与出处核对 → 交付稿还剩 10 处误报（页面名 3 + 字段名 7）。改 `core/generator/fact_refs.py` 的 `page_refs`/`field_refs`，一行剥后缀即可 | 无，随时可做 |
 
 ---
 
