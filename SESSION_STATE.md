@@ -422,6 +422,33 @@ L2 的 `:has-text("确定")` 同样 0 命中，整条降级链一起失守。
 （含子账号）」之类），`test_generic_business_words.py` 会把 docstring 一起数进去，
 本次就因此报 `23 > 20`。描述形态，不写实例。
 
+### 已修：行数断言改「至少 N 行」（`0d4acfa`）
+
+**根因**：用例原文是「列表展示**至少**1条…」这类**下界**，而
+`core/ui/assertion_types.py` 把 `table_row_count` 翻成
+`expect(chosen).to_have_count(n)` —— 断的是「**恰好** n 行」。真实页面 13 行 vs
+期望 1 行，**进页面第一步就红**，后面所有步骤连跑的机会都没有。真机跑 test_06：
+`Locator expected to have count '1'` / `Actual value: 13`，但截图里页面完全正常
+（13 条数据、【新增主体】【导出】、分页「共 13 条」齐全）—— 用例和断言对不上，
+不是登录失效也不是导航错页。这是「断言类 17 条」的根因。
+
+**修法**：`_expect_rows` 改成轮询等**至少** n 行（20 × 500ms ≈ 10s），多出来的行
+不判死（分页大小与数据量本就不可控，断「恰好」在真实环境必误报）；不足时报实际
+行数。`n=0` 保留恰好 0 的旧语义。副作用（用户已确认接受）：真正要断「恰好 N 条」
+的用例会变松。
+
+**真机验证**：`runs/` 里是生成时的快照、不会自动跟着改，因此把新 helper 原地补进
+`runs/20261115-172625/script.py` 再跑 —— **test_06 由 1 failed 变 1 passed**。
+这是四项修复里第一处被真机从红转绿的用例。
+
+锁 `tests/test_assertion_types.py` 新增 2 条。**注意**：`_expect_rows` 在
+`ASSERT_TYPE_HELPERS` 这个**字符串模板**里（`core/ui/assertion_types.py:183` 起），
+不是模块级函数 —— 直接 `at._expect_rows` 会 `AttributeError`，锁测试必须
+`exec(at.ASSERT_TYPE_HELPERS, ns)` 再取，这也正好保证测的就是生成脚本里的那份。
+
+`ci_gate`：单测绿（2360，基线同步抬到 2360）；审计违规 18 / 可判定率 64.4% /
+通过率 15.7% 三项红，全部是**生成层旧口径**（改动前即如此，与本次无关）。
+
 **踩过的坑（别再犯）**：手动跑 run 时必须像平台那样补 `runs.write_script()` +
 `runs.copy_input()` 两件事，否则 `ci_gate` 第 4 维读到覆盖率 0（分母对不上）。
 
