@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import time
+import urllib.parse as urllib_parse
 
 # 分组名与「怎么用」的说明都来自 config/vocab_verdict.json：它们是通用交互结果词，
 # 不是任何项目的业务名词，但也不该写死在共享层（换项目/换口径只改配置）。
@@ -30,6 +31,11 @@ _FALLBACK = {"adopt": "采纳", "review": "待裁决", "missing": "缺证据", "
 
 _WEAK_PREFIXES = ("structural#", "field_map_miss#", "field_map_partial#")
 _UNVERIFIED = "text_unverified#"
+# evidence 里出现这些 = 指向了具体的页面快照/跑批产物，是**真证据**。
+# 只按前缀判「弱」会把 `probe_stage7.json#download`、`runs/...` 这类实抓全判错
+# （2026-11-15 实测某项目 97 条被误判待裁决，其中大半有快照可查）。
+_EVIDENCE_MARKERS = (".json#", ".html", "snapshot", "runs/", "data/projects/",
+                     "screenshot", ".png")
 
 
 G = _FALLBACK
@@ -85,7 +91,8 @@ def _rows(project: str) -> list[dict]:
         if ev.startswith(_UNVERIFIED) and not hit:
             base["group"] = G["missing"]
             base["why"] = "页面上从没采到这句话（快照与探针都没有）"
-        elif hit and not (ev.startswith(_WEAK_PREFIXES) or row.get("weak") is True):
+        elif (hit or (ev and any(m in ev for m in _EVIDENCE_MARKERS))) \
+                and not ev.startswith(_WEAK_PREFIXES):
             base["group"] = G["adopt"]
             base["why"] = "页面实抓：%s" % (base["action"] or "探针采集")
         elif ev.startswith(_WEAK_PREFIXES) or row.get("weak") is True:
@@ -202,3 +209,65 @@ def write(project: str, run_dir: str = "", out_dir: str = "") -> str:
         return dest
     except Exception:                              # noqa: BLE001
         return ""
+
+
+def card_html(project: str, run_dir: str = "", esc=None, limit: int = 30) -> str:
+    """裁决清单的网页卡片（跑批详情页用）。返回空串表示没数据可展示。
+
+    `esc` 由 web 层传入（沿用它的转义实现，不在这儿另造一套）；没传就退化成
+    最小转义——宁可少转一层，也不能让报告把整页打 500。
+    """
+    try:
+        report = build(project, run_dir)
+    except Exception:                              # noqa: BLE001
+        return ""
+    groups = report.get("groups") or {}
+    if not any(groups.values()) and not report.get("exec"):
+        return ""
+    if esc is None:
+        import html as _html
+        esc = lambda v: _html.escape(str(v if v is not None else ""), quote=True)
+    counts = report.get("counts") or {}
+    kpis = "".join('<div class="kpi"><b>%d</b><span>%s</span></div>'
+                   % (counts.get(g, 0), esc(g))
+                   for g in [G[k] for k in ("adopt", "review", "missing", "drift")])
+    blocks = []
+    for key in ("adopt", "review", "missing", "drift"):
+        name = G[key]
+        items = groups.get(name) or []
+        if not items:
+            continue
+        rows = []
+        for r in items[:limit]:
+            shot = r.get("shot") or ""
+            shot_cell = ('<a class="btn gray sm" href="/download?f=%s">看截图</a>'
+                         % urllib_parse.quote(shot)) if shot else "—"
+            rows.append("<tr><td>%s</td><td>%s</td><td class=\"hint\">%s</td><td>%s</td></tr>"
+                        % (esc(r.get("text")), esc(r.get("module")),
+                           esc(r.get("why")), shot_cell))
+        more = ('<div class="hint">共 %d 条，只列前 %d</div>' % (len(items), limit)
+                if len(items) > limit else "")
+        blocks.append(
+            '<div style="margin-top:10px"><b>%s（%d）</b>'
+            '<div class="hint">%s</div>%s'
+            '<div class="tbl-wrap"><table><tr><th>文案</th><th>模块</th>'
+            '<th>凭什么</th><th>截图</th></tr>%s</table></div></div>'
+            % (esc(name), len(items), esc(HOW.get(key, "")), more, "".join(rows)))
+    execs = report.get("exec") or []
+    if execs:
+        rows = "".join(
+            '<tr><td>%s</td><td>%s%s</td><td class="hint">%s</td><td>%s</td></tr>'
+            % (esc(e.get("case")), esc(e.get("category")),
+               " ⚠漂移" if e.get("drift") else "", esc(e.get("why")),
+               esc(e.get("fix"))) for e in execs[:limit])
+        blocks.append('<div style="margin-top:10px"><b>执行失败（%d）</b>'
+                      '<div class="tbl-wrap"><table><tr><th>用例</th><th>分类</th>'
+                      '<th>原因</th><th>建议</th></tr>%s</table></div></div>'
+                      % (len(execs), rows))
+    return ('<div class="card"><h2>裁决清单</h2>'
+            '<div class="hint">每条都标了「凭什么」——采纳＝页面实抓，可直接放行；'
+            '待裁决＝证据偏弱或对象可疑；缺证据＝页面上从没采到；'
+            '疑似漂移＝执行时找不到这句话（多半被开发改了，重跑侦察会复采）。</div>'
+            '<div class="kpis">%s</div>%s</div>' % (kpis, "".join(blocks)))
+
+

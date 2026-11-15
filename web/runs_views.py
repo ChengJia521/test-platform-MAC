@@ -126,6 +126,14 @@ def view_runs_detail(params):
     if rec.get("has_report"):
         report_btn = (f'<a class="btn" href="/report/view?f='
                       f'{urllib.parse.quote(rec["report_path"])}">查看报告</a>')
+    # 裁决清单：把断言证据与本次失败归拢成可拍板的分组（只读，失败静默）。
+    verdict = ""
+    try:
+        from core.ui import replay_report
+        verdict = replay_report.card_html(str(rec.get("project") or ""),
+                                          str(rec.get("dir") or ""), esc=esc)
+    except Exception as e:                       # noqa: BLE001  增益不是依赖
+        print(f"[runs-detail] 裁决清单跳过：{type(e).__name__}: {e}")
     return app.page("历史运行", "/runs", f"""
 <h1>运行详情 · {esc(rec['run_id'])}</h1>
 <div class="sub">项目 {esc(rec['project'])} · 类型 {esc(rec.get('kind') or '-')} ·
@@ -142,6 +150,7 @@ def view_runs_detail(params):
 <div class="bar" style="margin-top:12px">{report_btn}
 <a class="btn gray" href="/runs?project={urllib.parse.quote(rec['project'])}">返回该项目列表</a></div>
 </div>
+{verdict}
 <div class="card"><h2>目录内容</h2>
 <div class="tbl-wrap"><table><tr><th>文件</th><th>字节</th><th>操作</th></tr>{rows}</table></div>
 <div class="hint">input.xlsx＝本次用例副本，script.py＝本次脚本，data/＝本次测试数据，

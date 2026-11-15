@@ -89,3 +89,25 @@ def test_broken_ledger_degrades(kb, monkeypatch):
     rep = rr.build("P")                           # 不抛
     assert rep["counts"]["采纳"] == 0
     assert rr.write("P", out_dir="/dev/null/nope") == ""   # 落盘失败返回空串
+
+
+def test_card_html_renders_groups(kb, monkeypatch):
+    sf.save("P", "/q", [{"name": "valid_query", "action": "有效查询",
+                         "added": ["查询成功0条"], "shot": "q.png", "error": ""}])
+    _stub(monkeypatch, {"查询成功0条": {"evidence": "text_unverified#查询成功0条"},
+                        "缺的": {"evidence": "text_unverified#缺的"}})
+    html = rr.card_html("P")
+    assert "裁决清单" in html and "采纳" in html and "缺证据" in html
+    assert "查询成功0条" in html and "看截图" in html   # 有截图给下载链接
+    assert "为什么" not in html                        # 不塞无关注释
+
+
+def test_card_html_empty_returns_blank(kb, monkeypatch):
+    _stub(monkeypatch, {})
+    assert rr.card_html("P") == ""                     # 没数据不占版面
+
+
+def test_card_html_escapes(kb, monkeypatch):
+    _stub(monkeypatch, {'<script>x</script>': {"evidence": "text_unverified#x"}})
+    html = rr.card_html("P")
+    assert "<script>" not in html and "&lt;script&gt;" in html
