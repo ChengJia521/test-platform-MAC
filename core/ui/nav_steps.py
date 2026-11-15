@@ -62,6 +62,25 @@ _BAD = ("点击", "输入", "填写", "填入", "选择", "勾选", "切换", "�
         "双击", "右键", "悬浮", "滚动", "导出", "回放", "上传", "下载")
 # 场所名后缀：命中就说明是个页面入口（「下载中心」不是「下载」这个动作）。
 _PLACE_SUFFIX = re.compile(r"(?:中心|管理|设置|首页|主页|工作台|看板|报表|台账|库)$")
+# 路由地址而不是控件名：「访问「/system/socialSubject」页面」。
+# 这类目标点不到——它根本不是按钮，是地址栏里的东西。以前 `_run_names` 从引号里
+# 原样取出就返回 targets，`step_click` 又只看「映射表里有没有这个条目」，没有就落
+# low-conf 分支生成 `_click_named(page, "/system/socialSubject")`，运行时拿着 URL
+# 去点按钮，必然超时（真机 2026-11-15 冷链实测 3 处，其后的断言连带全挂）。
+# 判据与 `core/generator/fact_refs._is_path` 同口径，避免两处漂移。
+_PATH_RE = re.compile(r"^(?:[/#]|https?:)", re.I)
+
+
+def _is_route(name: str) -> bool:
+    """这个「目标名」是路由地址吗（而不是页面/按钮的名字）。"""
+    s = str(name or "").strip()
+    if not s:
+        return False
+    if _PATH_RE.search(s):
+        return True
+    # 整串没有中文：路径段、英文 ID（`system/socialSubject`）都算地址。
+    return not any("\u4e00" <= ch <= "\u9fff" for ch in s)
+
 _BOUND = "，,。；;：:\n"
 
 
@@ -130,7 +149,8 @@ def parse(s: str) -> dict | None:
     tab = _AT_TAB_RE.search(text)
     if tab and _ok(tab.group(1)) and not _NAV_RE.search(text):
         return {"start": tab.start(), "targets": [_strip(tab.group(1))],
-                "site": False, "rest": text[tab.end():].lstrip(_REST_TRIM)}
+                "routes": [], "site": False,
+                "rest": text[tab.end():].lstrip(_REST_TRIM)}
     # 「在「下载中心」找到状态为…的文件」「在「下载中心」查看…」：这句没有导航动词，
     # 但目标名是**场所**（菜单/中心/管理页），后半句只是「看/找」——先点开再找。
     # 不加这条的话整步落 TODO(手工补充) pass，后面所有断言都在**没打开的**页面上
@@ -138,7 +158,7 @@ def parse(s: str) -> dict | None:
     at = _AT_PLACE_RE.search(text)
     if at and _ok(at.group(1).strip()):
         return {"start": at.start(), "targets": [at.group(1).strip()],
-                "site": False, "rest": text[at.end():]}
+                "routes": [], "site": False, "rest": text[at.end():]}
     navs = list(_NAV_RE.finditer(text))
     if not navs:
         return None
@@ -168,8 +188,12 @@ def parse(s: str) -> dict | None:
     # 但后面「打开「下载中心」」解析出了**具体目标**——site 不能吞掉它，
     # 否则整步变注释、下载中心面板永远没打开，后面断言全 not visible
     # （真机 2026-10-29 test_98 步骤 03 实测）。有目标时 site 让位。
-    return {"start": navs[0].start(), "targets": targets,
-            "site": site and not targets, "rest": rest}
+    # 路由地址单独给出去：它不是控件，不能进 targets 被当按钮点，也不能只当
+    # 「页面级 goto 已承担」——那一步要去的**不是首页**，而是这个具体路由。
+    routes = [n for n in targets if _is_route(n)]
+    targets = [n for n in targets if not _is_route(n)]
+    return {"start": navs[0].start(), "targets": targets, "routes": routes,
+            "site": (site or bool(routes)) and not targets, "rest": rest}
 
 
 # ------------------------------------------------ 同一句内「已点过」去重

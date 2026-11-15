@@ -56,6 +56,14 @@ def _click_line_impl(name: str, force: bool = False, step: str = "") -> str:
     再提到同一个名字时只留一句说明，不重复点一次、多等一次 networkidle。
     """
     _nav.mark(name)
+    # 兜底：路由地址不是控件。`nav_steps.parse` 已把路由分到 `routes` 并生成
+    # `_goto_href`，但拼合名拆分、链式翻译等路径仍可能把 `/x/y` 送到这里。
+    # 真机 2026-11-15 冷链：`_click_named(page,"/system/socialSubject")` 三处，
+    # 运行时拿 URL 去点按钮必然超时。这里改走直达，口径与导航分支一致。
+    if _nav._is_route(name):
+        _sel.classify("route", "路由地址，改走 goto 直达", name, "click")
+        return (f'    _goto_href(page, {_quote(name)})'
+                f'  # 导航直达：步骤写的是路由地址')
     # 「下载中心」右下角是浮动按钮（aria-label=打开下载中心），点它有两条坑：
     # ① 导出提交后产品会弹一条 notification，标题就叫「下载中心」——按文字匹配
     #    会先命中那个 h2，点了毫无作用（run 20261029-190539 现场快照实证）；

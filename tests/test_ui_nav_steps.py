@@ -13,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from core.ui import nav_steps as nav            # noqa: E402
+from core.ui import step_patterns as sp        # noqa: E402
 from core.ui.script_generator import (         # noqa: E402
     _translate_steps, generate)
 from core.ui.automatable import split_steps    # noqa: E402
@@ -143,3 +144,37 @@ def test_generate_marks_case_unimplemented_when_tab_click_missing(monkeypatch):
 def test_missing_tab_click_no_tab_no_claim():
     """没有映射表/注入时无从判断归属 → 宁可不评价也不猜（通用性红线）。"""
     assert nav.missing_tab_click(S, '    _fill(page, "停车时长阈值（分钟）", "10")') == ""
+
+
+# ------------------------------------------------- 路由地址不是控件（2026-11-15）
+# 真机教训：步骤「访问「/system/socialSubject」页面」把 URL 当控件名，
+# 生成 `_click_named(page, "/system/socialSubject")`——运行时拿着地址去点按钮，
+# 必然超时（冷链 run 20261115-172625 实测 3 处，其后的断言连带全挂）。
+
+def test_route_url_goes_to_routes_not_targets():
+    r = nav.parse("访问「/system/socialSubject」页面")
+    assert r["routes"] == ["/system/socialSubject"]
+    assert r["targets"] == []
+
+
+def test_route_without_page_word_also_detected():
+    assert nav.parse("访问「/system/socialSubject」")["routes"] == ["/system/socialSubject"]
+
+
+def test_page_name_is_still_a_click_target():
+    """本轮修复不能误伤：中文页面名照旧是真点击目标。"""
+    r = nav.parse("进入「社会主体管理」页面")
+    assert r["targets"] == ["社会主体管理"] and r["routes"] == []
+
+
+def test_plain_site_nav_has_no_route():
+    r = nav.parse("打开平台首页")
+    assert r["routes"] == [] and r["site"] is True
+
+
+def test_route_emits_goto_href_not_click():
+    out = []
+    sp._translate_single("访问「/system/socialSubject」页面", out, False, 0)
+    joined = "\n".join(out)
+    assert '_goto_href(page, "/system/socialSubject")' in joined
+    assert "_click_named(page, \"/system/socialSubject\")" not in joined

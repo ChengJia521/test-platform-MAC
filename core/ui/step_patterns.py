@@ -216,11 +216,20 @@ def _translate_single(s: str, out: list[str], allow_bare_input: bool,
     nav = _nav.parse(s)
     if nav:
         _chain_prefix(s[:nav["start"]], out, allow_bare_input, depth)
+        # 路由地址要先落地：这一句要去的不是首页，而是这个具体路由。
+        # 以前它混在 targets 里被当按钮名点（`_click_named(page,"/system/x")`），
+        # 运行时拿着 URL 去点按钮必然超时，其后断言连带全挂。
+        for route in nav.get("routes") or []:
+            out.append(f'    _goto_href(page, {_quote(route)})'
+                       f'  # 导航直达：步骤写的是路由地址')
         if nav["site"]:
-            out.append(cmt(f"页面级导航：{s[nav['start']:]}（由函数开头 goto 承担）"))
+            # 路由已在上一条落地；只有「纯站点导航」（无路由、无目标）才交开头 goto。
+            if not (nav.get("routes") or []):
+                out.append(cmt(f"页面级导航：{s[nav['start']:]}（由函数开头 goto 承担）"))
         elif not nav["targets"]:
-            # 「进入该页面」这类解析不出目标的：必须喊人补，不能静默变注释。
-            out.append(cmt(f"TODO: 无法解析导航目标，请补充目标名（原步骤：{s}）"))
+            if not (nav.get("routes") or []):
+                # 「进入该页面」这类解析不出目标的：必须喊人补，不能静默变注释。
+                out.append(cmt(f"TODO: 无法解析导航目标，请补充目标名（原步骤：{s}）"))
         else:
             for name in nav["targets"]:
                 if _nav.seen(name):
