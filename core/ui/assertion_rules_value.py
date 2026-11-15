@@ -29,6 +29,11 @@ _SAME_TIME_RE = re.compile(
     r"(?:起止时间|开始与结束时间|起止)\s*(?:均|都)?\s*(?:显示|展示|为)?\s*"
     r"(\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:[ T]\d{1,2}:\d{1,2}(?::\d{1,2})?)?)")
 
+# 「「A」输入框显示 N 个字符」：断的是**取值长度**，数字不是字段值。
+_CHAR_LEN_RE = re.compile(
+    r"[「『]([^」』]{1,20})[」』]\s*(?:输入框|文本框|框|字段)?\s*(?:中|内)?\s*"
+    r"(?:显示|展示|为|有)\s*(\d{1,4})\s*个字符")
+
 __all__ = ["value_branch"]
 
 
@@ -46,6 +51,16 @@ def value_branch(src: str, step: str = "") -> tuple[str, str, str] | None:
     from core.ui.assertion_tokens import _PAGING_CTX
     if _PAGING_CTX.search(src):
         return None
+    # ①.0 「「A」输入框显示 N 个字符」：数字是**长度**不是字段值。走 ① 会生成
+    #     _expect_value(page, "A", "N")，真机必红（2026-11-15 实测：31 字符边界值
+    #     被写成期望值 "31"）。否定语境（「不超过 N 个字符」）不在此断，交主链。
+    if not _NEG_RE.search(src):
+        m = _CHAR_LEN_RE.search(src)
+        if m:
+            field, n = _clean(m.group(1)), int(m.group(2))
+            if field:
+                return (f'_expect_value_len(page, "{field}", {n})', "value",
+                        f"字段「{field}」取值长度应为 {n} 个字符")
     m = _FIELD_VALUE_RE.search(src)
     if m:
         field = _clean(m.group(1))

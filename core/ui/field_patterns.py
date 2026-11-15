@@ -151,13 +151,25 @@ def _fill(s: str):
     if not m:
         return None
     quoted = re.search(r"[「'\"\[]\s*$", s[:m.start(1)]) is not None
-    label, val = clean_value(m.group(2), m.group(1).strip())
+    # 值被引号括住 = 字面量：字段名已由引号段给出，值开头那截不是字段名，不能再让
+    # clean_value 切一次（2026-11-15 实测：32 字边界值「测试企业名称三十一…」被
+    # split_field 当成「字段名+值」切掉前 6 字，填进去的值与用例原文不符）。
+    val_quoted = re.search(r"[「'\"\[]\s*$", s[:m.start(2)]) is not None
+    if val_quoted:
+        label, val = m.group(1).strip(), m.group(2).strip()
+    else:
+        label, val = clean_value(m.group(2), m.group(1).strip())
     # 「在「模板选择」输入框输入「模板A」」：字段名带引号、后面紧跟「输入框」，
     # 是明确的字段名——「模板选择」里的「选择」是名词不是动作，不按噪音丢弃
     # （否则弹层面板里的这类字段全部落 TODO，2026-10-27 实测）。
     boxed = quoted and re.match(r"\s*[」'\"\]]?\s*(?:输入框|框|字段)",
                                 s[m.end(1):]) is not None
-    if not (val and not is_noisy(val) and (boxed or not is_noisy(label))):
+    # 值被引号括住 = 字面量数据：真用例的边界值本身可能就叫「…边界值验证用例…」，
+    # 里面出现「验证/确认」不代表步骤没写完，不能按噪音丢弃（2026-11-15 实测：
+    # 31 字符边界值整步落 TODO）。裸写的值仍按噪音判——防「输入后点击确定」把
+    # 后半句当值。
+    if not (val and (val_quoted or not is_noisy(val))
+            and (boxed or not is_noisy(label))):
         return None
     if not (quoted or _CJK_RE.search(label)):
         return None
@@ -185,7 +197,9 @@ def _fill_bare(s: str, allow_bare_input: bool):
     if not m:
         return None
     label, val = clean_value(m.group(1))
-    if not val or is_noisy(val):
+    # 与 _fill 同口径：引号括住的值是字面量，不按噪音丢。
+    val_quoted = re.search(r"[「'\"\[]\s*$", s[:m.start(1)]) is not None
+    if not val or (not val_quoted and is_noisy(val)):
         return None
     if not _CJK_RE.search(label or "") and _PLATE_RE.match(val):
         # 值本身是车牌号 → 字段就是「车牌号」，不必猜第一个输入框、也不必喊人。

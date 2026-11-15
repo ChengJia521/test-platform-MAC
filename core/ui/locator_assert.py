@@ -49,6 +49,21 @@ def _expect_value(page, label, value, kind: str = "text") -> None:
                          % (label, got, want))
 
 
+def _expect_value_len(page, label, n) -> None:
+    """字段取值**长度**断言：「「A」输入框显示 N 个字符」这类边界用例。
+
+    边界用例只声明长度、不声明值，所以断取值长度而不是断具体值；空值/被截断
+    同样不许蒙混（长度不等即失败，报实际长度与内容）。
+    """
+    box = _field(page, label)
+    got = _shown_value(box, label)
+    flat = "".join(str(got or "").split())
+    if len(flat) == int(n):
+        return
+    raise AssertionError("字段「%s」取值长度应为 %s 个字符，实际 %s 个（%r）"
+                         % (label, n, len(flat), got))
+
+
 def _expect_any_text(page, *cands, wait: int = 12) -> None:
     """弱断言「结果区给出了反馈」：命中任一候选文案即通过（会等，默认 12 秒）。
 

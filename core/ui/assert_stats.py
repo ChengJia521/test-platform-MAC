@@ -32,6 +32,7 @@ def assert_stats(script: str, items: list[dict]) -> dict:
     # `_expect_any_text(...)`（数据依赖的「结果区有反馈」弱断言）同理。
     expect_lines = sum(1 for ln in lines
                        if ln.strip().startswith(("expect(", "_expect_value(",
+                                                 "_expect_value_len(",
                                                  "_expect_any_text(",
                                                  "_expect_time_range(")))
     fallback = sum(1 for ln in lines if _guard.WEAK_MARK in ln

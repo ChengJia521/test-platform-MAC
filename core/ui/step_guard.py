@@ -25,7 +25,7 @@ _EXEMPT = ("def ", "_ready(", "_settle_click", "expect(", "download_info",
 STATEMENT_MAX_LINES = 30      # 单个函数内平铺代码行上限（超了必须拆 step_NN）
 
 _ASSERT_LINE = re.compile(r"^(?:expect\(|assert\s|_expect_value\(|_expect_not_empty\("
-                          r"|_expect_any_text\(|_expect_time_range\()")
+                          r"|_expect_value_len\(|_expect_any_text\(|_expect_time_range\()")
 _TODO_MARK = "TODO: 需人工补断言"
 # 零断言兜底的那一行带这个标记（生成器写入）：可见性占位不算验证。
 WEAK_MARK = "zero-assert-fallback"
