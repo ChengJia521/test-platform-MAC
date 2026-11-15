@@ -189,7 +189,13 @@ _ROW_BODIES = ((".u-table__body tr", "uView 表体"),
 
 
 def _expect_rows(page, n) -> None:
-    """table_row_count：组件库表体优先；非首选命中打警告（不静默）。"""
+    """table_row_count：表体**至少** n 行；非首选命中打警告（不静默）。
+
+    是「至少」不是「恰好」：用例原文写的是「列表展示至少 N 条…」这类**下界**，
+    以前这里用 to_have_count(n) 断「恰好 n 行」，真实页面 13 行 vs 期望 1 行 →
+    一进页面就红，后面步骤连跑的机会都没有（2026-11-15 真机 test_06 步骤 01
+    实测即此：页面正常渲染 13 条数据，断言仍报 count '1'）。n=0 仍走旧语义。
+    """
     chosen, how = None, ""
     for css, label in _ROW_BODIES:
         try:
@@ -200,11 +206,22 @@ def _expect_rows(page, n) -> None:
         except Exception:                          # noqa: BLE001
             continue
     if chosen is None:
-        raise AssertionError("页面上没有任何表格体可断行数（期望 %s 行）" % n)
+        raise AssertionError("页面上没有任何表格体可断行数（期望至少 %s 行）" % n)
     if how != _ROW_BODIES[-1][1]:
         print("[assert-type=table_row_count] 非首选表体命中（%s），建议人工复核"
               % how)
-    expect(chosen).to_have_count(int(n))
+    want = int(n)
+    if want <= 0:
+        expect(chosen).to_have_count(0)
+        return
+    # 下界断言：等到至少 want 行。多出来的行不判死——分页大小与数据量本就不可控，
+    # 断「恰好」在真实环境里必误报，也会把「数据被误删」和「数据变多」混成同一个红。
+    for _ in range(20):                            # 20 × 500ms ≈ 10s
+        if chosen.count() >= want:
+            return
+        page.wait_for_timeout(500)
+    raise AssertionError("表格行数不足：期望至少 %s 行，实际 %s 行"
+                         % (want, chosen.count()))
 
 
 def _expect_form_error(page, msg, error_selector: str = "") -> None:

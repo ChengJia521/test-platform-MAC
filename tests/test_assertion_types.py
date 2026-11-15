@@ -91,3 +91,47 @@ def test_attach_asserts_uses_typed_fall_back(monkeypatch):
     typed = [r for r in rows if r["kind"] == "typed"]
     assert typed and typed[0]["note"].startswith("断言类型=hidden")
     assert "to_have_count(0)" in typed[0]["code"]
+
+
+_AT = {}
+exec(at.ASSERT_TYPE_HELPERS, _AT)          # 与生成脚本共用同一个 helper 块
+
+
+class _FakeLocator:
+    def __init__(self, n):
+        self._n = n
+
+    def count(self):
+        return self._n
+
+
+class _FakePage:
+    """只喂给 _expect_rows：locator() 返回固定行数，wait_for_timeout 直接返回。"""
+
+    def __init__(self, n):
+        self._n = n
+
+    def locator(self, css):
+        return _FakeLocator(self._n)
+
+    def wait_for_timeout(self, ms):
+        return None
+
+
+def test_expect_rows_is_at_least_not_exact():
+    """「至少 N 行」不能被断成「恰好 N 行」。
+
+    2026-11-15 真机根因：用例写「列表展示至少1条社会主体数据」，页面实际 13 行，
+    旧实现 to_have_count(1) 一进页面就红，后续步骤全没机会跑。
+    """
+    rows = _AT["_expect_rows"]
+    rows(_FakePage(13), 1)                             # 13 行满足「至少 1 行」
+    rows(_FakePage(1), 1)
+
+
+def test_expect_rows_reports_shortfall():
+    import pytest as _pytest
+    with _pytest.raises(AssertionError) as ei:
+        _AT["_expect_rows"](_FakePage(1), 13)
+    msg = str(ei.value)
+    assert "至少 13 行" in msg and "实际 1 行" in msg
