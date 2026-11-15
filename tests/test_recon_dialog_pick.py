@@ -1,49 +1,77 @@
-"""弹窗选取的回归锁（真机案：快照里有 role=dialog，`_capture_dialogs` 却一份没采到）。
+"""弹窗选取的回归锁（真机案：点开了弹窗，`_capture_dialogs` 却一份没采到）。
 
-根因不是「点不开」，是**选错了元素**：页面常驻多个 display:none 的弹窗空壳，
-旧的 `.first` 取 DOM 第一个 → 永远命中隐藏壳 → wait_for(visible) 必超时 → captured=0。
-这里用真实 DOM 钉住「隐藏壳排在前面时仍要选中可见的那个」。
-
-不装浏览器：Playwright 的 `:visible` 需要真实渲染，所以断言落在选择器串本身 +
-用假 locator 验证 `_pick_dialog` 走的是「可见 + last」这条路，而不是 `.first`。
+真机实测（2026-11-15，社会主体管理·新增主体）两个坑，这里各钉一条：
+1. `:visible` 必须**逐个分支加**。拼在整个逗号串末尾只修饰最后一段，
+   `[role=dialog]` 分支不受约束 → 仍命中隐藏空壳。
+2. 可见候选有 10 个，其中空壳的 innerHTML 是 0~几字节，真表单在 `.u-overlay-dialog`
+   （9700+ 字节）。所以按内容长度挑最大的，不能按 DOM 顺序取 first/last。
 """
 from __future__ import annotations
 
 from core.ui import recon_dialog as rd
 
 
-def test_pick_dialog_requires_visible():
-    """:visible 是这处修复的全部要点，掉了就退回原 bug。"""
-    assert ":visible" in rd._DLG_SEL + ":visible"
+def test_visible_applied_to_every_branch():
+    """每个候选段都要带 :visible，不能只在末尾拼一次。"""
+    for part in rd._DLG_PARTS:
+        assert part + ":visible" in rd._DLG_SEL, "%s 这分支没加 :visible" % part
+    # 拼错形态（只在末尾加一次）会留下没被修饰的分支
+    assert rd._DLG_SEL != ",".join(rd._DLG_PARTS) + ":visible"
 
 
-def test_pick_dialog_takes_last_visible_not_first():
-    """假 page/locator：记录被请求的选择器与 last/first 调用，确认取的是 last。"""
-    calls = []
+class _El:
+    def __init__(self, html):
+        self._html = html
 
-    class _Loc:
-        def __init__(self, sel):
-            self.sel = sel
+    def inner_html(self, timeout=None):
+        if self._html is None:
+            raise RuntimeError("detached")
+        return self._html
 
-        @property
-        def last(self):          # Playwright 的 last 是属性，不是方法
-            calls.append(("last", self.sel))
-            return "PICKED"
+    def locator(self, *a, **k):
+        return self
 
-        @property
-        def first(self):
-            calls.append(("first", self.sel))
-            return "WRONG"
+    def filter(self, *a, **k):
+        return self
 
-    class _Page:
-        def locator(self, sel):
-            calls.append(("locator", sel))
-            return _Loc(sel)
+    def click(self, *a, **k):
+        return None
 
-    assert rd._pick_dialog(_Page()) == "PICKED"
-    assert not [c for c in calls if c[0] == "first"], "不许走 .first（那是原 bug）"
-    sel = [c[1] for c in calls if c[0] == "locator"][0]
-    assert ":visible" in sel
-    # 跨框架候选一个都不能丢（Element/Ant/u-ui/原生 aria）
-    for part in ("[role=\"dialog\"]", ".el-dialog", ".ant-modal", "[class*=\"modal\"]"):
-        assert part in sel, "候选 %s 丢了" % part
+
+class _Loc:
+    def __init__(self, items):
+        self._items = items
+
+    def count(self):
+        return len(self._items)
+
+    def nth(self, i):
+        return self._items[i]
+
+    @property
+    def last(self):
+        return self._items[-1]
+
+
+class _Page:
+    def __init__(self, items):
+        self._items = items
+
+    def locator(self, sel):
+        assert ":visible" in sel
+        return _Loc(self._items)
+
+
+def test_pick_dialog_prefers_dialog_with_content():
+    """空壳排在前后都不能被选中，必须挑 innerHTML 最长的那个。"""
+    shell = _El("")                       # 隐藏空壳
+    tiny = _El("<div></div>")
+    real = _El("<form>%s</form>" % ("x" * 5000))
+    page = _Page([shell, tiny, real])
+    assert rd._pick_dialog(page) is real
+
+
+def test_pick_dialog_falls_back_when_nothing_readable():
+    """全取不到内容时退回最后一个，不能让调用方拿 None 崩掉。"""
+    page = _Page([_El(None), _El(None)])
+    assert rd._pick_dialog(page) is page._items[-1]

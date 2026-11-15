@@ -14,18 +14,37 @@ import os
 import re
 
 # 弹窗容器的跨框架候选（Element / Ant / u-ui / 原生 aria 都能命中）。
-_DLG_SEL = ('[role="dialog"], .el-dialog, .ant-modal, '
-            '[class*="modal"], [class*="dialog"]')
+_DLG_PARTS = ('[role="dialog"]', '.el-dialog', '.ant-modal',
+              '[class*="modal"]', '[class*="dialog"]')
+# `:visible` **必须逐个分支加**：拼在整个逗号串末尾只修饰最后一段，前面几段不受
+# 约束（2026-11-15 真机实测：写成 `_DLG_SEL + ":visible"` 时仍匹配到隐藏空壳，
+# 点击后拿到 inner_html 长度 0，弹窗字段一份没采到）。
+_DLG_SEL = ",".join(s + ":visible" for s in _DLG_PARTS)
 
 
 def _pick_dialog(page):
-    """取当前**可见**的弹窗。
+    """取当前可见且**真带内容**的那个弹窗。
 
-    必须带 `:visible`：同一页常驻多个 display:none 的弹窗空壳（真机实测 10 个
-    role=dialog），取 DOM 第一个永远命中隐藏壳 → wait_for 必超时 → 一份都采不到。
-    取 `.last` 而非 `.first`：弹窗挂载在末尾，越晚出现的越是刚点开的那个。
+    真机实测（2026-11-15，社会主体管理·新增主体）：点开弹窗后可见候选有 10 个，
+    其中只有一部分含表单——空壳 `role=dialog` 的 innerHTML 长度是 0 或几字节，
+    真正承载表单的是 `.u-overlay-dialog`（9700+ 字节）。所以按 innerHTML 长度挑
+    最大的，而不是按 DOM 顺序挑 first/last（两者都会随机命中空壳）。
     """
-    return page.locator(_DLG_SEL + ":visible").last
+    loc = page.locator(_DLG_SEL)
+    try:
+        n = loc.count()
+    except Exception:                            # noqa: BLE001
+        return loc.last
+    best, best_len = None, -1
+    for i in range(min(n, 12)):                  # 封顶，防异常页面拖慢
+        el = loc.nth(i)
+        try:
+            length = len(el.inner_html(timeout=1500))
+        except Exception:                        # noqa: BLE001  取不到就跳过
+            continue
+        if length > best_len:
+            best, best_len = el, length
+    return best if best is not None else loc.last
 
 
 def _safe_count(locator) -> int:
@@ -68,23 +87,30 @@ def _capture_dialogs(page, project: str, path: str) -> int:
                 h.dispatch_event("click")
             except Exception:                    # noqa: BLE001
                 continue
-        dlg = _pick_dialog(page)
-        try:
-            dlg.wait_for(state="visible", timeout=2500)
-        except Exception:                        # noqa: BLE001  没弹窗（跳转/抽屉/提示）→ 忽略
+        # 弹窗是异步渲染的：点完立刻取，候选还没挂出来。轮询到「可见且带内容」为止。
+        dlg, html = None, ""
+        for _ in range(6):                       # ≈3s，够 SPA 渲染一个表单
+            page.wait_for_timeout(500)
+            cand = _pick_dialog(page)
+            try:
+                html = cand.inner_html(timeout=1500)
+            except Exception:                    # noqa: BLE001
+                continue
+            if html and len(html) > 30:
+                dlg = cand
+                break
+        if dlg is None:                          # 没弹窗（跳转/抽屉/提示）→ 忽略
             try:
                 triggers.nth(i).press("Escape")
             except Exception:                    # noqa: BLE001
                 pass
             continue
         try:
-            html = dlg.inner_html()
-            if html and len(html) > 30:
-                out = os.path.join(kb_dir, f"{fname}.dialog.{captured + 1}.html")
-                with open(out, "w", encoding="utf-8") as fh:
-                    fh.write(html)
-                captured += 1
-        except Exception:                        # noqa: BLE001
+            out = os.path.join(kb_dir, f"{fname}.dialog.{captured + 1}.html")
+            with open(out, "w", encoding="utf-8") as fh:
+                fh.write(html)
+            captured += 1
+        except OSError:                          # noqa: BLE001
             pass
         # 关弹窗恢复页面，避免影响后续菜单发现
         try:

@@ -146,8 +146,13 @@ def _scan_path(page, project: str, path: str, url: str) -> dict:
 
 def recon(project: str, url: str, paths=None, user: str = "", pwd: str = "",
           headed: bool = False, force: bool = False,
-          follow_menus: bool = True, menu_hints: list | None = None) -> dict:
+          follow_menus: bool = True, menu_hints: list | None = None,
+          dialogs: bool = False, options: bool = False, **_kw) -> dict:
     """跑一次侦察。返回 {ok, pages:[…], login, map_files, elapsed, error}。
+
+    dialogs/options 与 recon_bsk.recon 签名对齐后**有意忽略**：本后端每次走页都
+    无条件采弹窗（_scan_path → _capture_dialogs）、下拉按上下文采完，没有开关可言。
+    收下它们只为让 dispatch 的统一透传不炸（2026-11-15 实测 --dialogs 直接 TypeError）。
 
     失败一律返回 `ok=False` + 可读原因（不抛异常）：侦察是「生成前的可选增强」，
     它出错不能把整个页面打成 500。
