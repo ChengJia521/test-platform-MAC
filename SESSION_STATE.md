@@ -476,6 +476,27 @@ open("<run>/script_regen.py","w",encoding="utf-8").write(script)
 ```
 
 
+### 已修：第 3 类「错页」根因＝「页面菜单」用连字符分层（`9ca75bf`）
+
+**根因**：`core/ui/nav_prelude.py::page_lines` 只按 `[>＞]` 切「页面菜单」列，
+`len(parts) < 2` 就判成「单级，不补进页导航」。而这个项目 115 条的「页面菜单」
+全量形态只有两种：**93 条 `平台运营管理-用户与权限管理-社会主体管理`（连字符分层）**、
+22 条单级 `社会主体管理`，**从不用 `>`**。于是 93 条的进页导航整条丢失，脚本只
+`_goto` 默认首页，在首页上找不到目标字段 —— 这就是「错页 22 条」：失败页恒为
+`/resourceVisual/coldStorageResource`（冷库资源看板）。
+
+**修法**：新增 `_MENU_SEP = re.compile(r"[>＞→/／｜|－—-]+")`，`page_lines` 按它
+切分取最后两级。`_nav_menu` 本身能处理名字里的连字符（精确匹配落空取最后一段），
+多切一级只多一个候选，不会点错。锁测试 `test_page_lines_accepts_hyphen_separator`
+（`tests/test_ui_login_nav_prelude.py`）。
+
+**真机验证**（重新生成 `script_regen3.py`，93 处生成 `_nav_menu(...)  # 前置导航`）：
+test_101/test_102 失败 URL 由首页 → **正确页 `/system/socialSubject`**，错页症状消失；
+剩余失败是该页搜索区确实只有「主体名称/统一社会信用代码/主体类型」、**没有
+「下属用户数」字段**（用例引用了不存在的字段，属用例质量，归「确页后仍败」类）。
+
+单测 2362 passed / 2 skipped，`ci_gate.json min_passed` → 2362。
+
 ---
 
 ## 十、恢复后的第一个动作
