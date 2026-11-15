@@ -34,8 +34,8 @@ _CHAR_LEN_RE = re.compile(
     r"[「『]([^」』]{1,20})[」』]\s*(?:输入框|文本框|框|字段)?\s*(?:中|内)?\s*"
     r"(?:显示|展示|为|有)\s*(\d{1,4})\s*个字符")
 
-# 「「A」输入框仅保留前 18 位「…」，第 19 位「B」未录入」= 输入被长度截断，
-# 该断的是「该字段取值长度 = 18」，不是页面正文里出现那段字符串。
+# 「「A」输入框仅保留前 N 位「…」，第 N+1 位「B」未录入」= 输入被长度截断，
+# 该断的是「该字段取值长度 = N」，不是页面正文里出现过那段字符串。
 _KEEP_FIRST_RE = re.compile(
     r"[「『]([^」』]{1,20})[」』]\s*(?:输入框|文本框|框|字段)?\s*(?:中|内)?\s*"
     r"(?:仅|只|最多|只能)?\s*(?:保留|留下|截取|截断到|截断为|录入)\s*前\s*(\d{1,4})\s*位")
@@ -68,8 +68,8 @@ def value_branch(src: str, step: str = "") -> tuple[str, str, str] | None:
                 return (f'_expect_value_len(page, "{field}", {n})', "value",
                         f"字段「{field}」取值长度应为 {n} 个字符")
     # ①.1 「仅保留前 N 位」：同上，数字是长度；落到弱断言会变成
-    #     `expect(page.locator("body")).to_contain_text(…)`——input 的值不在
-    #     正文里，永远假失败（2026-11-15 真机 test_29 步骤 03 实测）。
+    #     `expect(page.locator("body")).to_contain_text(…)`——输入控件的值在
+    #     value 属性里、不在正文里，永远假失败（2026-11-15 真机实测）。
     if not _NEG_RE.search(src):
         m = _KEEP_FIRST_RE.search(src)
         if m:

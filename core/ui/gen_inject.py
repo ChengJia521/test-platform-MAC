@@ -31,7 +31,7 @@ def _resolve_block(project: str) -> str:
     from core.ui import field_alias as _fa
     out = ["# 定位降级链生成期常量（来源：heal_kb / 快照签名 / 选择器注册表）",
            # 文档字段名 → 页面字段名（项目 config/vocab_alias.json 的 field_alias）。
-           # 空表 = 零变化；字段叫什么名字是项目事实，代码里一个字都不写。
+           # 空表 = 零变化；字段叫什么名字是项目事实，代码里不写任何具体名字。
            "FIELD_ALIAS = %r" % (_fa.current() if project else {}),
            "KB_PATCHES = %r" % (load_kb_patches(project) if project else {}),
            "PAGE_SIGS = %r" % (load_page_sigs(project) if project else {}),

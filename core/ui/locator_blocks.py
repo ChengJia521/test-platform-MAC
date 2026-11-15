@@ -47,9 +47,9 @@ def _by_role(page, role, name):
     return page.get_by_role(role, name=name).first
 
 _NOTE_RE = re.compile(r"[（(【\[][^）)】\]]{0,30}[）)】\]]")
-# 字段名后面的括号注解（「统一信用代码（待确认：实测口径）」）不属于字段名：
-# 用例文档里的「待确认：口径」是给人看的，页面不可能有这串字。
-# 在入口统一摘掉，一处守卫覆盖全部调用方（_fill/_select_value/断言共用）。
+# 字段名后面跟的括号注解不属于字段名：那是文档里给人看的「待确认：口径」，
+# 页面上不可能存在这串字。在入口统一摘掉，一处守卫覆盖所有调用方
+# （取值/选区/断言都走 _field）。注解内容是项目事实，代码只认括号形态。
 def _strip_note(txt):
     """摘掉名字里的括号注解；摘空了就退回原文（防把名字整个吃掉）。"""
     raw = str(txt or "")
@@ -76,8 +76,8 @@ def _field(page, label, kind: str = "text"):
     names = _loc_names(label) or [str(label)]
     # 文档里的字段叫法与页面叫法不同 = **项目事实**（config/vocab_alias.json 的
     # field_alias），不写进通用代码：这里只按配置把候选名展开，配置为空则零变化。
-    # 2026-11-15 真机：用例写「统一信用代码」，页面叫「统一社会信用代码」，
-    # 精确/包含两轮属性匹配全灭 → 整步报「找不到字段」。
+    # 2026-11-15 真机：用例的字段写法与页面真名差几个字，精确/包含两轮属性
+    # 匹配全灭 → 整步报「找不到字段」。差哪几个字由项目配置说了算。
     for _al in (globals().get("FIELD_ALIAS") or {}).get(str(label).strip(), ()):
         if _al and _al not in names:
             names.append(_al)
