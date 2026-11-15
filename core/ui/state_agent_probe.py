@@ -34,6 +34,14 @@ MAX_PHRASES = 40        # 喂给模型的待补文案上限（超了下轮再补
 # 操作反馈不是「页面文案」：开合按钮自身文字会随点击翻转（真机「更多筛选条件 展开条件」
 # 点完变「收起条件」），加载态也不算证据（真机「查询中...」被当成一条文案入库）。
 # 只按形态判，不认项目词——任何项目的开合控件都是这个规律。
+# 待补清单的粒度：账本存的是**整句预期**（「101 个字符被拒绝：该长度无法提交。」），
+# 而页面上真实存在的是其中引号内那截原子文案（「导出任务已提交…」）。直接拿整句
+# 去页面上找永远对不上（2026-11-15 实测：模型对整句完全无从下手）。
+_QUOTED = re.compile(r'["「]([^"」]{2,40})["」]')
+# 这些是**用例在描述页面行为**，不是页面上的字（「页面重新加载，列表仍展示…」
+# 永远不会以这整句出现在 DOM 里）。含这些词且无引号的整句一律不进待补清单——
+# 塞给模型只会让它一头雾水（2026-11-15 实测：24 条里一半是这种）。
+_DESCRIPTIVE = re.compile(r"页面|列表|输入框|分页|弹窗|详情|重新|展示|显示为|结果中|字段")
 _UI_FEEDBACK = re.compile(
     r"^(展开|收起|加载中|查询中|请稍候|正在(查询|加载|渲染))[^，。；]{0,6}[.…。]*$")
 
@@ -81,20 +89,67 @@ def _call_llm(prompt: str) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
+def _atoms(text: str) -> list[str]:
+    """整句预期 → 可落地的原子文案。
+
+    规则：有引号就抽引号内的（那才是页面原话）；没引号时，只有**不像在描述页面
+    行为**的短句才保留（「导出任务已提交…」是提示，「页面重新加载，列表仍展示…」
+    是描述，后者永远不会以原句出现在 DOM 里）。
+    """
+    raw = str(text or "").strip()
+    got = [x.strip() for x in _QUOTED.findall(raw) if x.strip()]
+    if got:
+        return got
+    return [] if _DESCRIPTIVE.search(raw) else ([raw] if raw else [])
+
+
 def pending_phrases(project: str, limit: int = MAX_PHRASES) -> list[str]:
-    """待补清单：断言账本标了 text_unverified、而页面证据/事实库里都没有的字。"""
+    """待补清单：账本里「转不出断言、且理由是页面文案没见过」的那些预期原文。
+
+    两个来源都要看，缺一不可（2026-11-15 实测踩到）：
+    - `rows` 里 evidence 标了 `text_unverified#`——生成脚本时判定「页面上找不到」；
+    - `skipped` 里理由是「RAG 无命中 / 页面无文案 / 需人工确认页面文案」——
+      补断言阶段就发现页面没给过这些字，**比 text_unverified 更常见**（实测某项目
+      31 条 skipped 里 23 条属这类）。只认前者会让补洞永远没活干。
+
+    已在事实库/静态快照里见过的文案不算待补——那已经采到了，缺的是断言而不是证据。
+    """
     from core.ui import assertion_cache
+    from core.ui import page_evidence
+    data = assertion_cache.load(project)
     out: list[str] = []
-    for row in (assertion_cache.load(project).get("rows") or {}).values():
-        ev = str(row.get("evidence") or "")
-        if not ev.startswith("text_unverified#"):
+
+    def _want(phrase: str) -> bool:
+        p = str(phrase or "").strip()
+        if not p or not state_facts.keep(p) or p in out:
+            return False
+        if state_facts.has(p, project):
+            return False                           # 动态文案库已有
+        try:
+            if page_evidence.has(p, project):
+                return False                       # 静态快照/证据链已有
+        except Exception:                          # noqa: BLE001  证据层不可用不算命中
+            pass
+        return True
+
+    for row in (data.get("rows") or {}).values():
+        ev = str((row or {}).get("evidence") or "")
+        if ev.startswith("text_unverified#"):
+            for atom in _atoms(ev[len("text_unverified#"):]):
+                if _want(atom):
+                    out.append(atom)
+                    if len(out) >= limit:
+                        return out
+    # skipped：理由里点名「页面文案」的才捞，别的（格式/结构/需人工看图）补洞也救不了
+    for text, info in (data.get("skipped") or {}).items():
+        reason = str((info or {}).get("reason") if isinstance(info, dict) else info or "")
+        if not any(k in reason for k in ("RAG", "页面文案", "页面无", "需人工确认页面")):
             continue
-        phrase = ev[len("text_unverified#"):].strip()
-        if phrase and state_facts.keep(phrase) and not state_facts.has(phrase, project):
-            if phrase not in out:
-                out.append(phrase)
-        if len(out) >= limit:
-            break
+        for atom in _atoms(text):
+            if _want(atom):
+                out.append(atom)
+                if len(out) >= limit:
+                    return out
     return out
 
 
@@ -249,10 +304,18 @@ def run(project: str, url: str, user: str = "", pwd: str = "",
     from core.ui import recon as engine
     from core.ui import recon_collect as rc
     from core.ui import selectors
+    from core.ui.recon_env import _env_profile
     phrases = pending_phrases(project)
     if not phrases:
-        return {"ok": True, "skipped": "没有待补文案（text_unverified 清单为空）",
+        return {"ok": True, "skipped": "没有待补文案（账本里没有缺页面文案的条目）",
                 "pages": [], "hits": []}
+    # 登录入口与账号优先取项目配置：根地址未登录可能只渲染空壳（不跳 /login），
+    # 拿它当登录页会「登录成功但页面是空的」（2026-11-15 实测，环境配置里已写明）。
+    cfg = _env_profile(project) or {}
+    login_url = str(((cfg.get("login") or {}).get("url")) or "").strip() or url
+    acc = (cfg.get("accounts") or [{}])[0] if cfg.get("accounts") else {}
+    user = str(user or acc.get("user") or acc.get("username") or "")
+    pwd = str(pwd or acc.get("password") or "")
     started = time.time()
     pages_out, all_hits = [], list(phrases)
     try:
@@ -268,7 +331,7 @@ def run(project: str, url: str, user: str = "", pwd: str = "",
                 page = ctx.new_page()
                 page.set_default_timeout(15000)
                 ns = engine._login_ns(url, user, pwd)
-                ns["_goto"](page, url)
+                ns["_goto"](page, login_url)
                 if ns.get("_pwd_visible") and ns["_pwd_visible"](page):
                     return {"ok": False, "error": "停在登录页：账号未通过或需人工验证"}
                 from core.ui.recon_scan import settle

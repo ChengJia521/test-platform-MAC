@@ -30,12 +30,31 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-XLSX = "data/uploads/【商用大数据】-UI测试用例-修改后.xlsx"
-PROJECT = "商用大数据"
+# 目标项目与用例文件由命令行给（--project / --xlsx），不再写死：
+# 换项目只换参数。这里留空串，main() 里赋值后 _convert/_validate 才用得上
+# ——那几个函数读的是模块级 PROJECT（RAG 检索与字面量守卫都要按项目走）。
+XLSX = ""
+PROJECT = ""
 BATCH = 10                     # 一次请求里放多少条预期
 # 结构属性白名单：这些不是「页面文案」，是元素状态的通用表达，允许不在原文中
 _STRUCT = {"active", "selected", "aria-selected", "true", "false", "disabled",
            "readonly", "login", "checked", "expanded", "cursor"}
+
+
+def _guess_xlsx(project: str) -> str:
+    """没给 --xlsx 时，从项目目录挑一个 UI 用例文件（最新的优先）。
+
+    约定：`data/projects/<项目>/cases/ui/*.xlsx`。只正常命中一个就返回它；
+    多个时取 mtime 最新的，并在调用方打印出来让人确认——**不静默猜测**。
+    """
+    folder = ROOT / "data" / "projects" / project / "cases" / "ui"
+    if not folder.is_dir():
+        return ""
+    files = [f for f in folder.glob("*.xlsx") if "result" not in f.stem]
+    if not files:
+        return ""
+    newest = max(files, key=lambda f: f.stat().st_mtime)
+    return str(newest.relative_to(ROOT))
 
 
 def _load_env() -> None:
@@ -282,12 +301,38 @@ def _report(project: str, cases: list[dict]) -> dict:
     return st
 
 
+def _arg(name: str, default: str = "") -> str:
+    """读 `--name value` 或 `--name=value`；没给返回默认值。"""
+    for i, a in enumerate(sys.argv):
+        if a == name and i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        if a.startswith(name + "="):
+            return a.split("=", 1)[1]
+    return default
+
+
 def main() -> int:
+    global PROJECT, XLSX
     _load_env()
     from core.agents.case_agent.spec import read_workbook
     from core.ui import assertion_cache as ac
-    cases = read_workbook(str(ROOT / XLSX))
     only_stats = "--stats" in sys.argv
+    PROJECT = _arg("--project", PROJECT).strip()
+    if not PROJECT:
+        print("用法：python scripts/fill_assertions.py --project <项目名> "
+              "[--xlsx <用例文件>] [--stats]")
+        print("  项目名与侦察/生成时用的一致（data/projects/<项目>/），换项目只换参数。")
+        return 2
+    XLSX = _arg("--xlsx", "").strip() or _guess_xlsx(PROJECT)
+    if not XLSX:
+        print("找不到用例文件：请用 --xlsx 指定，或放到 "
+              "data/projects/%s/cases/ui/ 下" % PROJECT)
+        return 2
+    if not (ROOT / XLSX).is_file():
+        print("用例文件不存在：%s" % XLSX)
+        return 2
+    print("项目：%s\n用例：%s" % (PROJECT, XLSX))
+    cases = read_workbook(str(ROOT / XLSX))
     cache = ac.Cache(PROJECT)
     if not only_stats:
         rows, _ = _pending(cases)

@@ -116,6 +116,45 @@ class _FakePage:
         pass
 
 
+def test_pending_includes_skipped_page_copy(kb, monkeypatch):
+    """回归：只认 text_unverified 会让补洞永远没活干。
+
+    实测某项目 31 条 skipped 里 23 条是「页面文案没见过」——那才是补洞的主战场。
+    """
+    from core.ui import assertion_cache
+    cache = {"rows": {},
+             "skipped": {"页面提示「导出任务已提交」": {"reason": "RAG: 无命中，需人工确认页面文案"},
+                         "101 个字符被拒绝：该长度无法提交。": {"reason": "需人工确认页面文案"},
+                         "格式必须为日期": {"reason": "请求次数无法用断言表达"}}}
+    monkeypatch.setattr(assertion_cache, "load", lambda p: cache)
+    got = ap.pending_phrases("P")
+    # 抽引号内的原子文案：整句「页面提示「导出任务已提交」」里页面上真实存在的是
+    # 引号那截；拿整句去 DOM 里找永远对不上（2026-11-15 真机实测）
+    assert "导出任务已提交" in got
+    assert "101 个字符被拒绝：该长度无法提交。" in got
+    assert "格式必须为日期" not in got        # 补洞救不了的别塞给模型
+
+
+def test_pending_drops_descriptive_sentences(kb, monkeypatch):
+    """用例在描述页面行为，不是页面原话——这类整句塞给模型只会让它无从下手。"""
+    assert ap._atoms("页面重新加载，列表仍展示刷新前的结果。") == []
+    assert ap._atoms("输入框完整保留 18 个字符（末位字符不丢失）。") == []
+    # 真提示保留（带引号就抽引号，不带引号且不像描述就留原句）
+    assert ap._atoms("页面提示「导出任务已提交，请前往下载中心查看」") == \
+        ["导出任务已提交，请前往下载中心查看"]
+    assert ap._atoms("101 个字符被拒绝：该长度无法提交。") == \
+        ["101 个字符被拒绝：该长度无法提交。"]
+
+
+def test_pending_skips_already_evidenced(kb, monkeypatch):
+    """事实库里已有的文案不算待补（采到了，缺的是断言不是证据）。"""
+    from core.ui import assertion_cache
+    sf.save("P", "/q", [{"name": "n", "action": "c", "added": ["查询成功0条"]}])
+    monkeypatch.setattr(assertion_cache, "load", lambda p: {
+        "rows": {}, "skipped": {"查询成功0条": {"reason": "需人工确认页面文案"}}})
+    assert ap.pending_phrases("P") == []
+
+
 def test_probe_loop_into_facts(kb, monkeypatch):
     # 库里有断言账本的 text_unverified，事实库里没有 → 在待补清单
     from core.ui import assertion_cache
