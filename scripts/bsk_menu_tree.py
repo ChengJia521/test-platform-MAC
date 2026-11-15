@@ -33,6 +33,8 @@ _TAB_RE = re.compile(r'^\s*(?:@e\d+\s+)?tab "([^"]+)"')
 
 # 直达页里这些是**操作按钮**不是功能分区，混进菜单树会把「查询/刷新」当页面名。
 # 只收通用交互词，不含任何业务名词。
+MAX_ITEMS = 64        # 页内功能项上限：挡噪声，不截同页真实功能
+
 _NOISE = ("查询", "搜索", "重置", "刷新", "导出", "导入", "下载", "上传", "保存",
           "提交", "删除", "新增", "编辑", "修改", "取消", "确定", "关闭", "返回",
           "收起菜单", "全屏", "批量", "打印", "复制", "查看", "选择")
@@ -101,7 +103,12 @@ def _page_groups(snapshot_text: str) -> list[str]:
             continue
         if name not in items:
             items.append(name)
-    return items[:16]
+    # 上限只挡噪声（图形页按钮常成百上千）。真机实测：一屏管全车的追踪功能与
+    # 追踪方式会一起落进这里，16 会把同页功能截掉一半。
+    if len(items) > MAX_ITEMS:
+        print("  警告：页内功能项 %d 个超过上限 %d，只保留前 %d 个，请人工核对快照"
+              % (len(items), MAX_ITEMS, MAX_ITEMS))
+    return items[:MAX_ITEMS]
 
 
 def _page_tabs(sid: str, ref: str, ctx: str) -> list[str]:
