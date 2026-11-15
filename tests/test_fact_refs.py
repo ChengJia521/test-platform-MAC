@@ -205,3 +205,37 @@ def test_undeclared_path_segment_is_still_reported():
     """放宽引号与长度，但不能放过真编造：首段不在声明里的路径照旧要报。"""
     r = fr.audit([_nav_case("凭空顶级菜单-用户与权限管理-社会主体管理")], _NAV_REQ)
     assert [n for _, n in r["bad_menus"]] == ["凭空顶级菜单-用户与权限管理-社会主体管理"]
+
+
+# ------------------------------------------------------------------ 平台自加尾缀
+# 教训（2026-11-15）：`fact_observed` 核对后在名字后面贴「（待确认：实测口径）」，
+# 这是**平台自己加的标记**，不是页面上真叫这个名字。它随用例一起进核前，被
+# `page_refs`/`field_refs` 原样抽出来去查出处，必然查不到 → 每条都变假「编造」。
+# 真实交付稿因此还剩 10 处误报（页面名 3 + 字段名 7），全是这一处。
+
+def test_self_mark_suffix_is_stripped():
+    assert fr.strip_self_mark("下载中心（待确认：实测口径）") == "下载中心"
+    assert fr.strip_self_mark("统一信用代码(待确认:实测口径)") == "统一信用代码"
+
+
+def test_self_mark_stripped_repeatedly_if_stacked():
+    """旧稿被再次核对会叠两层标记，剥一次不够。"""
+    assert fr.strip_self_mark("甲（待确认：实测口径）（待确认：实测口径）") == "甲"
+
+
+def test_normal_parenthesis_is_kept():
+    """只剥「待确认」标记；页面名自带括号是名字的一部分，动了就核错对象。"""
+    assert fr.strip_self_mark("用户管理（含子账号）") == "用户管理（含子账号）"
+    # 标记不在尾缀位置时不剥（那是正文里的括号，不是平台贴的尾巴）
+    assert fr.strip_self_mark("A（待确认）B") == "A（待确认）B"
+
+
+def test_self_mark_does_not_cause_fabrication_report():
+    """回归锁：带平台尾缀的名字，核对结果必须与不带尾缀时完全一致。"""
+    tpl = "进入「{p}」页面，在「{f}」输入框填值"
+    req = "下载中心 统一信用代码"
+    plain = fr.audit([_case(tpl.format(p="下载中心", f="统一信用代码"))], req)
+    marked = fr.audit([_case(tpl.format(p="下载中心（待确认：实测口径）",
+                                     f="统一信用代码（待确认：实测口径）"))], req)
+    assert plain["bad_pages"] == marked["bad_pages"] == []
+    assert plain["bad_fields"] == marked["bad_fields"] == []

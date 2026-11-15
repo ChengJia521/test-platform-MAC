@@ -67,25 +67,43 @@ def _uniq(seq):
     return out
 
 
+# 平台自己贴在名字后面的核对标记：「某页面（待确认：实测口径）」。
+# 它由 `fact_observed._MARK` 在**同一轮生成里**追加，不是页面上真叫这个名字；
+# 带着它去核对出处必然 miss，于是每条都变成假「页面名/字段名编造」。
+# 实测某项目交付稿还剩 10 处误报（页面名 3 + 字段名 7），全是这一处。
+# 只认两种写法：全角括号（平台写法）与半角括号（手工订正过）。
+_SELF_MARK = re.compile(r"\s*[（(][^（()）\n]*待确认[^（()）\n]*[）)]\s*$")
+
+
+def strip_self_mark(name: str) -> str:
+    """剥掉平台自加的「（待确认…）」尾缀，只用于出处核对，不改用例原文。"""
+    s = str(name or "")
+    prev = None
+    while prev != s:                      # 可能叠加（旧稿 + 再次核对）
+        prev = s
+        s = _SELF_MARK.sub("", s).strip()
+    return s
+
+
 def _blob(case: dict) -> str:
     return " ".join(str(case.get(k) or "") for k in _TEXT_COLS)
 
 
 def page_refs(case: dict) -> list[str]:
     """用例里被当作页面/面板名引用的词。"""
-    return _uniq(m.group(1).strip() for m in _PAGE_REF.finditer(_blob(case)))
+    return _uniq(strip_self_mark(m.group(1)) for m in _PAGE_REF.finditer(_blob(case)))
 
 
 def menu_refs(case: dict) -> list[str]:
     """用例里被当作导航菜单名引用的词（「经菜单「X」」）。"""
-    return _uniq(m.group(1).strip() for m in _MENU_REF.finditer(_blob(case)))
+    return _uniq(strip_self_mark(m.group(1)) for m in _MENU_REF.finditer(_blob(case)))
 
 
 def field_refs(case: dict) -> list[str]:
     """用例里被当作字段/控件名引用的词。"""
     blob = _blob(case)
-    names = [m.group(1).strip() for m in _FIELD_REF.finditer(blob)]
-    names += [m.group(1).strip() for m in _FIELD_BY_VERB.finditer(blob)]
+    names = [strip_self_mark(m.group(1)) for m in _FIELD_REF.finditer(blob)]
+    names += [strip_self_mark(m.group(1)) for m in _FIELD_BY_VERB.finditer(blob)]
     return _uniq(names)
 
 
@@ -253,7 +271,7 @@ def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
                 continue
             (derived if _derived(name, g) else bad_pages).append((title, name))
         menus = list(menu_refs(case))
-        col = str(case.get("页面菜单") or "").strip()
+        col = strip_self_mark(case.get("页面菜单") or "")
         if col:
             # 「页面菜单」列是执行人找入口的直接依据，裸值没有「经菜单「X」」
             # 这种引号标记，旧写法完全核不到（实测该列写了一条需求里查不到
