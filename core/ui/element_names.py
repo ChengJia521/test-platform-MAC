@@ -91,16 +91,33 @@ ICON_HINTS_DEFAULT: dict[str, tuple[str, ...]] = dict(ICON_HINTS)
 # 必须注册在 CLICK_HELPERS 之后）。三个字典由 __*_REPR__ 占位符注入：
 # 内置默认 ⊕ config/vocab_names.json 叠加（core/ui/element_names.use）。
 ALIAS_HELPERS = '''
-def _name_candidates(name):
-    """按钮名候选：自身 + 去空格变体。
+def _name_pattern(name):
+    """名字 → **空白无关**的正则（去掉全部空白后逐字插入空白量词）。
 
-    中文按钮常被框架拆成两字一组（uView/Element 的「确 定」「取 消」），
-    用例写「确定」而页面写「确 定」时逐字匹配必空。只做**空格**归一，
-    不改文案、不做模糊推断（框架级呈现差异，不进项目词表）。
+    中文两字按钮被框架拆开排版是常态（uView/Element 的「确 定」「取 消」），
+    而 Playwright 的 name=/get_by_text 都是**逐字连续子串**匹配：
+    「确定」在「确 定」里并不连续，精确与非精确**全部 count=0**（2026-11-15
+    实测 7 种写法只有带空格的 has-text 命中），L2 的 `:has-text("确定")`
+    同样 0 命中，所以整条降级链一起失守。
+    归一成「确」+空白量词+「定」的模式后，三种写法都能命中，且不会误伤
+    「确认」这类别的词（逐字仍要顺序一致）。只做**空白**归一，不改文案、
+    不做模糊推断——框架级呈现差异，不进项目词表。
+    """
+    sq = "".join(str(name or "").split())
+    if not sq:
+        return ""
+    # 锚定：Playwright 传 regex 时忽略 exact，锚住才是「整名相等」语义
+    return r"^\\s*" + r"\\s*".join(re.escape(c) for c in sq) + r"\\s*$"
+
+
+def _name_candidates(name):
+    """按钮名候选：原名 + 空白无关正则（正则在最后，原名能命中时行为不变）。
+
+    必须 compile 再传：Playwright 只有收到 Pattern 才走正则，传字符串一律按字面量。
     """
     n = str(name or "")
-    sq = "".join(n.split())
-    return [n] if not sq or sq == n else [n, sq]
+    pat = _name_pattern(n)
+    return [n] if not pat else [n, re.compile(pat)]
 
 
 # --------------------------------------------------------------- 同义词 / 开闸
