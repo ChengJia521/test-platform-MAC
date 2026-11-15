@@ -452,6 +452,30 @@ L2 的 `:has-text("确定")` 同样 0 命中，整条降级链一起失守。
 **踩过的坑（别再犯）**：手动跑 run 时必须像平台那样补 `runs.write_script()` +
 `runs.copy_input()` 两件事，否则 `ci_gate` 第 4 维读到覆盖率 0（分母对不上）。
 
+### 9.5【最高优先，2026-11-15 实证】85 条失败是对着**陈旧快照**跑的
+
+`runs/<时间戳>/script.py` 是生成那一刻的**自包含快照**，不会跟着 `core/` 的修复变化。
+本次 run（20261115-172625）内嵌的 `_name_candidates` 仍是旧版（只做去空格字面量），
+**没有** `4ad9d81` 加的空白无关正则 —— 所以「点击-找不到按钮 25 条」里所有「确 定」
+类拆字按钮失败，用当前 core 重新生成后就消失了。
+
+实证：用当前 core 对同一份 `input.xlsx` 重新 `generate()`（115 条，diff +154/-121 行），
+把结果放成 `runs/20261115-172625/script_regen.py` 真机跑：
+- `test_08_异常新增时统一社会信用代码重复被拒绝` **failed → passed**（原报「找不到可点击的『确定』」）。
+- `test_27`、`test_57` 仍红，但报错换了一类（断言口径 / 期望值提取），不再是定位失败。
+
+**结论（别再重查）**：评估任何 `core/` 修复的真实收益前，**必须先用当前 core 重新
+生成脚本**，否则结论全是假的（`_expect_rows` 当时也要手动补进 run 的 script.py 才转绿）。
+重新生成的最小方法（不改平台、不落盘覆盖原 run）：
+```python
+from core.agents.web_agent.spec import read_cases
+from core.ui.script_generator import generate
+cases = read_cases("data/projects/<项目>/runs/<run>/input.xlsx")
+script, skipped = generate(cases, "<BASE_URL>", "<项目>", report={})
+open("<run>/script_regen.py","w",encoding="utf-8").write(script)
+```
+
+
 ---
 
 ## 十、恢复后的第一个动作
