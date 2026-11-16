@@ -99,6 +99,34 @@ def _module_norm(text: str) -> str:
     return re.sub(r"[\s>＞\-—–_·/]+", "", str(text or ""))
 
 
+def module_alignment(cases: list[dict], project: str) -> dict:
+    """模块名对齐生成计划的情况：{total, matched, unmatched}。
+
+    单独成函数是给基线脚本用的（判据只能有一处，`_module_section` 也走这里）。
+    """
+    names = [str(k) for k in spec.group_by_module(cases)]
+    if not names or not project:
+        return {"total": len(names), "matched": 0, "unmatched": names, "plan": False}
+    try:
+        from core.generator import gen_plan
+
+        plan = gen_plan.build(str(project))
+    except Exception:                          # 计划算不出来就不判，别挡住基线
+        plan = {}
+    units = [_module_norm(u.get("name")) for u in (plan.get("units") or [])
+             if str(u.get("name") or "").strip()]
+    if not units:
+        return {"total": len(names), "matched": 0, "unmatched": names, "plan": False}
+
+    def _hit(n: str) -> bool:
+        norm = _module_norm(n)
+        return bool(norm) and any(norm == u or norm in u or u in norm for u in units)
+
+    unmatched = [n for n in names if not _hit(n)]
+    return {"total": len(names), "matched": len(names) - len(unmatched),
+            "unmatched": unmatched, "plan": True}
+
+
 def _module_section(cases: list[dict], project: str = "") -> dict:
     """模块名闸（G16）：提示语残留/章节号硬拦；对不上生成计划的只提醒。
 
@@ -114,28 +142,14 @@ def _module_section(cases: list[dict], project: str = "") -> dict:
                for n in names
                if _MODULE_LEAK.search(n) or len(n) > _MODULE_MAX]
     warnings: list[dict] = []
-    if project and names:
-        try:
-            from core.generator import gen_plan
-
-            plan = gen_plan.build(str(project))
-        except Exception:                      # 计划算不出来就不判，不许挡住交付
-            plan = {}
-        units = [_module_norm(u.get("name")) for u in (plan.get("units") or [])
-                 if str(u.get("name") or "").strip()]
-        if units:
-            unmatched = [n for n in names
-                         if not any(_module_norm(n) and
-                                    (_module_norm(n) == u or _module_norm(n) in u
-                                     or u in _module_norm(n))
-                                    for u in units)]
-            if unmatched:
-                warnings.append({
-                    "code": "G16w",
-                    "detail": f"{len(unmatched)}/{len(names)} 个模块名对不上生成计划单元"
-                              f"（按页面切分或命名不一致）："
-                              + "、".join(n[:16] for n in unmatched[:8])
-                              + ("…" if len(unmatched) > 8 else "")})
+    align = module_alignment(cases, project)
+    if align["plan"] and align["unmatched"]:
+        warnings.append({
+            "code": "G16w",
+            "detail": f"{len(align['unmatched'])}/{align['total']} 个模块名对不上生成计划单元"
+                      f"（按页面切分或命名不一致）："
+                      + "、".join(n[:16] for n in align["unmatched"][:8])
+                      + ("…" if len(align["unmatched"]) > 8 else "")})
     return {"blocked": blocked, "warnings": warnings, "total": len(names)}
 
 
