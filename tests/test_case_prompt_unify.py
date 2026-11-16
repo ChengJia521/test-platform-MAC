@@ -12,12 +12,15 @@ from core.generator.case_generator import build_prompt
 
 # 两条路径都必须出现的口径锚点（与 dimensions.REQUIRED_BY_PRIORITY 一致）。
 _ANCHORS = ("八维全覆盖", "N/B/E/A", "N/B/T/E/A/D/I/S", "写操作禁止标 P2", "幂等")
+# 2026-11-16：路径①改成上界口径（八维全铺是 3876 条的直接来源），不再要求
+# 「八维全覆盖」；路径②（case_generator 直连）仍是旧口径，收口另行安排。
+_AGENT_ANCHORS = ("矩阵是评审尺子", "每模块每类 ≤2 条", "N/B/E", "写操作禁止标 P2")
 
 
 def test_case_agent_prompt_carries_dim_policy():
-    """路径①：Agent 提示词带 8 维编码与优先级口径。"""
+    """路径①：Agent 提示词带维度编码、优先级与生成上界口径。"""
     from core.agents.case_agent.prompt import SYSTEM_PROMPT
-    for a in _ANCHORS:
+    for a in _AGENT_ANCHORS:
         assert a in SYSTEM_PROMPT, f"case_agent 系统提示词缺口径「{a}」"
 
 

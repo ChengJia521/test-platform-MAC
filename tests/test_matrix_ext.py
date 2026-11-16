@@ -221,13 +221,12 @@ def test_prompt_states_image_rule():
 
 
 # ============================================================ D 残留检查点
-def test_prompt_injects_residual_checkpoints():
+def test_prompt_injects_generation_caps():
+    """2026-11-16：残留检查点改成生成上界——矩阵留作评审尺子，不再驱动逐格铺点。"""
     text = prompt.SYSTEM_PROMPT
-    assert "四类残留检查点" in text
-    for dim in ("A 权限", "S 安全", "T 类型", "D 依赖"):
-        assert dim in text, dim
-    # 明确「不许改名字冒充」
-    assert "冒充" in text
+    assert "矩阵是评审尺子" in text
+    assert "每模块每类 ≤2 条" in text
+    assert "一条用例只验证一个校验规则" in text
 
 
 def test_g5_still_blocks_unmapped_steps():

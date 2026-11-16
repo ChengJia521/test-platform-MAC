@@ -35,9 +35,10 @@ def test_plain_requirement_skips_optional_sections():
     text = P.build_system_prompt("", _PLAIN_REQ)
     assert "双文档模式" not in text
     assert "单条补生成模式" not in text
-    # 常驻的硬口径一个都不能少
-    for anchor in ("八维全覆盖", "N/B/T/E/A/D/I/S", "写操作禁止标 P2",
-                   "四类残留检查点", "反模板纪律", "图片里的规格不算需求"):
+    # 常驻的硬口径一个都不能少（2026-11-16：八维全覆盖/四类残留检查点已换成上界口径，
+    # 它们是 3876 条的直接来源，不能再作为锚点守着）
+    for anchor in ("矩阵是评审尺子", "每模块每类 ≤2 条", "一条用例只验证一个校验规则",
+                   "写操作禁止标 P2", "反模板纪律", "图片里的规格不算需求"):
         assert anchor in text, anchor
 
 
