@@ -82,3 +82,18 @@ def test_repair_case_integration():
     out = repair_case(case)
     assert "点击【提交】后页面无报错提示" in out["预期结果"]
     assert case["预期结果"] == FRAG          # 不改入参
+
+
+def test_no_duplicate_min_line_when_action_already_covered():
+    """同一动作已有「无报错」判据时不再补重复填充行（2026-11-16 交付稿实病）。"""
+    steps = "1、进入「甲页面」。\n2、在「名称」输入框输入甲。\n3、点击【查询】。"
+    expected = ("1、页面停留在「甲页面」。\n"
+                "2、输入框回显甲，点击【查询】后列表按条件刷新，页面无接口报错提示。")
+    out = repair(steps, expected)
+    assert out.count("无报错提示") == 0          # 不新增填充行
+    assert len(lines(out)) == 2
+    # 未覆盖的动作照旧补，纪律不变
+    steps2 = "1、进入「甲页面」。\n2、点击【查询】。\n3、点击【导出】。"
+    exp2 = "1、页面停留在「甲页面」。\n2、列表按条件刷新并与条件一致。"
+    out2 = repair(steps2, exp2)
+    assert "3、点击【导出】后页面无报错提示。" in out2

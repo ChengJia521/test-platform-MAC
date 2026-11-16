@@ -34,6 +34,9 @@ _LEAD = re.compile(
 
 # 任何动作都成立的最低可判定判据（与 expect_repair.ensure_observable 同口径）。
 _MIN = "后页面无报错提示"
+# 已带这类否定判据的行：同一动作再补一遍是重复填充（2026-11-16 交付稿里
+# 「点击【查询】后页面无报错提示」连写多行，评审看不出判据在哪）。
+_COVERED = re.compile(r"无报错|无接口报错|无空白页|无白屏")
 
 
 def lines(text: str) -> list[str]:
@@ -66,6 +69,18 @@ def _action(step: str) -> str:
     return b
 
 
+def _covered(action: str, existing: list[str]) -> bool:
+    """该动作是否已被某条预期覆盖了「无报错」判据（幂等去重的判断依据）。"""
+    key = re.sub(r"[\s，。；、【】「」]", "", action)
+    if len(key) < 4:
+        return False
+    for ln in existing:
+        flat = re.sub(r"[\s，。；、【】「」]", "", ln)
+        if _COVERED.search(ln) and key in flat:
+            return True
+    return False
+
+
 def repair(steps: str, expected: str) -> str:
     """返回修好的预期；判不准时原样返回（幂等：修好的文本再跑一次不变）。
 
@@ -90,5 +105,7 @@ def repair(steps: str, expected: str) -> str:
             act = _action(s[i])
             if not act:
                 break                       # 取不到就停，不硬凑条数
+            if _covered(act, out):
+                continue                    # 该动作已有无报错判据，不重复填充
             out.append(f"{i + 1}、{act}{_MIN}。")
     return "\n".join(out) if out != e else expected
