@@ -153,3 +153,21 @@ def test_ensure_login_short_circuits_after_abort():
     ns["_LOGIN_ABORT"].append("前面已经失败")
     with pytest.raises(Skip, match="前面已经失败"):
         ns["_ensure_login"](Page(CASDOOR))
+
+
+def test_login_url_ignores_business_page_with_login_substring():
+    """路由名含 login 子串的业务页不许判成登录页（2026-11-16 全站侦察实测：
+    /system/log/logininfor=登录日志页被 _wait_landing 当登录链死等 30 秒，
+    侦察整轮 _Skip）。判据只看完整路径段：logininfor ≠ login 段。"""
+    ns = _ns()
+    for url in (
+        "https://x.test/system/log/logininfor",
+        "https://x.test/system/log/logininfor?tab=1",
+        "https://x.test/app/logout-history",   # logout 段 ≠ login
+        "https://x.test/system/logon-log",     # 整段是 logon-log？段前缀规则不误伤
+    ):
+        assert not ns["_is_login_url"](url), url
+    # 真登录链路仍然全认
+    for url in ("https://x.test/login", "https://x.test/signin",
+                "https://x.test/oauth/authorize", "https://x.test/cas/login?service=y"):
+        assert ns["_is_login_url"](url), url

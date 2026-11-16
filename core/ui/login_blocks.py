@@ -60,8 +60,22 @@ def _has_content(page) -> bool:
 
 
 def _is_login_url(url: str) -> bool:
+    """整段子串匹配会把业务页误判成登录页（2026-11-16 实测：路由 /system/log/
+    logininfor=登录日志页，URL 含 "login" 子串 → _wait_landing 判「在登录链路」
+    死等密码框 30 秒 → 侦察整轮 _Skip 停）。改成只看**路径段**：hint 必须等于
+    完整段（或段以 hint 开头且是词面本身，如 /login?redirect=）。
+    sso/oauth/cas/ 这类跨段线索仍按子串——它们本来就出现在自己那一段里。"""
     low = (url or "").lower()
-    return any(h in low for h in _LOGIN_URL_HINTS)
+    rest = low.split("?", 1)[0].split("#", 1)[0]
+    rest = rest.partition("://")[2] if "://" in rest else rest
+    host, _, path = rest.partition("/")
+    # host 级线索按子串（鉴权站域名如 sso.example.com、cas-server.x 不会当业务 host）
+    if any(h in host for h in _LOGIN_URL_HINTS):
+        return True
+    segs = path.split("/")
+    # 路径级只认完整段：logininfor / login_log 这类业务路由名含 login 子串，
+    # 子串匹配会把业务页判成登录页（见上面 docstring 的实测事故）
+    return any(seg in _LOGIN_URL_HINTS for seg in segs)
 
 
 # SSO / 统一登录门户的入口词：这些按钮点了会跳到另一套账号体系（门户），
