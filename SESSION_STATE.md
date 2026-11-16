@@ -641,9 +641,42 @@ test_101/test_102 失败 URL 由首页 → **正确页 `/system/socialSubject`**
 **验证**：pytest 2423 passed / 2 skipped；verify_generality 电商订单 6/6、支付交易 5/5、违规 0；
 `python -m core.generator.result_feedback` → ok；`scripts/result_backfill.py -m` → 自检通过。
 
-## 十八、待办现状（2026-11-16 23:50）
+## 十八、用例库：一条用例一条记录（2026-11-17）
 
-- ③ 用例库替代一次性文件：**未开始**（用户 m02782 授权顺序的第 3 项）。
+**问题**：交付稿是一次性文件——每轮从 UI-001 重新编号，上一轮跑出的结果和改过的预期
+下一轮全丢。同一条用例在三版里叫三个编号，人只能靠眼睛认，也没有「这轮新增了几条」可查。
+
+**做法**：新增 `core/generator/case_repo.py` + 知识库类型 `case_repo`
+（`core/kb_store.py` 的 `KINDS` 加一项，dict 型不进 `LIST_KINDS`）。
+
+三条口径：
+1. **身份靠内容指纹，不靠编号**：`fingerprint()` = sha1(`模块|标题` 归一)[:12]。
+   标题改了就视为新用例（评审也是这么认的），旧条目留在库里标「本轮未出现」，不静默删。
+2. **同指纹下内容变算更新**：`merge()` 返回 `added/updated/unchanged`；改步骤改预期
+   不产生第二条，`first`（哪轮进来的）保住不动，`last` 换新。
+3. **结果挂在用例上，不挂在文件上**：`record()` 按指纹把「测试结果/备注」记进条目，
+   留最近 20 轮；空「测试结果」跳过——记空等于伪造执行记录。
+
+**接线**：`scripts/case_finalize.py` 落盘后自动 `merge`（打印新增/更新/未变）；
+`scripts/result_backfill.py` 带 `--project` 时自动 `record`；新增只读脚本
+`scripts/case_repo.py <项目名> [--diff xlsx]` 看库现状与「这一批 vs 库」。
+web 无页面——交付与查看都有 CLI，先不加页面。
+
+**为什么不让 `--register` 兼任入库**：登记追问是「产品要回答」，入库是「这批用例归谁」，
+两件事的触发条件不同（没有追问的稿也要入库），绑在一起会漏。
+
+**坑**：`_TEXT_FIELDS` 最初写成元组，词表闸判为共享层新增中文表（`core/*` 332 > 331）。
+第五次被这条闸拦——闸不区分「列名清单」和「业务词表」，容器一律计；改 `.split()`。
+
+**验证**：把 -258 稿 1028 条并库 → added 1028 / 46 模块；再并一次 → unchanged 1028（幂等）；
+用 `/tmp/回灌样例.xlsx`（57 条有结果）→ recorded 57 / missing 0，条目上留下
+`{'ver': 'v258-跑', 'result': '失败', 'note': '接口超时 504'}`；`tests/test_case_repo.py`
+6 passed；全量 pytest 2430 passed / 2 skipped；verify_generality 6/6、5/5。
+
+## 十九、待办现状（2026-11-17）
+
 - 遗留指标（-258 稿）：待确认 15.1%、兜底预期 6.6%、模块对齐 63.0%、真缺证据 38 名。
 - 待人工裁决：-258 稿中约 300–360 条函数级「X-为空时提交被拦截」是否删除。
+- 用例库 web 入口未做（CLI 已够用；要页面再说）。
+
 

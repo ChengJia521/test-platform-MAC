@@ -33,7 +33,7 @@ sys.path.insert(0, _ROOT)
 
 from core import project_config  # noqa: E402
 from core.agents.case_agent import spec_io  # noqa: E402
-from core.generator import (case_validity, case_validity_fix,  # noqa: E402
+from core.generator import (case_repo, case_validity, case_validity_fix,  # noqa: E402
                             chapter_scope, fact_observed)
 from web import question_store  # noqa: E402
 
@@ -146,6 +146,12 @@ def main() -> int:
         print(f"[需求] 从项目知识库重建全量需求原文 {len(req)} 字")
     spec_io.write_workbook(cases, out, meta=meta)
     print(f"[落盘] {out}（{os.path.getsize(out) // 1024} KB）")
+
+    # 并入用例库：交付稿是一次性文件（每轮从 UI-001 重编），库里按「模块+标题」
+    # 指纹留身份，下一轮才知道哪条是新增、哪条只是改了内容。
+    repo = case_repo.merge(args.project, cases, ver)
+    print(f"[用例库] 新增 {repo['added']}、更新 {repo['updated']}、"
+          f"未变 {repo['unchanged']}；库内共 {repo['total']} 条")
 
     pend = (meta or {}).get("pending_out") or []
     if pend:

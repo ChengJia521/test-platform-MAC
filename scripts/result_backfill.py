@@ -23,6 +23,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.agents.case_agent import spec_io        # noqa: E402
+from core.generator import case_repo              # noqa: E402
 from core.generator import result_feedback as rf  # noqa: E402
 
 
@@ -50,8 +51,19 @@ def run(path: str, out_dir: str = "", project: str = "", register: str = "") -> 
         state = question_store.register(register, gaps, src="执行回灌")
         added = len({it["question"] for it in state["items"]}
                     & {g["question"] for g in gaps})
+    # 结果挂到用例库的条目上：交付稿是一次性的，最后一次跑成什么样只有这里留得住。
+    # 库里没有这批用例（还没并入过）就跳过，不硬造条目——空库灌结果等于伪造身份。
+    kept = {}
+    if project:
+        kept = case_repo.record(project, rows, _ver_of(path))
     return {"res": res, "text": rf.render(res), "files": files,
-            "questions": gaps, "registered": added}
+            "questions": gaps, "registered": added, "repo": kept}
+
+
+def _ver_of(path: str) -> str:
+    """批次标识：文件名去掉扩展名（交付稿的版本号就在文件名里）。"""
+    return os.path.splitext(os.path.basename(path))[0]
+
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -79,6 +91,11 @@ def main(argv: list[str] | None = None) -> int:
         tail = (f"，已登记 {got['registered']} 条到「{args.register}」追问台账"
                 if args.register else "，加 --register 项目名 可登记进追问台账")
         print(f"[追问] 口径待定 {len(got['questions'])} 条{tail}")
+    repo = got.get("repo") or {}
+    if repo.get("recorded"):
+        print(f"[用例库] 记下 {repo['recorded']} 条执行结果"
+              + (f"；{repo['missing']} 条库里没有对应记录（先把该稿 --project 并入库）"
+                 if repo.get("missing") else ""))
     if not got["res"]["total"]:
         print("（没读到用例：表头要有「用例标题」列）")
         return 2
