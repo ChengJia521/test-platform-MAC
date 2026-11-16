@@ -126,6 +126,23 @@ def fetch(sid: str, evaluate=None, sync=None, ids=None) -> dict:
     return {"source": "", "routes": [], "errs": [last[:120]]}
 
 
+def fetch_pw(page) -> dict:
+    """playwright 驱动版路由读取：在已进站的 page 上执行 ROUTER_JS。
+
+    与 fetch（BSK 注入版）同口径同返回形状；路由读不到就空手回来，
+    调用方退回「按 paths 逐页」，绝不报错挡侦察。
+    """
+    try:
+        val = page.evaluate("(%s)()" % ROUTER_JS)
+    except Exception as e:                        # noqa: BLE001
+        return {"source": "", "routes": [], "errs": [f"{type(e).__name__}: {e}"[:120]]}
+    if not isinstance(val, dict):
+        return {"source": "", "routes": [], "errs": ["路由表读取无返回"]}
+    return {"source": str(val.get("source") or ""),
+            "routes": val.get("routes") or [],
+            "errs": val.get("errs") or []}
+
+
 def out_file(project: str) -> str:
     return os.path.join("data", "kb", "selectors", project, "bsk_routes.json")
 

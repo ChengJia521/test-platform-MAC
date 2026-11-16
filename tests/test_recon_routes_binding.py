@@ -97,3 +97,25 @@ def test_merge_old_table_falls_back_to_placeholder():
     got = [{"seq": 0, "ctl": "", "ph": "请选择协议类型", "options": ["甲", "乙"]}]
     assert ro_bsk.merge_into(table, got) == 2
     assert table["协议类型"]["options"] == ["甲", "乙"]
+
+
+class _FakePage:
+    def __init__(self, val=None, boom=""):
+        self.val, self.boom = val, boom
+
+    def evaluate(self, js):
+        if self.boom:
+            raise RuntimeError(self.boom)
+        return self.val
+
+
+def test_fetch_pw_shape_and_fallback():
+    got = rr.fetch_pw(_FakePage({"source": "vue3",
+                                 "routes": [{"path": "/a", "title": "甲"}],
+                                 "errs": []}))
+    assert got["source"] == "vue3" and got["routes"][0]["path"] == "/a"
+    # evaluate 抛异常 / 返回非 dict：都是空手回来带原因，不抛
+    bad = rr.fetch_pw(_FakePage(boom="SecurityError"))
+    assert bad["routes"] == [] and "SecurityError" in bad["errs"][0]
+    none = rr.fetch_pw(_FakePage(val=None))
+    assert none["routes"] == [] and none["errs"]
