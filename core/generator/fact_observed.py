@@ -32,6 +32,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 
 # 后缀表**没有兜底**：它描述的是「这个项目怎么称呼页面构件」，属于项目事实，
@@ -166,15 +167,48 @@ def verify(cases: list[dict], project: str = "",
         names += [n.strip() for n in _QUOTED_MARK.findall(blob)
                   if _MARK_SUFFIX in n]
         names = list(dict.fromkeys(names))
-        if not names:
-            stats["skipped"] += 1
-            out.append(case)
-            continue
-        stats["checked"] += 1
-        changed = False
         patched = dict(case)
+        changed = False
         miss_names: list[str] = []
         healed_names: list[str] = []
+        # 备注核对段逐条重判，放在 skipped 之前：弹窗补采自愈后，名字已命中但
+        # 备注还挂着旧 miss 说明的案例（含 suffix 门跳过的）也要清——不让人去
+        # 核一个已存在的名字。本轮要重判的名字（miss_names）由下方 fresh notes 统一重写。
+        old_note = str(patched.get("备注") or "")
+        if _MARK in old_note:
+            seg = old_note.split(_MARK + "：")[-1]
+            entries = [e.strip() for e in seg.split("；") if e.strip()]
+            keep: list[str] = []
+            for e in entries:
+                m2 = re.match(r"「([^」\n]{1,60})」", e)
+                if m2:
+                    bare2, _m = _split_mark(m2.group(1))
+                    st2 = memo.get(bare2)
+                    if st2 is None:
+                        try:
+                            st2 = pe.check(bare2, project)
+                        except Exception:      # noqa: BLE001
+                            st2 = "none"
+                        memo[bare2] = st2
+                    if st2 == "hit":
+                        stats["healed"] += 1
+                        continue
+                keep.append(e)
+            if len(keep) != len(entries):
+                parts = old_note.split("｜")
+                if parts and parts[-1].startswith(_MARK + "："):
+                    # 摘掉的条目属最后一个核对段：留条目则重建段，摘空则整段去掉。
+                    if keep:
+                        parts[-1] = _MARK + "：" + "；".join(keep)
+                    else:
+                        parts = parts[:-1]
+                    patched["备注"] = "｜".join(parts)
+                    changed = True
+        if not names:
+            stats["skipped"] += 1
+            out.append(patched if changed else case)
+            continue
+        stats["checked"] += 1
         for name in names:
             bare, had_mark = _split_mark(name)
             state = memo.get(bare)
@@ -267,4 +301,11 @@ def strip_marks(cases: list, cols: tuple = _STRIP_COLS) -> tuple[list, dict]:
     return out, stats
 
 
-__all__ = ["verify", "summary", "strip_marks"]
+def __getattr__(name: str):
+    """reconcile 拆在 core/generator/name_reconcile.py（文件体量预算），按需导入以避开循环。"""
+    if name == "reconcile":
+        from core.generator.name_reconcile import reconcile
+        return reconcile
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+__all__ = ["verify", "summary", "strip_marks", "reconcile"]

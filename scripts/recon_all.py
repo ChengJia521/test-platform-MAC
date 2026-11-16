@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -37,6 +38,9 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0, help="本轮最多采几页（0=全部）")
     ap.add_argument("--paths", default="", help="只采这些路由（逗号分隔，调试用）")
     ap.add_argument("--headed", action="store_true", help="可见浏览器（人工接管登录）")
+    ap.add_argument("--fulltext", action="store_true",
+                    help="补采整页 HTML（不经映射表，已映射页也重采）：把 page.content() "
+                         "落 kb/selectors/<项目>/<路由>.html，给字面核对用")
     args = ap.parse_args()
 
     from playwright.sync_api import sync_playwright
@@ -87,6 +91,27 @@ def main() -> int:
             done = fail = 0
             for i, r in enumerate(todo, 1):
                 path = r["path"]
+                if args.fulltext:
+                    try:
+                        ns["_goto"](page, R.rc.abs_url(base, path))
+                        slug = re.sub(r"[^\w一-龥]+", "_", path).strip("_")
+                        kb = os.path.join(os.path.dirname(os.path.dirname(
+                            os.path.abspath(__file__))),
+                            "data", "kb", "selectors", args.project)
+                        os.makedirs(kb, exist_ok=True)
+                        with open(os.path.join(kb, "%s.html" % slug), "w",
+                                  encoding="utf-8") as fh:
+                            fh.write(page.content())
+                        done += 1
+                        print("[%d/%d] %s %s → 整页 HTML" % (i, len(todo), path, r["title"]))
+                    except R._Skip as e:
+                        print("[停] 登录辅助放弃：%s" % str(e)[:120])
+                        return 1
+                    except Exception as e:        # noqa: BLE001
+                        print("[%d/%d] %s %s 失败：%s" % (i, len(todo), path, r["title"],
+                                                         str(e)[:100]))
+                        fail += 1
+                    continue
                 if os.path.isfile(selectors.map_file(args.project, path)):
                     print("[%d/%d] %s %s 已有映射表，跳过" % (i, len(todo), path, r["title"]))
                     continue
