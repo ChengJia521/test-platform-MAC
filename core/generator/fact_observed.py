@@ -238,4 +238,33 @@ def summary(stat: dict) -> str:
             f"不涉及 {stat.get('skipped', 0)}）")
 
 
-__all__ = ["verify", "summary"]
+_STRIP_COLS = ("用例标题", "测试步骤", "预期结果", "前置条件", "备注")
+
+
+def strip_marks(cases: list, cols: tuple = _STRIP_COLS) -> tuple[list, dict]:
+    """交付前展示清理：「X（待确认：实测口径）」→「X」。
+
+    标记是生成/核对期的自愈记号，不应出现在交付稿里；出处与候选说明已在
+    备注的「待确认：实测口径：…」段（那段头没有后缀括号，不会被误伤）。
+    不删条、不改语义，纯文本还原。
+    """
+    out, stats = [], {"cases": 0, "names": 0}
+    for c in cases or []:
+        if not isinstance(c, dict):
+            out.append(c)
+            continue
+        patched = dict(c)
+        hit = False
+        for col in cols:
+            text = str(patched.get(col) or "")
+            if _MARK_SUFFIX in text:
+                stats["names"] += text.count(_MARK_SUFFIX)
+                patched[col] = text.replace(_MARK_SUFFIX, "")
+                hit = True
+        if hit:
+            stats["cases"] += 1
+        out.append(patched)
+    return out, stats
+
+
+__all__ = ["verify", "summary", "strip_marks"]

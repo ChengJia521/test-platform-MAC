@@ -159,3 +159,22 @@ def test_stale_mark_kept_and_not_doubled_when_still_missing(monkeypatch):
     assert st["miss"] == 1 and st["healed"] == 0
     twice, _ = fo.verify(out, "P")
     assert twice[0]["预期结果"].count("（待确认：实测口径）") == 1
+
+
+def test_strip_marks_for_delivery():
+    """交付清理：名字上的核对记号剥掉，备注里的核对段头不误伤。"""
+    cases = [
+        {"用例标题": "「详细地址（待确认：实测口径）」输入",
+         "测试步骤": "在「详细地址（待确认：实测口径）」输入框输入「」",
+         "备注": "待确认：实测口径：「详细地址」同页未找到字面相近的候选"},
+        {"用例标题": "干净用例"},
+    ]
+    out, st = fo.strip_marks(cases)
+    assert st == {"cases": 1, "names": 2}
+    assert out[0]["用例标题"] == "「详细地址」输入"
+    assert out[0]["测试步骤"] == "在「详细地址」输入框输入「」"
+    assert out[0]["备注"].startswith("待确认：实测口径：")
+    assert out[1] == cases[1]
+    # 幂等：再跑一遍没有变化
+    out2, st2 = fo.strip_marks(out)
+    assert st2 == {"cases": 0, "names": 0} and out2 == out

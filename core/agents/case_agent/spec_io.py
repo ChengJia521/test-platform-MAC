@@ -160,6 +160,15 @@ def write_workbook(cases: list[dict], path: str,
     # 落盘前最后一次格式自愈（幂等，调用方修过也无副作用）：编号统一、空行剔除、
     # 预期能按句对齐就对齐。门禁只能报 S3/E4 不能修，这里是唯一的修复点。
     cases = repair.repair(cases)
+    # 同规则合并（§5.1，2026-11-16）：必填/超长/非数字/重复 这类「一个字段一条」
+    # 按同模块同模板聚合，字段名并进标题、上限 5 个。只合模板完全一致的，猜不准一律
+    # 不动；幂等，重复落盘不会二次加工。已实测：对 2026-11-16 定版稿命中 0 条
+    # （那批是函数级模板，不是字段级），对 V3.2 式字段级重复才生效。
+    from core.agents.case_agent import merge_same_rule
+    cases, _sm = merge_same_rule.merge_cases(cases)
+    if _sm.get("merged"):
+        meta = dict(meta or {})
+        meta["rule_merged"] = _sm
     # 碎片模块并回所属页面（E 维度，2026-11-04）：模型按变更点起模块名，会把同一
     # 个页面切成三四个 sheet，每个三四条，正/异/边界永远凑不齐。
     cases, _mm = repair.merge_modules(cases)
@@ -179,6 +188,13 @@ def write_workbook(cases: list[dict], path: str,
 
     pre_cond.set_project(str((meta or {}).get("project") or ""))
     pre_cond.enrich(cases)
+    # 交付稿不带核对记号（2026-11-16）：「X（待确认：实测口径）」是核对期的
+    # 自愈标记，写进 xlsx 会让每条读着像半成品；出处说明仍在备注，不丢信息。
+    from core.generator import fact_observed
+    cases, _pm = fact_observed.strip_marks(cases)
+    if _pm.get("cases"):
+        meta = dict(meta or {})
+        meta["mark_stripped"] = _pm
     # 待澄清条目不是用例（F 维度）：从用例 sheet 剔出，只留在「待澄清清单」页。
     # 留着会白占一个用例编号、标题又没有【正向/异常/边界】前缀——评审按
     # 「45 条通过 44 条」统计时，那几条其实是问题不是用例（2026-11-04 实测 4 条）。
