@@ -204,3 +204,25 @@ def load_default_background(project: str) -> list[str]:
         return [str(x).strip() for x in (val or []) if str(x).strip()]
     except Exception:            # noqa: BLE001  配置读失败不许拖垮生成链路
         return []
+
+
+def full_requirement(project: str) -> str:
+    """整个项目的需求原文（供离线定版：没有用户勾选，就把全部章节当重点）。
+
+    为什么需要（2026-11-16）：`scripts/case_finalize.py` 落盘时只传了项目名，
+    `meta["requirement"]` 为空，自检页的 A 维度「可溯源」只能按最差计 0 分、
+    事实/方法类追问也一条都产不出来。存量用例文件本身不带需求原文，所以从
+    项目知识库（章节资产）重建一份——勾选范围未知时，全量就是最保守的口径。
+
+    读不到章节资产时返回空串，调用方照旧按「无需求基线」处理，不报错。
+    """
+    project = str(project or "").strip()
+    if not project:
+        return ""
+    chapters = load_chapters(project)
+    if not chapters:
+        return ""
+    keys = [k for k in chapters if (chapters.get(k) or {}).get("text")]
+    if not keys:
+        return ""
+    return compose(keys, chapters, background=load_default_background(project))

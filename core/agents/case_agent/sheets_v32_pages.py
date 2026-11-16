@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from core.agents.case_agent import sheets_v32_delivery as _dv
+from core.generator import trace_units
 
 _style = _dv.style
 
@@ -44,34 +45,28 @@ def sheet_flow(wb, meta: dict, cases: list[dict]) -> list[dict]:
 
 
 # ---------------------------------------------------------------- ④ 需求追溯表
-def sheet_trace(wb, meta: dict) -> None:
-    """§4.1：章节树 → 落盘编号。容器行与真缺口分开写，不混成一句「未映射」。
+def sheet_trace(wb, meta: dict, cases: list[dict] | None = None) -> None:
+    """§4.1：功能单元 → 落盘编号。
+
+    2026-11-16 换掉按需求章节树建行的旧做法（模板结构节名对不上模块，实测全
+    「未映射」）；现在按生成计划的功能单元建行，模块归属由 `trace_units` 反推，
+    对齐不确定的写明原因，归不进的模块单列一行，不静默吞掉。
     """
-    req = str(meta.get("requirement") or "")
-    mod_ids = (meta or {}).get("module_ids") or {}
-    cols = ("需求段落/标题", "用例编号范围", "覆盖说明")
-    if not (req.strip() and mod_ids):
-        rows = [["—", "—", "未提供需求原文或落盘编号，无法生成追溯表"]]
-    else:
-        from core.agents.case_agent import structure_map as _sm
-        raw = _sm.build_rows(req, mod_ids)
-        deepest = max((int(d) for d, *_ in raw if isinstance(d, int)), default=0)
-        rows = []
-        for depth, title, module, ids, cnt in raw:
-            d = int(depth) if isinstance(depth, int) else 0
-            seg = ("　" * (d - 1) if d else "") + str(title)
-            if module != "—":
-                note = f"映射到模块「{module}」，{cnt} 条检查点（{ids}）"
-            elif d < deepest:
-                note = "章节容器：其下子章节逐行映射，本行不单独产出检查点"
-            else:
-                note = "未映射到模块（覆盖缺口，需确认是否应补检查点）"
-            rows.append([seg, ids, note])
+    cols = trace_units.COLS
+    rows = trace_units.rows_for(
+        str(meta.get("project") or ""), cases or [],
+        (meta or {}).get("module_ids") or {})
+    if not rows:
+        rows = [["—", "—", "—", "—", 0,
+                 "未提供可用的项目知识库或落盘编号，无法生成追溯表"]]
     ws = wb.create_sheet("需求追溯表")
+    for i, col in enumerate(cols, 1):
+        ws.cell(1, i, col)
     for r, row in enumerate(rows, 2):
         for c, v in enumerate(row, 1):
             ws.cell(r, c, v)
-    _style(ws, cols, {"需求段落/标题": 48, "用例编号范围": 40, "覆盖说明": 62})
+    _style(ws, cols, {"功能单元": 12, "需求名称": 30, "对应模块": 34,
+                      "用例编号范围": 30, "条数": 10, "对齐说明": 62})
 
 
 # ---------------------------------------------------------------- ⑤ 页面菜单层级

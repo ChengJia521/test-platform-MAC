@@ -33,7 +33,8 @@ sys.path.insert(0, _ROOT)
 
 from core import project_config  # noqa: E402
 from core.agents.case_agent import spec_io  # noqa: E402
-from core.generator import case_validity, case_validity_fix, fact_observed  # noqa: E402
+from core.generator import (case_validity, case_validity_fix,  # noqa: E402
+                            chapter_scope, fact_observed)
 from web import question_store  # noqa: E402
 
 
@@ -136,7 +137,13 @@ def main() -> int:
     ver = args.ver or "定版"
     out = args.out or os.path.join(project_config.project_dir(args.project), "cases", "ui",
                                    f"【{args.project}】-UI测试用例-{ver}.xlsx")
-    meta: dict = {"project": args.project}
+    # 需求原文要进 meta：自检页 A 维度「可溯源」、事实/方法类追问、追溯表都靠它。
+    # 定版输入是已落盘的用例文件，不带需求原文，从项目知识库重建全量（勾选范围
+    # 未知时全量最保守）。读不到就留空，链路照旧按「无需求基线」处理。
+    req = chapter_scope.full_requirement(args.project)
+    meta: dict = {"project": args.project, "requirement": req}
+    if req:
+        print(f"[需求] 从项目知识库重建全量需求原文 {len(req)} 字")
     spec_io.write_workbook(cases, out, meta=meta)
     print(f"[落盘] {out}（{os.path.getsize(out) // 1024} KB）")
 

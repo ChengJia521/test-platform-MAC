@@ -88,10 +88,12 @@ def test_menu_hierarchy_includes_empty_menu():
 
 
 def test_trace_without_requirement_no_crash():
+    """追溯表改为按功能单元建行后，不再依赖需求原文；上下文齐不了就给提示行。"""
     cases = [_case("UI-001", "a", "M", "")]
     wb = _run(cases, {"project": "P", "requirement": "", "module_ids": {}})
     assert "需求追溯表" in wb.sheetnames
     tr = wb["需求追溯表"]
     assert tr.max_row >= 2  # 至少表头 + 一行提示
-    # 空需求时标注无法生成，而非抛错
-    assert "无法生成" in str(tr.cell(2, 3).value) or "未提供" in str(tr.cell(2, 3).value)
+    # 缺知识库/编号时标注无法生成，而非抛错
+    last = str(tr.cell(2, tr.max_column).value)
+    assert "无法生成" in last or "未提供" in last

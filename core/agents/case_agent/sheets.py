@@ -272,19 +272,27 @@ def write_extra_sheets(wb, groups: dict[str, list[dict]], cases: list[dict],
               "已随「追问文档」单独导出，产品答复后从用例生成页导回以补充用例。")
              if n else "本次生成未发现需要产品确认的缺输入信息。")
     _style(ws2, SELFCHECK_COLS)
-    # 结构映射页（V3.2 Step 3）：章节树 → 模块/编号。编号与章节都来自落盘
-    # 现场（meta["module_ids"] 是 write_workbook 编号时记下的），不是重算。
+    # 结构映射页（V3.2 Step 3）：功能单元 → 模块/编号。编号来自落盘现场
+    # （meta["module_ids"] 是 write_workbook 编号时记下的），单元归属由
+    # `trace_units` 按正文相似度反推——与「需求追溯表」同一套行，避免两页打架。
+    # 没有项目知识库时退回旧的按需求章节树建行（只能喂 requirement 的调用方）。
     req = str((meta or {}).get("requirement") or "")
     mod_ids = (meta or {}).get("module_ids") or {}
-    if req.strip() and mod_ids:
-        from core.agents.case_agent import structure_map
-        ws3 = wb.create_sheet(EXTRA_SHEETS[2])
-        for i, col in enumerate(structure_map.COLS, 1):
-            ws3.cell(1, i, col)
-        for r, row in enumerate(structure_map.build_rows(req, mod_ids), 2):
-            for i, v in enumerate(row, 1):
-                ws3.cell(r, i, v)
-        _style(ws3, structure_map.COLS)
+    if mod_ids:
+        from core.generator import trace_units
+        rows = trace_units.rows_for(str((meta or {}).get("project") or ""), cases, mod_ids)
+        cols = list(trace_units.COLS)
+        if not rows and req.strip():
+            from core.agents.case_agent import structure_map
+            rows, cols = structure_map.build_rows(req, mod_ids), list(structure_map.COLS)
+        if rows:
+            ws3 = wb.create_sheet(EXTRA_SHEETS[2])
+            for i, col in enumerate(cols, 1):
+                ws3.cell(1, i, col)
+            for r, row in enumerate(rows, 2):
+                for i, v in enumerate(row, 1):
+                    ws3.cell(r, i, v)
+            _style(ws3, tuple(cols))
     # V3.2 交付骨架补全（2026-11-06）：追加 5 个结构性 sheet + §1/§7 三个必填页。
     # 传入同一份 pending（V3.2 模式下已登记完新增 T-xx），保证正文、矩阵、
     # 菜单、清单、文档信息五处引用同一个 T-xx。

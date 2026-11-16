@@ -205,7 +205,7 @@ def build_all(wb, groups: dict, cases: list[dict], meta: dict | None = None,
     _pages.sheet_flow(wb, meta, cases)
     _sheet_matrix(wb, cases, meta, pend)
     _sheet_review(wb, cases, meta, mts)
-    _pages.sheet_trace(wb, meta)
+    _pages.sheet_trace(wb, meta, cases)
     _pages.sheet_menu(wb, cases, meta, mts)
     _dv.build_delivery(wb, cases, meta, pend, ids)
     return ids
