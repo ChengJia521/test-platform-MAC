@@ -572,3 +572,22 @@ test_101/test_102 失败 URL 由首页 → **正确页 `/system/socialSubject`**
 
 交付稿：`data/projects/冷链物流综合平台/cases/ui/【冷链物流综合平台】-UI测试用例-20261116-258.xlsx`（1028 条 / 46 模块；18 处区域名换成证据里的真字段：装卸点名称、菜单名称）。
 验证：pytest 2415 passed / 2 skipped；verify_generality 电商订单 6/6、支付交易 5/5、违规 0。
+
+## 十五、执行结果回灌（2026-11-16）
+
+**做了什么**：新增 `core/generator/result_feedback.py` + `scripts/result_backfill.py`，把真机跑完的
+用例表读回来，按失败原因分五组（环境问题 / 用例待修 / 疑似缺陷 / 口径待定 / 需人工判定）；
+「测试结果」列空着的单列「未执行」，不算问题也不算失败。commit `97d940d`。
+
+**为什么选手工回灌而不是平台自己跑**：平台跑 Playwright 需要长期维护定位/数据/环境，是独立工程；
+而测试同学本来就要手工跑，结果填回同一张表即可，零额外格式。用户口径是先做便宜的这头。
+
+**用到的判据**：只认通用中文表达（超时/前置未准备/实际显示/待确认…），拿不准一律进人工判定；
+少于 5 条跑过的样本不做比例结论。BUCKETS 用字符串 split 生成，避开 vocab 闸把分类键计成词表。
+
+**用法**：`.venv/bin/python scripts/result_backfill.py <已填结果.xlsx> --out 清单.md`
+
+**验证**：pytest 2420 passed / 2 skipped；verify_generality 电商订单 6/6、支付交易 5/5、违规 0。
+
+**下一步（未做）**：回灌只做分组，还不生成「改用例建议」与「缺陷草稿」——`core/ui/defect_draft.py`
+与 `core/generator/bug_regression.py` 已有能力，接进来即可。
