@@ -214,6 +214,28 @@ def hint_of(key: str, chapters: dict) -> str:
     return _HINT[ck]
 
 
+_NUM_TOKEN = re.compile(r"^\d+(?:\.\d+)*$")
+
+
+def match_unit(unit: dict, want: str) -> bool:
+    """--units 的单个入参是否命中该单元。
+
+    数字章节号（`4.2`）只认 key 与「key + .」前缀：用子串比会让 `4.2`
+    命中 4.27/4.28（那几章没名字，name 就是章节号），顺带多跑三倍成本。
+    文字入参（`运踪授权`）仍按 name 子串，人写不出全名是常态。
+    """
+    key = str(unit.get("key") or "")
+    if _NUM_TOKEN.match(want.strip()):
+        return bool(key) and (key == want.strip() or want.strip().startswith(key + "."))
+    return want in str(unit.get("name") or "") or want == key
+
+
+def pick_units(units: list[dict], want: list[str]) -> list[dict]:
+    """按 --units 入参筛单元，保持计划表顺序。"""
+    picked = [u for u in units if any(match_unit(u, w) for w in want)]
+    return picked
+
+
 def build(project: str) -> dict:
     """算生成计划。返回 {ok, project, level, units, gaps, summary, hint}。"""
     from core.generator import chapter_scope

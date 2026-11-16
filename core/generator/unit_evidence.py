@@ -13,13 +13,8 @@
 
 from __future__ import annotations
 
-import re
-
 # 单段证据的字符预算：足够放两页表单字段，又不至于挤掉规则本身的注意力。
 BUDGET = 1600
-
-# 探针把分页控件也当字段采了（`20条/页`、`页`），这类名字对写用例没用。
-_NOISE = re.compile(r"^(?:\d+\s*条/页|页|上一页|下一页)$")
 
 _MAX_PAGES = 3
 
@@ -53,8 +48,6 @@ def _fields_text(project: str, page: str) -> str:
     keep: list[str] = []
     for line in str(out.get("text") or "").splitlines():
         name = line.split("|")[0].strip()
-        if _NOISE.match(name):
-            continue
         keep.append(line)
     return "\n".join(keep)
 

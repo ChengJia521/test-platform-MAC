@@ -74,6 +74,21 @@ def test_field_name_is_not_over_stripped():
     assert "查询时段" in rows and "时段" not in rows
 
 
+def test_pagination_controls_are_not_fields():
+    """列表底部的 `20条/页`、`页` 是分页控件，recon 当成了下拉/文本。
+
+    混进字段清单，模型就会写出「对 20条/页 输入非法值」这种用例
+    （2026-11-16 真机 -257 稿里确有此类噪音）。
+    """
+    table = {
+        "20条/页": {"role": "combobox", "name": "20条/页", "count": 1},
+        "页": {"role": "textbox", "name": "页", "count": 1},
+        "共 13 条": {"role": "textbox", "name": "共 13 条", "count": 1},
+        "页面名称": {"role": "textbox", "name": "页面名称", "label": "页面名称"},
+    }
+    assert _names(table) == ["页面名称"]
+
+
 def test_placeholder_hint_keeps_spec_drops_echo():
     rows = {r["name"]: r for r in pf._fields_of(TABLE)}
     assert rows["停车时长阈值(分钟)"]["hint"] == "请输入5-10000内的正整数"

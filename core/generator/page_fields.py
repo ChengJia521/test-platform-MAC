@@ -15,6 +15,8 @@
 
 from __future__ import annotations
 
+import re
+
 from core.ui import selector_map as sm
 
 # 表单类 role → 给人看的中文类型（recon 抓的是 ARIA role，模型读英文会当噪声）
@@ -31,6 +33,10 @@ FIELD_ROLES = {
     "spinbutton": "数字",
     "file": "文件",
 }
+
+# 分页控件被 recon 当成了下拉/文本抓进来（`20条/页`、`页`、`共 13 条`）。
+# 这是通用分页结构不是字段，混进字段清单会让模型写出「对 20条/页 输入非法值」。
+_PAGER = re.compile(r"^(?:\d+\s*条/页|[上下首末]?页|上一页|下一页|共\s*\d+\s*[条项]?)$")
 
 # 占位符里的「请输入/请选择」是提示语不是字段名，剥掉才不至于把字段叫「请输入用户名」
 _STRIP = ("请输入", "请选择", "请填写", "输入", "选择", "搜索", "查询")
@@ -97,7 +103,7 @@ def _fields_of(table: dict) -> list[dict]:
         # 有真 label 就只去星号——「查询时段」的「查询」是字段名的一部分，不是提示语；
         # 没 label 时 name 多半是 recon 拿 placeholder 兜的（「请输入用户名」），才剥前缀。
         name = label.strip().lstrip("*＊").strip() or _strip(raw_name)
-        if not name:
+        if not name or _PAGER.match(name):
             continue
         ctx = str(entry.get("context") or "").strip()
         sig = (name, ctx)

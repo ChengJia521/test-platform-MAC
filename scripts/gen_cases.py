@@ -106,8 +106,7 @@ def main() -> int:
             print(gen_plan.render(plan))
             if args.units:
                 want = [w.strip() for w in args.units.replace("，", ",").split(",") if w.strip()]
-                picked = [u for u in plan["units"]
-                          if any(w in u["name"] or w == u["key"] for w in want)]
+                picked = gen_plan.pick_units(plan["units"], want)
                 if not picked:
                     print("[gen] --units 没有匹配到任何单元（见上面计划表）")
                     return 2
