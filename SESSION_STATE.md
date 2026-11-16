@@ -58,7 +58,7 @@ env -u PYTHONPATH .venv/bin/python -m pytest tests/ -q -p no:randomly   # 2338 p
 .venv/bin/python scripts/verify_generality.py                          # 双域 OK（6/6、5/5，违规 0）
 ```
 
-`config/ci_gate.json` 的 `min_passed` 必须等于上面那个通过数（现 2338）——它是防「测试被删掉还显示绿」的唯一抓手。
+`config/ci_gate.json` 的 `min_passed` 必须等于上面那个通过数（现 2380，2026-11-16 重做批次验收轮实测）——它是防「测试被删掉还显示绿」的唯一抓手。
 `start.sh` 需要可执行位（`chmod +x`），否则 `./start.sh` 报 Permission denied；这一位在 git 里有记录，别在别的机器上丢。
 
 `start.py` 负责三件事：① 优先用项目自带 `.venv`；② 把 `.env` 导进环境变量（**平台代码不读 .env**，少了这步 AI 功能直接失败）；
