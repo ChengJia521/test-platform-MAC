@@ -87,10 +87,35 @@ def _seg(k: str, chapters: dict) -> str:
             from core.generator import gen_plan as _gp
             fn = _gp.hint_of(k, chapters)
             if fn:
-                hint = f"（本节属于功能「{fn}」，模块名请用功能名，不要用本节标题）"
+                # 只留归属，不再写「模块名请用功能名」这类指令：指令会被模型
+                # 原样抄进标题/页面菜单（2026-11-16 实测 15 个 sheet 全是它）。
+                hint = f"所属功能：{fn}。"
     except Exception:                     # noqa: BLE001  提示失败不影响拼装
         hint = ""
-    return f"【{k} {title}{hint}】\n{ch.get('text', '')}"
+    # 说明单独一行，不塞进标题：标题会被切块器当成单元名、被模型当成页面名，
+    # 之前塞进标题导致交付稿的模块列/页面菜单列全是这句说明（2026-11-16 实测）。
+    head = f"【{k} {title}】"
+    if hint:
+        head += "\n" + hint.strip("（）")
+    return f"{head}\n{ch.get('text', '')}"
+
+
+def function_map(keys: list[str], chapters: dict) -> dict[str, str]:
+    """章节号前缀（4.2）→ 所属功能名（运踪授权）。给生成侧写模块列用。"""
+    out: dict[str, str] = {}
+    for k in keys:
+        ch = chapters.get(k) or {}
+        try:
+            from core.generator import sections as _s
+            if not _s.is_section_title(str(ch.get("title", "") or "")):
+                continue
+            from core.generator import gen_plan as _gp
+            fn = _gp.hint_of(k, chapters)
+        except Exception:                 # noqa: BLE001
+            fn = ""
+        if fn:
+            out[k.rsplit(".", 1)[0] if "." in k else k] = fn
+    return out
 
 
 def build_requirement(keys: list[str], chapters: dict, extra: str = "",

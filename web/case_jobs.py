@@ -47,12 +47,36 @@ def batch_workers() -> int:
 # 条数上限压到 10~13：单请求耗时 ≈ 输出体积，15~19 条时会贴到上游网关的
 # ~190s 窗口上直接 504（实测 194.4s / 189.5s 撞线）。步骤与预期也一句话封顶，
 # 长篇步骤既拉长耗时又不进自动化（step_guard 只认一句一动作）。
-_BATCH_HINT = ("\n\n注意：以上只是需求的一个片段，请只针对它生成用例，"
-               "不要涉及片段之外的内容。本块请一次写全 10~13 条用例"
-               "（正向/异常/边界都要有），单条步骤控制在 3~6 步、预期一句话"
-               "（一句一动作、带具体文案或数值），"
-               "不要分多次少量试探，也不要对同一章节重复检索；"
-               "信息够用就直接 write_cases 落库。")
+def _batch_hint(quota: int, unit: str, part: int, parts: int) -> str:
+    """单块生成指令：带上**本单元条数配额**，不再笼统要「10~13 条」。
+
+    为什么带配额：同一份需求按小标题切块时，每块都"一次写全 10~13 条"，块数
+    就是小节数，于是一个功能被切成十块就产出十倍条数（2026-11-16 实测：一个
+    功能 10 小节 → 243 条，基准稿 44 个功能才 1011 条）。配额来自
+    core/generator/quota（项目可覆盖），这里只负责说给模型听。
+    """
+    where = f"「{unit}」" if unit else "本功能"
+    # 单元名可能是章节号（勾选章节模式只带叶子标题，只能按编号前缀归组）：
+    # 那就不能让它写进模块列，否则交付表里全是「4.1」这种名字。
+    numeric = bool(unit) and all(p.isdigit() for p in unit.split("."))
+    if numeric:
+        mod = ("\n「模块」列写这个功能的中文名（需求里给这个功能起的名字，去掉章节号），"
+               "不要填章节号或子小节名；页面差异写进「页面菜单」列。")
+    elif unit:
+        mod = ("\n「模块」列一律写 " + where + "（去掉章节号），不要把章节标题、"
+               "子小节名、页面名填进模块列；页面差异写进「页面菜单」列。")
+    else:
+        mod = ""
+    of = f"（第 {part}/{parts} 块）" if parts > 1 else ""
+    return ("\n\n注意：以上只是需求的一个片段，请只针对它生成用例，不要涉及片段之外"
+            f"的内容。本片段属于{where}{of}，该功能整批上限 {quota} 条用例。"
+            "优先顺序：1 条主流程（正向，走通即止）；文档明确写出的每个分支/异常流"
+            "1 条；同一个校验规则覆盖多个字段/入口时**合并成一条**，字段名用「/」"
+            "分隔、单条最多 5 个字段、阈值写进标题、预期写「各字段分别提示…」或"
+            "「全部阻止提交」。文档没写状态机/权限矩阵/导出导入，就不要补这几类。"
+            "单条步骤 3~6 句、预期一句话（一句一动作、带具体文案或数值）。"
+            "不要分多次少量试探，也不要对同一章节重复检索；信息够用就直接 "
+            "write_cases 落库。" + mod)
 
 # 双文档输入专用：基线正文不随块下发（它 1 万字，塞进每块必撞网关窗口），
 # 改为「已入库、按需检索」。缺字段规格时让模型去查，比让它猜更可靠——
@@ -67,6 +91,7 @@ _DUAL_BG_HINT = ("\n\n注意：完整需求已作为背景基线入库。上面�
 # ---------------------------------------------------------------- 用例生成
 def create(project: str, kind: str, requirement: str,
            keys: list[str] | None = None,
+           unit_titles: dict[str, str] | None = None,
            regen_ctx: dict | None = None,
            doc: str = "", ver: str = "", diff: str = "",
            base_file: str = "") -> str:
@@ -85,6 +110,7 @@ def create(project: str, kind: str, requirement: str,
     jid = _jid()
     ctx = regen_ctx or None
     _new_job(jid, project=project, kind=kind, keys=list(keys or []),
+             unit_titles=dict(unit_titles or {}),
              type="regen" if ctx else "full", regen_ctx=ctx,
              regen_round=int((ctx or {}).get("round") or 0),
              doc=str(doc or "").strip(), ver=str(ver or "").strip(),
@@ -100,18 +126,26 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         from core.agents.case_agent import graph
         from core.agents.case_agent import spec
         from core.agents.case_agent.prompt import needs_dual_doc
-        from core.generator.batch_split import split_for_generation
+        from core.generator.batch_split import scope_for_generation, split_units
 
         job = get(jid) or {}
         doc, ver = str(job.get("doc") or ""), str(job.get("ver") or "")
         diff = str(job.get("diff") or "")
         # 双文档只切「本次变更」段：基线是背景，不是待覆盖需求（见 batch_split 注释）。
-        chunks = split_for_generation(requirement)
+        # 切块单位是**功能单元**（父级标题），不是最深小标题——按小标题切会让
+        # 条数随小节数线性膨胀（见 _batch_hint）。
+        # 勾选章节时把「选了哪几个功能」告诉切块器（4.2.1… → 功能 4.2），
+        # 否则章节内的小标题会让它误判单元层级，配额被摊薄。
+        _keys = [str(k) for k in (job.get("keys") or []) if str(k).strip()]
+        _want = sorted({".".join(k.split(".")[:-1]) for k in _keys if "." in k})
+        chunks = split_units(scope_for_generation(requirement), units_wanted=_want,
+                             unit_titles=job.get("unit_titles") or {})
         if needs_dual_doc(requirement):
             # 基线正文不随块下发，改为「已入库、按需检索」，否则每块都背上 1 万字。
-            chunks = [c + _DUAL_BG_HINT for c in chunks]
+            for c in chunks:
+                c["text"] = c["text"] + _DUAL_BG_HINT
         if len(chunks) <= 1:
-            out = graph.run(chunks[0] if chunks else requirement,
+            out = graph.run(chunks[0]["text"] if chunks else requirement,
                             project=project, kind=kind,
                             doc=doc, ver=ver, diff_text=diff,
                             fact_source=requirement,
@@ -143,7 +177,12 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
             out["cases"], out["count"] = _kept, len(_kept)
         out = _supplement_matrix(jid, requirement, out, kind,
                                  meta={"source_doc": doc, "version": ver,
-                                       "project": project})
+                                       "project": project,
+                                       # 配额闸要知道本次跑了几个功能单元，
+                                       # 才能把「单单元上限 × 单元数」当总预算。
+                                       # 单元数按**功能**算，不按块数算：
+                                       # 一个功能切成 4 块也只是 1 个功能的预算
+                                       "units": len({c["unit"] for c in chunks})})
         timings = out.get("timings") or []
         llm_elapsed = float(out.get("llm_elapsed") or 0)
         # 耗时留痕：一行汇总（模型名取最后一次调用的），供和网关单请求超时窗口比对。
@@ -190,7 +229,7 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         _finish(jid, status="error", error=f"{type(e).__name__}: {e}")
 
 
-def _run_batches(jid: str, chunks: list[str], project: str, kind: str,
+def _run_batches(jid: str, chunks: list[dict], project: str, kind: str,
                  doc: str, ver: str, diff: str = "",
                  fact_source: str = "") -> dict:
     """分批并发生成，全部完成后按原逻辑合并重写。
@@ -209,11 +248,19 @@ def _run_batches(jid: str, chunks: list[str], project: str, kind: str,
     workers = min(batch_workers(), total)
     _append_steps(jid, [f"[分批生成] 章节拆为 {total} 批，并发 {workers} 路生成后合并"])
 
+    from core.generator import quota
+
     def _one(i: int) -> dict:
-        ch = chunks[i - 1]
+        u = chunks[i - 1]
+        ch = u["text"]
         where = f"[批{i}]"
-        _append_steps(jid, [f"{where} 开始（{len(ch)} 字符）"])
-        req = ch + _BATCH_HINT
+        _append_steps(jid, [f"{where} 开始（{u['unit'] or '未命名单元'}"
+                            f"{'/' + str(u['part']) + 'of' + str(u['parts']) if u['parts'] > 1 else ''}"
+                            f"，{len(ch)} 字符）"])
+        # 配额按单元算再摊到块：整单元 cap 条，块内不许超 ceil(cap/parts)。
+        cap = quota.per_unit(project)
+        per = max(3, -(-cap // max(1, u["parts"])))
+        req = ch + _batch_hint(per, u["unit"], u["part"], u["parts"])
         try:
             part = graph.run(req, project=project, kind=kind, doc=doc, ver=ver,
                              chunk=i, diff_text=diff, fact_source=fact_source,
@@ -284,7 +331,8 @@ def _run_batches(jid: str, chunks: list[str], project: str, kind: str,
                                   # （fact_source），不是各块切片拼起来的改动段——
                                   # 双文档模式下基线正文压根不在 chunks 里，拿切片当
                                   # 「出处」会把基线里的真实内容判成臆造（2026-11-03）。
-                                  "requirement": fact_source or "\n".join(chunks)})
+                                  "requirement": fact_source or "\n".join(
+                                      c["text"] for c in chunks)})
         # 逐批 os.remove 会触发平台批量删除保护（实测 49 批挂起），改走归档。
         from core.agents.case_agent import batch_archive
         batch_archive.archive(files[:-1])

@@ -154,7 +154,7 @@ def test_run_batches_merges_in_order_and_is_faster(monkeypatch, tmp_path):
     cj._JOBS[jid] = {"id": jid, "status": "running", "steps": [], "count": 0,
                      "error": "", "end_reason": "", "started": time.time()}
     try:
-        out = cj._run_batches(jid, ["甲段正文", "乙段正文", "丙段正文"],
+        out = cj._run_batches(jid, _units(3),
                               "合成项目", "ui", "需求.docx", "V1")
         assert sorted(calls) == [1, 2, 3]
         assert out["count"] == 3
@@ -201,7 +201,7 @@ def test_batch_quality_is_whole_batch_not_last_chunk(monkeypatch, tmp_path):
     cj._JOBS[jid] = {"id": jid, "status": "running", "steps": [], "count": 0,
                      "error": "", "end_reason": "", "started": time.time()}
     try:
-        out = cj._run_batches(jid, ["甲段正文", "乙段正文", "丙段正文"],
+        out = cj._run_batches(jid, _units(3),
                               "合成项目", "ui", "需求.docx", "V1")
         assert out["count"] == 3
         assert out["quality"]["total"] == 3, out["quality"]
@@ -220,15 +220,24 @@ def test_batch_workers_env_is_clamped(monkeypatch):
 
 
 # ============================================================ A2 轮次压缩
-def test_batch_hint_requests_one_shot_volume():
-    """指令必须是「一次写全 N 条」，而不是「一次最多 N 条」。
+def test_batch_hint_carries_unit_quota():
+    """单块指令要带**本功能单元的条数配额**，而不是笼统要「10~13 条」。
 
-    条数上限还被单请求耗时反向约束：15~19 条时单请求会贴到上游网关的 ~190s
-    窗口上直接 504（实测 194.4s / 189.5s 撞线），所以定在 10~13。
+    历史：定成 10~13 是为了躲上游网关 ~190s 窗口（实测 194.4s 撞线 504）。
+    但每块都要 10~13 条时，条数随小节数线性膨胀——一个功能 10 小节 = 243 条
+    （2026-11-16 实测）。现在配额按单元算（quota.per_unit），块内只分到
+    ceil(cap/parts)，并明确要求同规则合并、文档没写的维度不许补。
     """
-    assert "一次写全" in cj._BATCH_HINT and "10~13" in cj._BATCH_HINT
-    assert "最多 15 条" not in cj._BATCH_HINT
-    assert "write_cases" in cj._BATCH_HINT
+    hint = cj._batch_hint(9, "示例功能", 2, 3)
+    assert "上限 9 条" in hint and "第 2/3 块" in hint and "「示例功能」" in hint
+    assert "合并成一条" in hint and "最多 5 个字段" in hint
+    assert "write_cases" in hint and "10~13" not in hint
+
+
+def _units(n: int) -> list[dict]:
+    """_run_batches 现在的入参是 split_units 的块（dict），不再是裸字符串。"""
+    return [{"unit": f"功能{i}", "text": t, "part": 1, "parts": 1}
+            for i, t in enumerate(["甲段正文", "乙段正文", "丙段正文"][:n], 1)]
 
 
 def test_write_cases_returns_inline_selfcheck(monkeypatch, tmp_path):

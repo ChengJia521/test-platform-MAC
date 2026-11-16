@@ -305,6 +305,17 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         # 正文抄进提问栏（2026-11-03 实测 T-11~T-15 五条全是这个毛病）。
         items = [{"question": f"{it['kind']}：{it['expect']}",
                   "ref": it["title"]} for it in found.get("items") or []]
+        # 条数配额（生成侧硬上限，见 core/generator/quota）：分批生成按小标题切块，
+        # 一个功能被切成十块就会写出十倍条数——这里在落盘前按模块压回上限，
+        # 主流程优先保留，被裁的进日志（不做静默丢弃）。数值按项目覆盖。
+        from core.generator import quota
+        _units = int((meta or {}).get("units") or 1)
+        merged, q_stat = quota.trim(
+            merged, quota.per_unit(str((meta or {}).get("project") or "")) * max(1, _units),
+            units=_units)
+        if q_stat["dropped"]:
+            _append_steps(jid, [f"[条数配额] {quota.summary(q_stat)}"])
+        out["cases"], out["count"] = merged, len(merged)
         merged_meta = dict(meta or {})
         merged_meta["pending_items"] = items
         merged_meta["requirement"] = requirement   # 让追问措辞能点到具体缺口

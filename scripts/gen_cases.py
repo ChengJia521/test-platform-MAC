@@ -74,6 +74,7 @@ def main() -> int:
     from core.generator import chapter_scope
 
     keys_arg: list[str] = []
+    plan: dict = {}
     if args.from_plan or args.units or args.list_chapters or args.chapters:
         chapters = chapter_scope.load_chapters(args.project)
         if not chapters:
@@ -150,8 +151,19 @@ def main() -> int:
 
     from web import case_jobs, job_store
 
+    # 勾了章节就把「章节号前缀 → 功能名」带下去：模块列必须由平台给定，
+    # 否则每块各自起名，交付稿又会碎成十几个模块。
+    _titles = chapter_scope.function_map(keys_arg, chapters) if keys_arg else {}
+    # 计划里的 43 个单元自带名字（key=4.4 → 用户个人中心-消息中心），比按章节
+    # 反推更全：结构节标题推不出功能名的单元靠它兜住，模块列才不会又碎掉。
+    for _u in (plan.get("units") or []):
+        _k, _n = str(_u.get("key") or ""), str(_u.get("name") or "")
+        if _k and _n:
+            _titles[_k] = _n
+    if _titles:
+        print(f"[gen] 功能名映射：{_titles}", flush=True)
     jid = case_jobs.create(project=args.project, kind=args.kind, requirement=req,
-                           keys=keys_arg,
+                           keys=keys_arg, unit_titles=_titles,
                            doc=os.path.basename(args.prd) if args.prd else "",
                            ver=args.ver)
     print(f"[gen] job={jid} 已启动", flush=True)
