@@ -13,11 +13,13 @@
 
 from __future__ import annotations
 
+import re
+
 # 单段证据的字符预算：足够放两页表单字段，又不至于挤掉规则本身的注意力。
 BUDGET = 1600
 
-# 探针把分页控件也当字段采了，这类名字对写用例没用。
-_NOISE = ("页", "20条/页", "50条/页", "100条/页", "10条/页")
+# 探针把分页控件也当字段采了（`20条/页`、`页`），这类名字对写用例没用。
+_NOISE = re.compile(r"^(?:\d+\s*条/页|页|上一页|下一页)$")
 
 _MAX_PAGES = 3
 
@@ -51,7 +53,7 @@ def _fields_text(project: str, page: str) -> str:
     keep: list[str] = []
     for line in str(out.get("text") or "").splitlines():
         name = line.split("|")[0].strip()
-        if name in _NOISE:
+        if _NOISE.match(name):
             continue
         keep.append(line)
     return "\n".join(keep)
@@ -73,7 +75,7 @@ def block(project: str, text: str, budget: int = BUDGET) -> str:
         used.append(f"【{page}】\n{body}")
     if not used:
         return ""
-    return ("\n\n## 本单元页面实测证据（探针在真机上采到的字段与规格）\n"
+    return ("\n\n## 本单元页面实测证据（探针在真机上采到的字段与控件类型）\n"
             + "\n".join(used)
             + "\n本单元的查询条件、表单字段名与必填/长度规格**照上面写**；"
             "上面没有的字段按需求原文写，需求也没写才标【待确认】。")
