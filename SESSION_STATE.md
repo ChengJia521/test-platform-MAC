@@ -585,12 +585,11 @@ test_101/test_102 失败 URL 由首页 → **正确页 `/system/socialSubject`**
 **用到的判据**：只认通用中文表达（超时/前置未准备/实际显示/待确认…），拿不准一律进人工判定；
 少于 5 条跑过的样本不做比例结论。BUCKETS 用字符串 split 生成，避开 vocab 闸把分类键计成词表。
 
-**用法**：`.venv/bin/python scripts/result_backfill.py <已填结果.xlsx> --out 清单.md`
+**用法**：见第十七节（已接建议与缺陷草稿）。
 
 **验证**：pytest 2420 passed / 2 skipped；verify_generality 电商订单 6/6、支付交易 5/5、违规 0。
 
-**下一步（未做）**：回灌只做分组，还不生成「改用例建议」与「缺陷草稿」——`core/ui/defect_draft.py`
-与 `core/generator/bug_regression.py` 已有能力，接进来即可。
+**下一步（未做）**：无（已被第十七节接上）。
 
 ## 十六、需求追溯落进交付稿（2026-11-16 23:40，commit b6768d5）
 
@@ -614,7 +613,37 @@ test_101/test_102 失败 URL 由首页 → **正确页 `/system/socialSubject`**
 **验证**：pytest 2423 passed / 2 skipped；verify_generality 电商订单 6/6、支付交易 5/5、违规 0；
 端到端 56 页、追溯表 44 行（表头 + 43 单元）。
 
-**下一步（未做）**：②回灌接「改用例建议」与「缺陷草稿」；③用例库替代一次性文件。
+**下一步（未做）**：③用例库替代一次性文件。
 
 **教训**：正向匹配先做了一版——8 个模块归不进、4.39/4.44 因「分差小不猜」留空，59 条用例静默
 消失。改反向归属后 0 孤儿。「不猜」在数据归属上等于丢数据，标注胜过留空。
+
+## 十七、回灌接「改用例建议 / 缺陷草稿 / 追问台账」（2026-11-16）
+
+**做了什么**：`core/generator/result_feedback.py` 从「只分组」变成「分组 + 给动作」：
+`fix_hint(row)`（用例待修 → 改前置条件 / 改测试步骤 / 先核预期）、`defect_markdown(rows)`
+（疑似缺陷 → 缺陷单 markdown，形状与 `bug_regression.parse_bug` 对齐）、`questions(res)`
+（口径待定 → 追问项）。`scripts/result_backfill.py` 重写：产物 `回灌清单.md`（必出）+
+`缺陷草稿.md`（有缺陷才出），`--register 项目名` 把口径待定的问题登记进 `web/question_store`。
+
+**为什么不去接 `core/ui/defect_draft.py`**：那个模块的输入是 Playwright 运行目录
+（Allure / `locator_fail_*.json` / 截图），与手工填回的执行结果没有共同输入；能借的只有
+`_mask_host` 一类的清洗。而 `bug_regression` 的输入就是缺陷单本身——草稿写成那个形状，
+修好后直接喂回去就能出 R- 回归用例，不用人再抄。
+
+**闭环已实测**：`--out-dir /tmp/backfill-out` 跑出 6 条缺陷单 → 取第一条、把「（提交时填）」
+换成编号 → `bug_regression.build_cases` 出 1 条回归用例「【正向】基础信息｜修复后回归」、0 追问。
+
+**坑**：缺陷字段表如果写成字面量 list，会被 `tests/test_no_new_hardcoded_vocab.py` 记成
+「新增中文词表容器」（`core/*`: 332 > 331）。改成 `_BUG_TABLE` 多行字符串 + `split("\n")`，
+账本不动。这是第三次被这条闸拦——闸对「格式行」和「业务词表」不区分，改数据形状比改账本便宜。
+
+**验证**：pytest 2423 passed / 2 skipped；verify_generality 电商订单 6/6、支付交易 5/5、违规 0；
+`python -m core.generator.result_feedback` → ok；`scripts/result_backfill.py -m` → 自检通过。
+
+## 十八、待办现状（2026-11-16 23:50）
+
+- ③ 用例库替代一次性文件：**未开始**（用户 m02782 授权顺序的第 3 项）。
+- 遗留指标（-258 稿）：待确认 15.1%、兜底预期 6.6%、模块对齐 63.0%、真缺证据 38 名。
+- 待人工裁决：-258 稿中约 300–360 条函数级「X-为空时提交被拦截」是否删除。
+

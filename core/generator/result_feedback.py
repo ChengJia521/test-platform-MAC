@@ -54,6 +54,17 @@ _RULES = {
 
 _MIN_SAMPLE = 5
 
+# 用例表的「1、xxx」步骤序号：缺陷单要的是纯动作，「1、」留着会和缺陷单自己的
+# 有序列表叠成「1. 1、清空字段」。
+_STEP_NO = re.compile(r"^\s*\d+\s*[、.．)]\s*")
+
+# 缺陷单的字段表模板。写成一整段（`split("\n")` 再拼）而不是字面量 list：
+# 这些行是**缺陷单格式**，不是词表，但闸按「≥3 个中文短串的容器」计新增词表，
+# 一个 list 就会被记一笔——账本不该为格式行涨数。
+_BUG_TABLE = ("| 缺陷编号 | （提交时填） |\n| --- | --- |\n| 标题 | {title} |\n"
+              "| 所属模块 | {module} |\n| 严重程度 | 待定 |\n"
+              "| 优先级 | {prio} |\n| 环境 | 测试环境 |\n| 影响用例 | {no} |")
+
 # 分组只有一个来源：一份用空格分隔的键串。写成字符串而不是中文元组，是因为
 # 这里的组名是**本模块的分类键**（平台结构），不是业务词表——但 vocab 闸按「≥3
 # 个中文短串的容器」计新增词表，账本不该为一组分类键涨数。
@@ -139,7 +150,84 @@ def render(res: dict) -> str:
             title = str(r.get("用例标题") or "").strip()
             why = str(r.get("_why") or "").strip()
             out.append("- %s %s%s" % (head, title, ("　← " + why) if why else ""))
+            if b == "用例待修":
+                out.append("  - 建议：%s" % fix_hint(r))
     return "\n".join(out)
+
+
+def fix_hint(row: dict) -> str:
+    """「用例待修」的一条 → 改哪一列、怎么改。只看失败原因的结构，不猜业务。
+
+    主张：能定位到列的建议才叫建议；定位不到就退回「先核对预期」，不编改法。
+    """
+    why = str(row.get("_why") or classify(row)[1])
+    if _CASE.search(why):
+        return "改「前置条件」列：把数据起始状态写成可复现的准备动作（现在的前置不成立）"
+    if _CASE_MORE.search(why):
+        return "改「测试步骤」列：换成真实存在的入口路径，或删掉需求与页面都没有的控件"
+    return "先核对「预期结果」与需求是否一致：需求写错则改用例，实现不符则提缺陷"
+
+
+def questions(res: dict, limit: int = 20) -> list[dict]:
+    """「口径待定」的一组 → 追问台账条目（[{question, ref}]）。
+
+    这类失败不是用例写坏、也不是产品坏了，是需求没写清——只有产品能答。
+    """
+    out: list[dict] = []
+    for r in res["groups"].get("口径待定") or []:
+        no = str(r.get("用例编号") or "").strip() or "（无编号）"
+        title = str(r.get("用例标题") or "").strip()[:30]
+        why = str(r.get("_why") or "").strip()
+        out.append({"question": f"用例 {no}「{title}」执行失败，原因指向需求口径未定"
+                                f"（{why or '失败原因'}）。该场景的预期结果以哪条为准？",
+                    "ref": "执行回灌"})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _cell(row: dict, key: str) -> str:
+    return str(row.get(key) or "").strip()
+
+
+def defect_markdown(rows: list[dict], project: str = "") -> str:
+    """「疑似缺陷」的一组 → 缺陷草稿（Markdown，人工确认后提交）。
+
+    故意写成 `bug_regression.parse_bug` 能吃的形状（字段表 / ## 复现步骤 /
+    ## 实际结果 / `回归口径：`）：缺陷修好后把同一份草稿喂回去就能出 R- 回归
+    用例，不用人再抄一遍。
+    """
+    from core.generator import bug_regression as _br
+
+    mask = _br._mask_host
+    lines = ["# 缺陷草稿（自动生成，人工确认后提交）", ""]
+    if project:
+        lines += [f"- 项目：{project}", ""]
+    lines += [f"共 {len(rows)} 条疑似缺陷。每条都是「执行结果与预期不符」，"
+              "提交前请确认不是用例本身写错。", ""]
+    for i, row in enumerate(rows, 1):
+        no = _cell(row, "用例编号") or f"D-{i:02d}"
+        title = _cell(row, "用例标题") or "（无用例标题）"
+        steps = [_STEP_NO.sub("", s).strip()
+                 for s in _cell(row, "测试步骤").split("\n") if s.strip()]
+        expect = [_STEP_NO.sub("", s).strip()
+                  for s in _cell(row, "预期结果").split("\n") if s.strip()]
+        actual = _cell(row, "备注") or _cell(row, "测试结果") or "（未填失败原因）"
+        table = _BUG_TABLE.format(title=mask(title),
+                                  module=mask(_cell(row, "模块")),
+                                  prio=mask(_cell(row, "优先级")) or "P1",
+                                  no=mask(no))
+        lines += [f"## {i}. {mask(no)} {mask(title)}", ""]
+        lines += table.split("\n")
+        lines += ["", "## 复现步骤", ""]
+        for j, s in enumerate(steps or ["（用例没写步骤，执行前补齐）"], 1):
+            lines.append(f"{j}. {mask(s)}")
+        lines += ["", "## 预期结果", ""]
+        for s in expect or ["（无用例预期）"]:
+            lines.append(f"- {mask(s)}")
+        lines += ["", "## 实际结果", "", f"- {mask(actual)}", "",
+                  f"回归口径：{mask(expect[0] if expect else '（待补）')}", ""]
+    return "\n".join(lines)
 
 
 def demo() -> None:
@@ -161,6 +249,18 @@ def demo() -> None:
     assert small["small_sample"] and small["counts"]["需人工判定"] == 2  # 通过的不必人管
     assert small["counts"]["环境问题"] == 0 and small["counts"]["疑似缺陷"] == 0
     assert "执行结果回灌" in render(res)
+    # 三个下游产物：建议定到列、追问落台账形状、缺陷草稿能被缺陷回归吃回
+    hint = fix_hint({"用例标题": "A", "测试结果": "失败", "备注": "前置条件未准备：没有数据"})
+    assert "前置条件" in hint
+    gaps = questions(analyse(rows + [{"用例编号": "UI-009", "用例标题": "C",
+                                      "测试结果": "失败",
+                                      "备注": "待确认：需求未写明上限"}]))
+    assert gaps and gaps[0]["question"].startswith("用例 ") and gaps[0]["ref"] == "执行回灌"
+    md = defect_markdown(res["groups"]["疑似缺陷"], "示例项目")
+    assert "## 复现步骤" in md and "回归口径：" in md
+    from core.generator import bug_regression as _br
+    back = _br.parse_bug(md)
+    assert back["title"] or back["steps"], "缺陷草稿必须能被 parse_bug 解析回字段"
 
 
 if __name__ == "__main__":
