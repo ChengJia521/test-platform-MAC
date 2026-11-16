@@ -324,3 +324,21 @@ def test_module_name_off_plan_is_warning_not_block():
         gen_plan.build = orig
     assert not sec["blocked"]
     assert sec["warnings"] and sec["warnings"][0]["code"] == "G16w"
+
+
+def test_region_name_as_field_is_blocked():
+    """区域名不是控件名：把「筛选区」当输入框/下拉的对象，执行人照着找不到。
+
+    只拦区域词 + 控件名词的组合；真字段名带「区」（如「温区」下拉框）不误伤。
+    """
+    from core.generator import gate as G
+
+    bad = [{"用例标题": "【异常】筛选区输入超长字符", "模块": "功能甲",
+            "测试步骤": "1、在「筛选区」输入框输入 300 个字符",
+            "预期结果": "1、输入框截断"}]
+    ok = [{"用例标题": "【异常】温区为空提交", "模块": "功能甲",
+           "测试步骤": "1、「温区」下拉框不选，点击【提交】",
+           "预期结果": "1、提示「温区」必填"}]
+    hit = G._zone_section(bad)["blocked"]
+    assert len(hit) == 1 and hit[0]["code"] == "G17"
+    assert G._zone_section(ok)["blocked"] == []

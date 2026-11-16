@@ -178,3 +178,70 @@ def test_strip_marks_for_delivery():
     # 幂等：再跑一遍没有变化
     out2, st2 = fo.strip_marks(out)
     assert st2 == {"cases": 0, "names": 0} and out2 == out
+
+
+def test_path_expression_is_not_a_fake_field(monkeypatch):
+    """「甲 > 乙」是菜单路径，不是控件名：整串不在快照里是正常的。
+
+    判据：任一段命中即放行（每段都是真页面）。2026-11-16 实测 -257 稿 34 处
+    此类被误报成假字段，占未命中的三成——错的是判据，不是稿子。
+    """
+    _patch(monkeypatch, {"甲中心 > 乙列表": "miss", "乙列表": "hit",
+                            "甲乙组合名": "miss"},
+           suffixes=("中心", "列表"))
+    case = _case("进入「甲中心 > 乙列表」")
+    out, st = fo.verify([case], "P")
+    assert st["path"] == 1 and st["miss"] == 0
+    assert "待确认" not in out[0]["预期结果"]
+    # 普通名字（无分隔符）不走分段：真 miss 仍要报
+    _patch(monkeypatch, {"丙列表": "miss"}, suffixes=("中心", "列表"))
+    out2, st2 = fo.verify([_case("进入「丙列表」")], "P")
+    assert st2["miss"] == 1 and "待确认" in out2[0]["预期结果"]
+
+
+def test_path_expression_heals_old_mark(monkeypatch):
+    """上一轮贴过标记的路径式名字也要自愈，不留「待确认」到交付稿。"""
+    _patch(monkeypatch, {"甲中心 > 乙列表": "miss", "乙列表": "hit"},
+           suffixes=("中心", "列表"))
+    case = _case("进入「甲中心 > 乙列表（待确认：实测口径）」",
+                 step="进入「甲中心 > 乙列表（待确认：实测口径）」页面")
+    out, st = fo.verify([case], "P")
+    assert st["path"] == 1 and st["healed"] == 1
+    assert "待确认" not in out[0]["预期结果"]
+    assert "待确认" not in out[0]["测试步骤"]
+
+
+def test_row_reference_is_not_a_control_name(monkeypatch):
+    """「测试角色A」行内【停用】说的是某一行数据，不是叫「行」的控件。
+
+    2026-11-16 实测 -257 稿 17 条用例被这条误报（「行内」「行的」「行中」），
+    测试数据本身没问题，错的是判据。
+    """
+    states = {"甲角色": "miss", "乙列表": "hit"}
+    _patch(monkeypatch, states, suffixes=("列表",))
+    for step in ("1、点击「甲角色」行内【停用】", "1、查看「甲角色」行的状态",
+                 "1、「甲角色」行中显示正常"):
+        out, st = fo.verify([_case("1、列表状态更新", step)], "P")
+        assert st["miss"] == 0, step
+        assert "待确认" not in out[0]["测试步骤"], step
+    # 「X」行首/行末 也不是控件（这里靠行首写法覆盖：紧邻字命中否定前瞻）
+    _, st2 = fo.verify([_case("1、列表刷新", "1、定位「甲角色」行首的勾选框")], "P")
+    assert st2["miss"] == 0
+
+
+def test_orphan_mark_on_data_value_is_stripped(monkeypatch):
+    """数据值上的旧标记（「测试角色A（待确认：实测口径）」）不再重贴，直接剥掉。
+
+    2026-11-16 实测：-257 稿 5 个输入值反复挂标记——值是假的（自造测试数据），
+    补多少证据都不会命中，孤儿标记永远治不好，交付时只能人工清。
+    """
+    _patch(monkeypatch, {"测试角色A": "miss"}, suffixes=("列表",))
+    case = _case("1、列表展示该行",
+                 step="1、在「角色名称」输入框输入「测试角色A（待确认：实测口径）」")
+    out, st = fo.verify([case], "P")
+    assert st["miss"] == 0
+    assert "待确认" not in out[0]["测试步骤"]
+    assert "测试角色A」" in out[0]["测试步骤"]
+    # 幂等：再跑一遍没有新变化
+    again, st2 = fo.verify([out[0]], "P")
+    assert st2["miss"] == 0 and "待确认" not in again[0]["测试步骤"]

@@ -27,6 +27,10 @@ import re
 from core.agents.case_agent import spec
 from core.generator import dimensions as _dim, gate_deliver
 from core.generator.gate_sections import (  # 纯判定段拆出去，这里只做编排
+    is_region_name,                                    # noqa: F401  基线/外部共用
+    module_alignment,                                  # noqa: F401
+    module_section as _module_section,
+    zone_section as _zone_section,
     ids_section as _ids_section,
     p0_section as _p0_section,
     priority_section as _priority_section,
@@ -85,72 +89,6 @@ def _granularity_section(cases: list[dict], kind: str) -> dict:
                    for r in rows[:10]],
         "front_env": front_env,
     }
-
-
-# 模块名里的提示语残留：这些不是模块名，是生成时把提示语当成了章节标题
-# （2026-11-16 真机：sheet 名被截成「主流程（本节属于功能「X」，」）。
-_MODULE_LEAK = re.compile(
-    r"本节属于|本节为|（本节|\(本节|本单元|生成计划|见上文|^\s*\d+(?:\.\d+)+\s*$")
-_MODULE_MAX = 40
-
-
-def _module_norm(text: str) -> str:
-    """比较模块名用：去空白/分隔符/箭头，让「A-B」与「A → B」等价。"""
-    return re.sub(r"[\s>＞\-—–_·/]+", "", str(text or ""))
-
-
-def module_alignment(cases: list[dict], project: str) -> dict:
-    """模块名对齐生成计划的情况：{total, matched, unmatched}。
-
-    单独成函数是给基线脚本用的（判据只能有一处，`_module_section` 也走这里）。
-    """
-    names = [str(k) for k in spec.group_by_module(cases)]
-    if not names or not project:
-        return {"total": len(names), "matched": 0, "unmatched": names, "plan": False}
-    try:
-        from core.generator import gen_plan
-
-        plan = gen_plan.build(str(project))
-    except Exception:                          # 计划算不出来就不判，别挡住基线
-        plan = {}
-    units = [_module_norm(u.get("name")) for u in (plan.get("units") or [])
-             if str(u.get("name") or "").strip()]
-    if not units:
-        return {"total": len(names), "matched": 0, "unmatched": names, "plan": False}
-
-    def _hit(n: str) -> bool:
-        norm = _module_norm(n)
-        return bool(norm) and any(norm == u or norm in u or u in norm for u in units)
-
-    unmatched = [n for n in names if not _hit(n)]
-    return {"total": len(names), "matched": len(names) - len(unmatched),
-            "unmatched": unmatched, "plan": True}
-
-
-def _module_section(cases: list[dict], project: str = "") -> dict:
-    """模块名闸（G16）：提示语残留/章节号硬拦；对不上生成计划的只提醒。
-
-    两级分开的理由：提示语残留是**结构性错误**（任何人一眼就是错的），拦了没有
-    误伤；而「模块名与计划单元名对不上」可能是模型按页面切分，也可能是 PRD 里
-    本来就有的独立模块，判不准就只能列出来给人看（2026-11-16 实测 -257 稿
-    47 个模块里 18 个对不上计划单元，硬拦会误伤三成）。
-    """
-    names = [str(k) for k in spec.group_by_module(cases)]
-    blocked = [{"code": "G16",
-                "detail": f"模块名含提示语残留或章节号：「{n[:36]}」，"
-                          f"模块名应取需求章节标题"}
-               for n in names
-               if _MODULE_LEAK.search(n) or len(n) > _MODULE_MAX]
-    warnings: list[dict] = []
-    align = module_alignment(cases, project)
-    if align["plan"] and align["unmatched"]:
-        warnings.append({
-            "code": "G16w",
-            "detail": f"{len(align['unmatched'])}/{align['total']} 个模块名对不上生成计划单元"
-                      f"（按页面切分或命名不一致）："
-                      + "、".join(n[:16] for n in align["unmatched"][:8])
-                      + ("…" if len(align["unmatched"]) > 8 else "")})
-    return {"blocked": blocked, "warnings": warnings, "total": len(names)}
 
 
 def _subset_section(cases: list[dict], per_module: int) -> dict:
@@ -249,6 +187,7 @@ def run_gate(cases: list[dict], kind: str = "", strict: bool = False,
     section_method = _method_section(cases, requirement)
     section_expect = _expect_section(cases)
     section_mod = _module_section(cases, project)
+    section_zone = _zone_section(cases)
     # G12 串台 / G13 阈值边界：都要需求原文才判（没有原文就无从定位归属与阈值）。
     _has_req = bool(str(requirement or "").strip())
     section_scope = (_scope_section(cases, requirement, project)
@@ -307,6 +246,7 @@ def run_gate(cases: list[dict], kind: str = "", strict: bool = False,
         if section_expect["hit"] - e7 - e9:
             warnings.append({"code": "G11", "detail": section_expect["detail"]})
     blocked += section_mod["blocked"]
+    blocked += section_zone["blocked"]
     warnings += section_mod["warnings"]
     if section_scope:
         # 串台是事实性错误（点了本页没有的按钮），阻断；无法证伪的降级为提醒。

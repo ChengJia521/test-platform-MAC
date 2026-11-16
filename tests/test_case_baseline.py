@@ -61,3 +61,13 @@ def test_evidence_miss_marks_case_without_touching_input():
     res = cb.metrics(cases, project="冷链物流综合平台")
     assert cases[0]["测试步骤"] == before
     assert res["实测未命中"]["cases"] >= 0   # 有语料即核，没有也不许报错
+
+
+def test_miss_names_are_classified_by_shape():
+    """四类分开：路径式/自造数据走写法，区域名是硬错误，只有真缺证据要补采。"""
+    buckets = cb._classify(["甲中心 > 乙列表", "测试角色A", "TEST_ROLE_A_COPY",
+                            "筛选区", "详细地址", "异常-1"])
+    assert buckets["路径式"] == ["甲中心 > 乙列表"]
+    assert set(buckets["自造数据"]) == {"测试角色A", "TEST_ROLE_A_COPY", "异常-1"}
+    assert buckets["区域名"] == ["筛选区"]
+    assert buckets["真缺证据"] == ["详细地址"]

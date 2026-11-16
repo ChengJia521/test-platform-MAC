@@ -252,3 +252,105 @@ def ui_subset_warnings(subset: dict, gran_section: dict) -> list[dict]:
                               + "；".join(f"{r['title']}（含「{'、'.join(r['words'])}」）"
                                          for r in fev[:6])})
     return out
+
+
+# 模块名里的提示语残留：这些不是模块名，是生成时把提示语当成了章节标题
+# （2026-11-16 真机：sheet 名被截成「主流程（本节属于功能「X」，」）。
+_MODULE_LEAK = re.compile(
+    r"本节属于|本节为|（本节|\(本节|本单元|生成计划|见上文|^\s*\d+(?:\.\d+)+\s*$")
+_MODULE_MAX = 40
+
+# 区域名当控件名：区域词是通用界面词汇（语言结构，不是某项目的菜单名），可留共享层。
+_REGION_WORD = re.compile(
+    r"^(?:筛选|查询|搜索|列表|操作|结果|展示|按钮|顶部|左侧|右侧|上方|下方|条件)"
+    r"(?:区|区域|栏|面板)$")
+_REGION_FIELD = re.compile(
+    r"「\s*((?:筛选|查询|搜索|列表|操作|结果|展示|按钮|顶部|左侧|右侧|上方|下方|条件)"
+    r"(?:区|区域|栏|面板))\s*」(?:输入框|下拉框|勾选框|复选框|单选框|开关|输入项)")
+
+
+def is_region_name(name: str) -> bool:
+    """这个「」名是不是界面区域（G17 与基线共用一处判据，别各写一套）。"""
+    return bool(_REGION_WORD.match(str(name or "").strip()))
+
+
+def _module_norm(text: str) -> str:
+    """比较模块名用：去空白/分隔符/箭头，让「A-B」与「A → B」等价。"""
+    return re.sub(r"[\s>＞\-—–_·/]+", "", str(text or ""))
+
+
+def module_alignment(cases: list[dict], project: str) -> dict:
+    """模块名对齐生成计划的情况：{total, matched, unmatched}。
+
+    单独成函数是给基线脚本用的（判据只能有一处，`_module_section` 也走这里）。
+    """
+    names = [str(k) for k in spec.group_by_module(cases)]
+    if not names or not project:
+        return {"total": len(names), "matched": 0, "unmatched": names, "plan": False}
+    try:
+        from core.generator import gen_plan
+
+        plan = gen_plan.build(str(project))
+    except Exception:                          # 计划算不出来就不判，别挡住基线
+        plan = {}
+    units = [_module_norm(u.get("name")) for u in (plan.get("units") or [])
+             if str(u.get("name") or "").strip()]
+    if not units:
+        return {"total": len(names), "matched": 0, "unmatched": names, "plan": False}
+
+    def _hit(n: str) -> bool:
+        norm = _module_norm(n)
+        return bool(norm) and any(norm == u or norm in u or u in norm for u in units)
+
+    unmatched = [n for n in names if not _hit(n)]
+    return {"total": len(names), "matched": len(names) - len(unmatched),
+            "unmatched": unmatched, "plan": True}
+
+
+def zone_section(cases: list[dict]) -> dict:
+    """区域名当字段（G17）：把「筛选区」「查询区」当成输入框/下拉的用例是硬错误。
+
+    判据来自真稿：模型想写「在筛选区输入 X」时，会把区域名当控件名写成
+    「「筛选区」输入框输入 X」——那种控件在任何页面上都不存在，执行人照着找不到，
+    整条用例作废（2026-11-16 实测 -257 稿 13 处）。只认区域词 + 控件名词的组合，
+    不碰真字段名里带「区」的情况（如「温区」下拉框是真实控件）。
+    """
+    blocked: list[dict] = []
+    for c in cases or []:
+        text = (str(c.get("用例标题") or "") + " " + str(c.get("测试步骤") or "")
+                + " " + str(c.get("预期结果") or ""))
+        m = _REGION_FIELD.search(text)
+        if not m:
+            continue
+        blocked.append({"code": "G17",
+                        "detail": f"「{m.group(1)}」是界面区域不是控件名："
+                                  f"区域不能当输入框/下拉的对象，要写区域里的具体字段"})
+        if len(blocked) >= 10:
+            break
+    return {"blocked": blocked}
+
+
+def module_section(cases: list[dict], project: str = "") -> dict:
+    """模块名闸（G16）：提示语残留/章节号硬拦；对不上生成计划的只提醒。
+
+    两级分开的理由：提示语残留是**结构性错误**（任何人一眼就是错的），拦了没有
+    误伤；而「模块名与计划单元名对不上」可能是模型按页面切分，也可能是 PRD 里
+    本来就有的独立模块，判不准就只能列出来给人看（2026-11-16 实测 -257 稿
+    47 个模块里 18 个对不上计划单元，硬拦会误伤三成）。
+    """
+    names = [str(k) for k in spec.group_by_module(cases)]
+    blocked = [{"code": "G16",
+                "detail": f"模块名含提示语残留或章节号：「{n[:36]}」，"
+                          f"模块名应取需求章节标题"}
+               for n in names
+               if _MODULE_LEAK.search(n) or len(n) > _MODULE_MAX]
+    warnings: list[dict] = []
+    align = module_alignment(cases, project)
+    if align["plan"] and align["unmatched"]:
+        warnings.append({
+            "code": "G16w",
+            "detail": f"{len(align['unmatched'])}/{align['total']} 个模块名对不上生成计划单元"
+                      f"（按页面切分或命名不一致）："
+                      + "、".join(n[:16] for n in align["unmatched"][:8])
+                      + ("…" if len(align["unmatched"]) > 8 else "")})
+    return {"blocked": blocked, "warnings": warnings, "total": len(names)}

@@ -35,7 +35,31 @@ from core.generator import fact_observed, gate      # noqa: E402
 PENDING = re.compile(r"【待确认】|待确认：|待真机|待核实")
 # case_shape 的兜底填充行（模型没写断言时平台补的最低判据），是「空断言」的标记。
 _MIN_LINE = re.compile(r"无报错提示")
+# 自造测试数据被当成字段名（「测试角色A」输入框）：是缺陷，但性质不同——
+# 这类名字本来就该是假的，改法是把输入框换成真字段，不是去真机核对。
+_SELF_MADE = re.compile(r"^(?:测试|临时|示例|demo|test)", re.I)
+_SELF_MADE_CODE = re.compile(r"^(?:[A-Z][A-Z0-9]{2,}[_-]|异常[-_]?\d)", re.I)
+_MARKED = re.compile(r"「([^」\n]{2,60}?)（待确认：实测口径）」")
 _TEXT_COLS = ("用例标题", "测试步骤", "预期结果", "备注")
+
+
+def _classify(names: list[str]) -> dict:
+    """把未命中的名字分四类：路径式 / 自造数据 / 区域名 / 真缺证据。
+
+    分类给决策用，不是给免责用：只有「真缺证据」值得去真机补采，前两类是
+    生成侧该改的写法，区域名是硬错误（G17 已拦）。
+    """
+    buckets = {"路径式": [], "自造数据": [], "区域名": [], "真缺证据": []}
+    for n in names:
+        if fact_observed._path_parts(n):
+            buckets["路径式"].append(n)
+        elif _SELF_MADE.search(n) or _SELF_MADE_CODE.search(n):
+            buckets["自造数据"].append(n)
+        elif gate.is_region_name(n):
+            buckets["区域名"].append(n)
+        else:
+            buckets["真缺证据"].append(n)
+    return buckets
 
 
 def _lines(text: str) -> list[str]:
@@ -54,6 +78,10 @@ def metrics(cases: list[dict], project: str = "") -> dict:
                  else (cases, {"miss": 0}))
     missed = [a for a, b in zip(cases, fixed)
               if any(str(a.get(col) or "") != str(b.get(col) or "") for col in _TEXT_COLS)]
+    marked = [n for b in fixed
+              for n in _MARKED.findall(" ".join(str(b.get(col) or "")
+                                               for col in _TEXT_COLS))]
+    buckets = _classify(list(dict.fromkeys(marked)))
 
     exp_lines = [ln for c in cases for ln in _lines(c.get("预期结果"))]
     min_lines = [ln for ln in exp_lines if _MIN_LINE.search(ln)]
@@ -68,7 +96,9 @@ def metrics(cases: list[dict], project: str = "") -> dict:
         "modules": align["total"],
         "实测未命中": {"cases": len(missed), "refs": ob.get("miss", 0),
                        "pct": _pct(len(missed), total),
-                       "hint": "名字与页面实测对不上：假字段/旧叫法/自造数据"},
+                       "hint": "名字与页面实测对不上：假字段/旧叫法/自造数据",
+                       "分类": {k: len(v) for k, v in buckets.items()},
+                       "待补采": buckets["真缺证据"][:12]},
         "待确认": {"cases": len(pending), "pct": _pct(len(pending), total),
                    "hint": "模型缺规格时铺的占位符，交付前该被追问清单接走"},
         "兜底预期": {"lines": len(min_lines), "lines_total": len(exp_lines),
@@ -94,6 +124,9 @@ def render(res: dict) -> str:
             num = row.get("cases", row.get("matched"))
             den = row.get("total") or res["cases"]
             lines.append(f"  {key}: {row['pct']}%  ({num}/{den})")
+        if key == "实测未命中" and row.get("分类"):
+            lines.append("    分类：" + "，".join(f"{k} {v}"
+                                                for k, v in row["分类"].items() if v))
     return "\n".join(lines)
 
 

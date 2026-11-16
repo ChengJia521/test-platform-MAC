@@ -63,11 +63,14 @@ def _rules(project: str) -> tuple[tuple, int]:
 # 用例文本里的引号引用（「」是断言对象的主要载体）。
 _QUOTED = re.compile(r"「([^」\n]{2,20})」")
 # 判据②：「X」+ 紧跟的通用界面名词 = X 是那个控件的名字（语言结构，非项目词）。
-# 名词表长的在前；行末位 (?!的) 挡「某值的行/列」这类数据值写法。
+# 名词表长的在前。**不含「行」**：「X」行永远是「某一行数据」（行内【删除】、
+# 行操作列、行的状态），不是叫「行」的控件——没有任何界面控件叫这个名字。
+# 2026-11-16 实测 -257 稿：17 条用例的测试数据被当成控件名报 miss，全是这种写法。
+# 末位否定前瞻再挡一层：「X」行/列的「的/内/中/上/下/里/首/末」都是同位语。
 _CONTROL_NOUN = ("输入框|下拉框|按钮|勾选框|复选框|单选框|输入项|对话框|"
                  "弹窗|面板|页签|标签|列表|菜单|字段|控件|区域|开关|下拉|"
-                 "页面|列|行")
-_QUOTED_CONTROL = re.compile(r"「([^」\n]{2,20})」(?:%s)(?!的)" % _CONTROL_NOUN)
+                 "页面|列")
+_QUOTED_CONTROL = re.compile(r"「([^」\n]{2,20})」(?:%s)(?![的内的中上下里首末])" % _CONTROL_NOUN)
 # 备注里用来标记「这条已按实测核对过、有差异」的前缀，便于重复运行幂等。
 _MARK = "待确认：实测口径"
 
@@ -122,6 +125,21 @@ def _split_mark(name: str) -> tuple[str, bool]:
     return name, False
 
 
+# 「个人中心 > 基础信息」这类**路径表达式**不是控件名：菜单层级拼出来的整串在
+# 页面快照里当然找不到（快照里是「个人中心」「基础信息」两处），但它指向的页面
+# 真实存在。判 miss 前按段核对，任一段命中即视为真名——否则每份稿子都会冒出一批
+# 「假字段」告警（2026-11-16 实测 -257 稿：34 处此类，占未命中三成）。
+_SEG = re.compile(r"\s*(?:>|›|»|→|->|/)\s*")
+
+
+def _path_parts(name: str) -> list[str]:
+    """路径表达式拆段；不足两段（普通名字）返回空。"""
+    if not name:
+        return []
+    parts = [p.strip() for p in _SEG.split(str(name)) if p.strip()]
+    return parts if len(parts) > 1 else []
+
+
 def _drop_notes(remark: str, names: list[str]) -> str:
     """从备注里摘掉指向 names 的核对说明；说明摘空则连同标记段一起去掉。"""
     remark = str(remark or "")
@@ -149,10 +167,21 @@ def verify(cases: list[dict], project: str = "",
 
     suffixes, min_share = _rules(project)
     stats = {"checked": 0, "hit": 0, "miss": 0, "none": 0, "skipped": 0,
-             "healed": 0, "details": []}
+             "healed": 0, "path": 0, "details": []}
     # 同名只查一次：check 是「全项目快照大文本子串匹配」，几千条用例反复查同一批
     # 名字会白扫几十 GB（2026-11-16 实测：不缓存时 3876 条要几分钟）。
     memo: dict[str, str] = {}
+
+    def _probe(name: str) -> str:
+        """memo 化的三态核对（路径分段核对用；异常按 none 放行）。"""
+        st = memo.get(name)
+        if st is None:
+            try:
+                st = pe.check(name, project)
+            except Exception:              # noqa: BLE001  证据层坏了不拦生成
+                st = "none"
+            memo[name] = st
+        return st
     out: list[dict] = []
     for case in cases or []:
         if not isinstance(case, dict):
@@ -163,14 +192,35 @@ def verify(cases: list[dict], project: str = "",
         quoted = [n.strip() for n in _QUOTED.findall(blob)]
         names = [n for n in quoted if n.endswith(suffixes)]
         names += [n.strip() for n in _QUOTED_CONTROL.findall(blob)]
-        # 已带标记的一律重新核对（不受 20 字上限限制）。
+        # 已带标记的重新核对（不受 20 字上限限制），但只留**本来就该核**的：
+        # 标记在数据值上是孤儿——「测试角色A」是输入值，怎么补证据都不会命中，
+        # 每轮都被重新贴一次标记，永远治不好（2026-11-16 实测：-257 稿 5 个值
+        # 反复挂标记）。判据就用未带标记的同一套：后缀 或 紧跟控件名词。
+        bare_blob = blob.replace(_MARK_SUFFIX, "")
+        control = set(n.strip() for n in _QUOTED_CONTROL.findall(bare_blob))
+        control |= {n.strip() for n in _QUOTED.findall(bare_blob)
+                    if n.strip().endswith(suffixes)}
         names += [n.strip() for n in _QUOTED_MARK.findall(blob)
-                  if _MARK_SUFFIX in n]
+                  if _MARK_SUFFIX in n and _split_mark(n.strip())[0] in control]
         names = list(dict.fromkeys(names))
         patched = dict(case)
         changed = False
         miss_names: list[str] = []
         healed_names: list[str] = []
+        # 孤儿标记（贴在数据值上的旧标记）直接剥掉：那不是待核的控件名，
+        # 留着只会每轮重贴一遍，交付时还得人工逐条清。
+        for n in _QUOTED_MARK.findall(blob):
+            if _MARK_SUFFIX not in n:
+                continue
+            bare_o = _split_mark(n.strip())[0]
+            if bare_o in control:
+                continue
+            for col in cols:
+                text = str(patched.get(col) or "")
+                if f"「{n.strip()}」" in text:
+                    patched[col] = text.replace(f"「{n.strip()}」", f"「{bare_o}」")
+                    changed = True
+            healed_names.append(bare_o)
         # 备注核对段逐条重判，放在 skipped 之前：弹窗补采自愈后，名字已命中但
         # 备注还挂着旧 miss 说明的案例（含 suffix 门跳过的）也要清——不让人去
         # 核一个已存在的名字。本轮要重判的名字（miss_names）由下方 fresh notes 统一重写。
@@ -234,6 +284,17 @@ def verify(cases: list[dict], project: str = "",
                 # 零快照：没有事实就没有资格判别人错，原样放行。
                 stats["none"] += 1
                 continue
+            # 路径表达式（「甲 > 乙」）：整串不在快照里是正常的，按段核对。
+            if any(_probe(p) == "hit" for p in _path_parts(bare)):
+                stats["path"] = stats.get("path", 0) + 1
+                if had_mark:
+                    for col in cols:
+                        text = str(patched.get(col) or "")
+                        if f"「{name}」" in text:
+                            patched[col] = text.replace(f"「{name}」", f"「{bare}」")
+                            changed = True
+                    healed_names.append(bare)
+                continue
             stats["miss"] += 1
             miss_names.append(bare)
         stats["healed"] += len(healed_names)
@@ -268,7 +329,8 @@ def verify(cases: list[dict], project: str = "",
 
 def summary(stat: dict) -> str:
     return (f"核对 {stat.get('checked', 0)} 条（命中 {stat.get('hit', 0)} / "
-            f"实测未命中 {stat.get('miss', 0)} / 无快照 {stat.get('none', 0)} / "
+            f"实测未命中 {stat.get('miss', 0)}（路径式放行 {stat.get('path', 0)}） / "
+            f"无快照 {stat.get('none', 0)} / "
             f"不涉及 {stat.get('skipped', 0)}）")
 
 
