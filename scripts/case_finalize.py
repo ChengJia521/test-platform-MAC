@@ -22,6 +22,7 @@ import argparse
 import glob
 import io
 import os
+import re
 import sys
 
 if (sys.stdout.encoding or "").lower() not in ("utf-8", "utf8"):
@@ -47,6 +48,18 @@ def _key(c: dict) -> tuple[str]:
     return case_validity._key(c)
 
 
+_SECTION = re.compile(r"本节属于功能[「\"]([^」\"]+)[」\"]")
+
+
+def _norm_module(c: dict) -> dict:
+    """退化章节单元（4.14 之类）的模块名会退化成小节标题，归一成括号里的功能名。"""
+    hit = _SECTION.search(str(c.get("模块") or ""))
+    if hit:
+        c = dict(c)
+        c["模块"] = hit.group(1).strip()
+    return c
+
+
 def merge(paths: list[str]) -> tuple[list[dict], dict]:
     """读入多份用例工作簿 → 去重合并。返回（用例, 统计）。"""
     cases: list[dict] = []
@@ -59,6 +72,7 @@ def merge(paths: list[str]) -> tuple[list[dict], dict]:
             continue
         files += 1
         for c in got:
+            c = _norm_module(c)
             k = _key(c)
             if not k[0].strip():
                 continue

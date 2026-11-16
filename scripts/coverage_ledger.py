@@ -127,7 +127,7 @@ def main() -> int:
     text = build(args.project, path)
     out = args.out or os.path.join(
         "docs", "collab", "ledger-20261116",
-        f"LEDGER-{project}-{os.path.basename(path).split('-')[-1].replace('.xlsx', '')}.md")
+        f"LEDGER-{args.project}-{os.path.basename(path).split('-')[-1].replace('.xlsx', '')}.md")
     if args.check:
         if not os.path.exists(out):
             print(f"[台账] 没有可比对的既有台账：{out}")
