@@ -260,7 +260,12 @@ def _run_batches(jid: str, chunks: list[dict], project: str, kind: str,
         # 配额按单元算再摊到块：整单元 cap 条，块内不许超 ceil(cap/parts)。
         cap = quota.per_unit(project)
         per = max(3, -(-cap // max(1, u["parts"])))
-        req = ch + _batch_hint(per, u["unit"], u["part"], u["parts"])
+        # 本单元页面证据（字段/控件类型）拼在本块正文后：枚举值已由
+        # page_facts_ctx 全局注入，这里补的是「这一页有哪些字段」。
+        # A/B 实测（4.2/4.17 各 25 条）：待确认 17→9、15→10，无报错兜底 10→0。
+        from core.generator import unit_evidence
+        req = (ch + _batch_hint(per, u["unit"], u["part"], u["parts"])
+               + unit_evidence.block(project, ch))
         try:
             part = graph.run(req, project=project, kind=kind, doc=doc, ver=ver,
                              chunk=i, diff_text=diff, fact_source=fact_source,
