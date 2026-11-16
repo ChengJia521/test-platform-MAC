@@ -89,11 +89,40 @@ def fit_title(text: str) -> str:
     if len(s) <= _TITLE_MAX:
         return s
     cut = s[:_TITLE_MAX]
+    # 截断点落在「（模块名）」里面会留下半个括号：「…后查询不报错（规则管理」。
+    # 读者以为还有下文，跨版本比对也当成另一条（2026-11-17 实测 10 条）。
+    # 括号没配平就砍到它前面——这半截括号不带任何信息。
+    if cut.count("（") > cut.count("）"):
+        cut = cut[:cut.rindex("（")]
     for sep in _TITLE_CUT:
         i = cut.rfind(sep)
         if i >= _TITLE_MAX // 2:
             return cut[:i].strip()
     return cut.rstrip("，、：。")
+
+
+def _dist_tag(base: str, mod: str, used: set[str] | None = None) -> str:
+    """跨模块同名的区分后缀，加得进去且不撞车才算数。
+
+    模块名可能很长（「甲组-乙类」这种两段名），直接拼上去必超 40 字，
+    下一次落盘又被 fit_title 截成半个括号——截完 dedup 再补一遍，标题越滚越长
+    （2026-11-17 实测出现过 49 字带两层括号的）。所以按「全名 → 层级首段 →
+    层级末段 → 横线末段」依次试，都放不下就不加：区分手段不止标题，还有
+    「页面菜单」列。
+
+    `used` 是本次同标题已用掉的区分词：两个模块可能共用末段
+    （「甲页」与「乙组 > 甲页」），都降级成末段就撞成同名，
+    下游 V8 按标题去重会静默删掉一条（2026-11-17 实测 1028→1027）。
+    """
+    used = used or set()
+    head = mod.split(">")[0].strip()
+    for cand in (mod, head, mod.split(">")[-1].strip(), mod.split("-")[-1].strip()):
+        if not cand or cand in base or cand in used:
+            continue                  # 已经带过这层区分、或别人占了，换下一个
+        tag = f"（{cand}）"
+        if len(base) + len(tag) <= _TITLE_MAX:
+            return tag
+    return ""
 
 
 def repair_case(case: dict) -> dict:
@@ -208,6 +237,7 @@ def dedup_titles(cases: list[dict]) -> tuple[list[dict], dict]:
     rows = [c for c in (cases or []) if isinstance(c, dict)]
     out: list[dict] = []
     cross: dict[str, str] = {}
+    used: dict[str, set[str]] = {}
     dropped: list[str] = []
     renamed: dict[str, str] = {}
     for c in rows:
@@ -221,13 +251,15 @@ def dedup_titles(cases: list[dict]) -> tuple[list[dict], dict]:
         if _seen(c, out, mod, key):
             dropped.append(title)
             continue
-        # 跨模块同名：真覆盖，但标题必须能区分 → 补模块名。
+        # 跨模块同名：真覆盖，但标题必须能区分 → 补模块名（放得下才补）。
         if key in cross:
-            new = f"{title}（{mod}）" if mod and mod not in title else title
-            if new != title:
+            tag = _dist_tag(title, mod, used.get(key)) if mod and mod not in title else ""
+            if tag:
+                new = f"{title}{tag}"
                 renamed[title] = new
                 c = dict(c)
                 c["用例标题"] = new
+                used.setdefault(key, set()).add(tag[1:-1])
         cross.setdefault(key, mod)
         out.append(c)
     return out, {"dropped": len(dropped), "renamed": len(renamed),

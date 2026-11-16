@@ -201,3 +201,50 @@ def test_write_cases_reports_repair(monkeypatch):
              "project": "示例项目", "kind": "ui"}))
     assert out.get("ok") is True, out
     assert "格式修复" in out and "步骤/预期已自动对齐" in out["格式修复"]
+
+
+# ------------------------------------------- 标题截断与跨模块区分（2026-11-17）
+def test_fit_title_never_leaves_half_bracket():
+    """截断落在「（模块名）」里要砍到括号前，不能留「…不报错（规则管理」。"""
+    t = "【边界】「规则名称」-输入 300 字符超长值后查询不报错（规则管理-装卸频次分级规则）"
+    out = repair.fit_title(t)
+    assert out.count("（") == out.count("）"), out
+    assert len(out) <= repair._TITLE_MAX
+    assert "（" not in out, "半截模块名不带信息，整段砍掉"
+
+
+def test_cross_module_tag_fits_or_skipped():
+    """区分后缀放得下才加：长模块名降级到末段，实在放不下就不加，不留截断风险。"""
+    t = "【边界】「规则名称」-输入 300 字符超长值后查询不报错"
+    cases = [{"模块": "甲页", "用例标题": t},
+             {"模块": "规则管理-装卸频次分级规则", "用例标题": t}]
+    out, _ = repair.dedup_titles([dict(c) for c in cases])
+    assert len({c["用例标题"] for c in out}) == 2, "同名必须能区分"
+    for c in out:
+        assert len(c["用例标题"]) <= repair._TITLE_MAX, c["用例标题"]
+        assert c["用例标题"].count("（") == c["用例标题"].count("）")
+
+
+def test_dedup_repair_rounds_are_idempotent():
+    """落盘链每轮都过 repair + dedup：跑三轮标题不能被越滚越长。"""
+    t = "【异常】幂等-连续两次点击【新增】只生效一次"
+    cases = [{"模块": "甲", "用例标题": t}, {"模块": "乙", "用例标题": t}]
+    seen = None
+    for _ in range(3):
+        cases = [repair.repair_case(c) for c in cases]
+        cases, _ = repair.dedup_titles(cases)
+        titles = [c["用例标题"] for c in cases]
+        if seen is not None:
+            assert titles == seen, "第二轮开始标题必须稳定"
+        seen = titles
+
+
+def test_cross_module_tags_do_not_collide():
+    """两个模块共用末段（「轨迹追踪」/「一屏管全车 > 轨迹追踪」）时降级后缀会撞名，
+    撞了就被下游 V8 按标题去重静默删一条（2026-11-17 实测 1028→1027）。"""
+    t = "【边界】「追踪号」-输入 300 字符超长值后查询不报错"
+    cases = [{"模块": "轨迹追踪", "用例标题": t},
+             {"模块": "一屏管全车 > 轨迹追踪", "用例标题": t}]
+    out, st = repair.dedup_titles([dict(c) for c in cases])
+    assert len(out) == 2 and st["dropped"] == 0
+    assert len({c["用例标题"] for c in out}) == 2

@@ -149,7 +149,9 @@ def main() -> int:
 
     # 并入用例库：交付稿是一次性文件（每轮从 UI-001 重编），库里按「模块+标题」
     # 指纹留身份，下一轮才知道哪条是新增、哪条只是改了内容。
-    repo = case_repo.merge(args.project, cases, ver)
+    # 必须读**落盘后**的稿：write_workbook 内部还会跑 repair/dedup_titles 改标题，
+    # 用内存里的 cases 入库会和交付稿指纹对不上（2026-11-17 实测 4 条漂移）。
+    repo = case_repo.merge(args.project, spec_io.read_workbook(out), ver)
     print(f"[用例库] 新增 {repo['added']}、更新 {repo['updated']}、"
           f"未变 {repo['unchanged']}；库内共 {repo['total']} 条")
 
