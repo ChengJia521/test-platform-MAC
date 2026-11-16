@@ -103,18 +103,55 @@ def _near(word: str, corpus: str, limit: int = 3, min_share: int = _MIN_SHARE_DE
     return out
 
 
+_MARK_SUFFIX = f"（{_MARK}）"
+# 带标记的引用单独抓：`_QUOTED` 上限 20 字，长名字加了标记就超长匹配不到，
+# 于是「假 miss 永远挂在那儿」——自愈判据必须先能看见它们。
+_QUOTED_MARK = re.compile(r"「([^」\n]{2,60})」")
+
+
+def _split_mark(name: str) -> tuple[str, bool]:
+    """「X（待确认：实测口径）」→（「X」, True）。
+
+    为什么要剥：标记是上一轮核对按**当时**的快照贴的。快照补页后不剥标记直接核，
+    「X（待确认：实测口径）」这个整串永远命中不了，假 miss 就永远不肯自愈
+    （2026-11-16 实测：4559 次标记里 2812 次其实是 hit）。
+    """
+    if _MARK_SUFFIX in name:
+        return name.replace(_MARK_SUFFIX, ""), True
+    return name, False
+
+
+def _drop_notes(remark: str, names: list[str]) -> str:
+    """从备注里摘掉指向 names 的核对说明；说明摘空则连同标记段一起去掉。"""
+    remark = str(remark or "")
+    head = _MARK + "："
+    parts = remark.split("｜")
+    if not parts or not parts[-1].startswith(head):
+        return remark
+    segs = [s for s in parts[-1][len(head):].split("；")
+            if s.strip() and not any(f"「{n}」" in s for n in names)]
+    parts[-1] = (head + "；".join(segs)) if segs else ""
+    return "｜".join(p for p in parts if p)
+
+
 def verify(cases: list[dict], project: str = "",
            cols: tuple = ("预期结果", "测试步骤")) -> tuple[list[dict], dict]:
     """按实测核对引用名；返回 (改写后的用例, 统计)。
 
     只改**词**不改条数：`miss` 时把「X」换成「X（实测名待确认）」，并在备注追加
     本页近似候选，供评审快速裁决；`hit`/`none` 原样返回。
+
+    `healed`：上一轮贴的标记在这一轮核对里命中，说明是旧快照造成的假 miss，
+    剥掉标记还原干净词（用例与备注一起清），不让人去核一个已经存在的名字。
     """
     from core.ui import page_evidence as pe
 
     suffixes, min_share = _rules(project)
     stats = {"checked": 0, "hit": 0, "miss": 0, "none": 0, "skipped": 0,
-             "details": []}
+             "healed": 0, "details": []}
+    # 同名只查一次：check 是「全项目快照大文本子串匹配」，几千条用例反复查同一批
+    # 名字会白扫几十 GB（2026-11-16 实测：不缓存时 3876 条要几分钟）。
+    memo: dict[str, str] = {}
     out: list[dict] = []
     for case in cases or []:
         if not isinstance(case, dict):
@@ -125,6 +162,9 @@ def verify(cases: list[dict], project: str = "",
         quoted = [n.strip() for n in _QUOTED.findall(blob)]
         names = [n for n in quoted if n.endswith(suffixes)]
         names += [n.strip() for n in _QUOTED_CONTROL.findall(blob)]
+        # 已带标记的一律重新核对（不受 20 字上限限制）。
+        names += [n.strip() for n in _QUOTED_MARK.findall(blob)
+                  if _MARK_SUFFIX in n]
         names = list(dict.fromkeys(names))
         if not names:
             stats["skipped"] += 1
@@ -134,28 +174,42 @@ def verify(cases: list[dict], project: str = "",
         changed = False
         patched = dict(case)
         miss_names: list[str] = []
+        healed_names: list[str] = []
         for name in names:
-            try:
-                state = pe.check(name, project)
-            except Exception:              # noqa: BLE001  证据层坏了不拦生成
-                stats["skipped"] += 1
-                continue
+            bare, had_mark = _split_mark(name)
+            state = memo.get(bare)
+            if state is None:
+                try:
+                    state = pe.check(bare, project)
+                except Exception:              # noqa: BLE001  证据层坏了不拦生成
+                    stats["skipped"] += 1
+                    continue
+                memo[bare] = state
             if state == "hit":
                 stats["hit"] += 1
+                if had_mark:
+                    # 自愈：这个词实测存在，旧标记是假 miss，连同备注一起清掉。
+                    for col in cols:
+                        text = str(patched.get(col) or "")
+                        if f"「{name}」" in text:
+                            patched[col] = text.replace(f"「{name}」", f"「{bare}」")
+                            changed = True
+                    healed_names.append(bare)
                 continue
             if state == "none":
                 # 零快照：没有事实就没有资格判别人错，原样放行。
                 stats["none"] += 1
                 continue
             stats["miss"] += 1
-            miss_names.append(name)
+            miss_names.append(bare)
+        stats["healed"] += len(healed_names)
+        notes: list[str] = []
         if miss_names:
             corpus = ""
             try:
                 corpus = pe.corpus(project)
             except Exception:              # noqa: BLE001
                 corpus = ""
-            notes: list[str] = []
             for name in miss_names:
                 near = _near(name, corpus, min_share=min_share)
                 hint = ("同页字面相近名（需人工判断，非自动结论）： " + "、".join(near)) if near else "同页未找到字面相近的候选"
@@ -166,11 +220,14 @@ def verify(cases: list[dict], project: str = "",
                         patched[col] = text.replace(
                             f"「{name}」", f"「{name}（{_MARK}）」")
                         changed = True
-            if changed:
-                old = str(patched.get("备注") or "").strip()
-                add = "；".join(notes)
-                patched["备注"] = (old + "｜" if old else "") + _MARK + "：" + add
+        if changed:
+            # 备注里的核对说明统一重建：先摘掉已自愈/已重判的旧说明，再按本轮写一份。
+            old = _drop_notes(patched.get("备注"), healed_names + miss_names).strip()
+            if notes:
+                patched["备注"] = (old + "｜" if old else "") + _MARK + "：" + "；".join(notes)
                 stats["details"].append(f"{miss_names[0]}→{(notes[0].split('：')[-1])[:40]}")
+            else:
+                patched["备注"] = old
         out.append(patched if changed else case)
     return out, stats
 

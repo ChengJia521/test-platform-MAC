@@ -132,3 +132,30 @@ def test_data_values_before_control_noun_are_not_checked(monkeypatch):
     case = _case("4、点击「张三」行的【修改】\n查看「冷链测试企业A」列的取值")
     out, st = fo.verify([case], "P")
     assert st["skipped"] == 1 and out[0] == case
+
+
+# ------------------------------------------------------ 旧标记自愈（2026-11-16）
+def test_stale_mark_heals_when_snapshot_now_has_the_name(monkeypatch):
+    """快照补页后，上一轮贴的假 miss 必须能自愈。
+
+    2026-11-16 实测：定版稿 4559 次标记里 2812 次其实是 hit——标记是按当时
+    只有 5 页的快照贴的。不剥标记直接核，带尾缀的整串永远命中不了。
+    """
+    _patch(monkeypatch, {"追踪号": "hit"})
+    case = _case("在「追踪号（待确认：实测口径）」输入框输入值")
+    out, st = fo.verify([case], "P")
+    assert "（待确认：实测口径）" not in out[0]["预期结果"]
+    assert "「追踪号」" in out[0]["预期结果"]
+    assert st["healed"] == 1
+    assert "实测口径" not in str(out[0].get("备注") or "")
+
+
+def test_stale_mark_kept_and_not_doubled_when_still_missing(monkeypatch):
+    """仍未命中：标记留着（满足就留、不满足就不许放行），但第二次跑不叠层。"""
+    _patch(monkeypatch, {"旧名称": "miss"}, corpus="新名称")
+    case = _case("在「旧名称（待确认：实测口径）」输入框输入值")
+    out, st = fo.verify([case], "P")
+    assert out[0]["预期结果"].count("（待确认：实测口径）") == 1
+    assert st["miss"] == 1 and st["healed"] == 0
+    twice, _ = fo.verify(out, "P")
+    assert twice[0]["预期结果"].count("（待确认：实测口径）") == 1

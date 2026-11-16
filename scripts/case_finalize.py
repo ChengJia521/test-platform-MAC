@@ -33,7 +33,7 @@ sys.path.insert(0, _ROOT)
 
 from core import project_config  # noqa: E402
 from core.agents.case_agent import spec_io  # noqa: E402
-from core.generator import case_validity, case_validity_fix  # noqa: E402
+from core.generator import case_validity, case_validity_fix, fact_observed  # noqa: E402
 from web import question_store  # noqa: E402
 
 
@@ -116,6 +116,15 @@ def main() -> int:
           f"{'、'.join(f'{k}×{v}' for k, v in sorted(before['codes'].items())) or '无'}")
 
     cases, finfo = case_validity_fix.fix_once(cases, project=args.project)
+
+    # 实测口径复核（2026-11-16）：快照补页后，上一轮按 5 页快照贴的「（待确认：
+    # 实测口径）」有 62% 其实是 hit。用当前快照重核一遍——判据不变（同一个
+    # page_evidence.check），只是让存量标记跟上新证据。
+    cases, ob = fact_observed.verify(cases, args.project)
+    print(f"[实测口径] {fact_observed.summary(ob)}"
+          + (f"；自愈 {ob.get('healed', 0)} 处（旧快照造成的假 miss）"
+             if ob.get("healed") else ""))
+
     after = _stats(cases)
     print(f"[返修后] 不通过 {after['bad']}/{after['total']}："
           f"{'、'.join(f'{k}×{v}' for k, v in sorted(after['codes'].items())) or '无'}；"
