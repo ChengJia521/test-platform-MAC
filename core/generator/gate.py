@@ -87,6 +87,58 @@ def _granularity_section(cases: list[dict], kind: str) -> dict:
     }
 
 
+# 模块名里的提示语残留：这些不是模块名，是生成时把提示语当成了章节标题
+# （2026-11-16 真机：sheet 名被截成「主流程（本节属于功能「X」，」）。
+_MODULE_LEAK = re.compile(
+    r"本节属于|本节为|（本节|\(本节|本单元|生成计划|见上文|^\s*\d+(?:\.\d+)+\s*$")
+_MODULE_MAX = 40
+
+
+def _module_norm(text: str) -> str:
+    """比较模块名用：去空白/分隔符/箭头，让「A-B」与「A → B」等价。"""
+    return re.sub(r"[\s>＞\-—–_·/]+", "", str(text or ""))
+
+
+def _module_section(cases: list[dict], project: str = "") -> dict:
+    """模块名闸（G16）：提示语残留/章节号硬拦；对不上生成计划的只提醒。
+
+    两级分开的理由：提示语残留是**结构性错误**（任何人一眼就是错的），拦了没有
+    误伤；而「模块名与计划单元名对不上」可能是模型按页面切分，也可能是 PRD 里
+    本来就有的独立模块，判不准就只能列出来给人看（2026-11-16 实测 -257 稿
+    47 个模块里 18 个对不上计划单元，硬拦会误伤三成）。
+    """
+    names = [str(k) for k in spec.group_by_module(cases)]
+    blocked = [{"code": "G16",
+                "detail": f"模块名含提示语残留或章节号：「{n[:36]}」，"
+                          f"模块名应取需求章节标题"}
+               for n in names
+               if _MODULE_LEAK.search(n) or len(n) > _MODULE_MAX]
+    warnings: list[dict] = []
+    if project and names:
+        try:
+            from core.generator import gen_plan
+
+            plan = gen_plan.build(str(project))
+        except Exception:                      # 计划算不出来就不判，不许挡住交付
+            plan = {}
+        units = [_module_norm(u.get("name")) for u in (plan.get("units") or [])
+                 if str(u.get("name") or "").strip()]
+        if units:
+            unmatched = [n for n in names
+                         if not any(_module_norm(n) and
+                                    (_module_norm(n) == u or _module_norm(n) in u
+                                     or u in _module_norm(n))
+                                    for u in units)]
+            if unmatched:
+                warnings.append({
+                    "code": "G16w",
+                    "detail": f"{len(unmatched)}/{len(names)} 个模块名对不上生成计划单元"
+                              f"（按页面切分或命名不一致）："
+                              + "、".join(n[:16] for n in unmatched[:8])
+                              + ("…" if len(unmatched) > 8 else "")})
+    return {"blocked": blocked, "warnings": warnings, "total": len(names)}
+
+
 def _subset_section(cases: list[dict], per_module: int) -> dict:
     """UI 子集摘要：交付时就要说清「哪 30 条进自动化，其余为什么不进」。"""
     from core.ui import ui_subset
@@ -182,6 +234,7 @@ def run_gate(cases: list[dict], kind: str = "", strict: bool = False,
     section_trace = _trace_section(points, cases, project) if points else None
     section_method = _method_section(cases, requirement)
     section_expect = _expect_section(cases)
+    section_mod = _module_section(cases, project)
     # G12 串台 / G13 阈值边界：都要需求原文才判（没有原文就无从定位归属与阈值）。
     _has_req = bool(str(requirement or "").strip())
     section_scope = (_scope_section(cases, requirement, project)
@@ -226,13 +279,21 @@ def run_gate(cases: list[dict], kind: str = "", strict: bool = False,
         # 全批最坏的一类——读起来像断言，开发把功能改坏也照样「通过」。这类
         # 必须硬阻断，否则门禁形同虚设。E4/E5/E6（句式问题，要人改）仍只提醒，
         # 全阻断会像八维那样把生成功能关掉（口径见 gate_deliver 注释）。
-        e7 = section_expect.get("by_code", {}).get("E7", 0)
-        if e7:
+        by_code = section_expect.get("by_code", {})
+        e7, e9 = by_code.get("E7", 0), by_code.get("E9", 0)
+        if e7 or e9:
+            parts = []
+            if e7:
+                parts.append(f"整句无可观测落点（E7）{e7} 句")
+            if e9:
+                parts.append(f"把判定推给实测（E9）{e9} 句")
             blocked.append({"code": "G11",
-                            "detail": f"预期整句无可观测落点（E7）{e7} 句："
+                            "detail": "；".join(parts) + "："
                                       f"改坏也判不出 PASS/FAIL，必须重写"})
-        if section_expect["hit"] - e7:
+        if section_expect["hit"] - e7 - e9:
             warnings.append({"code": "G11", "detail": section_expect["detail"]})
+    blocked += section_mod["blocked"]
+    warnings += section_mod["warnings"]
     if section_scope:
         # 串台是事实性错误（点了本页没有的按钮），阻断；无法证伪的降级为提醒。
         blocked += section_scope["issues"]

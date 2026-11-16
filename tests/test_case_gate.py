@@ -282,3 +282,45 @@ def test_duplicate_id_within_module_is_still_blocked():
     ]
     sec = gate.run_gate(cases, "ui")["sections"]["编号"]
     assert sec["ok"] is True  # assign_ids 重算后同模块内自动连号，不该报重复
+
+
+# ---------------------------------------------------- 模块名闸（G16）
+def test_module_name_with_prompt_leak_is_blocked():
+    """sheet 名被截成「主流程（本节属于功能「X」，」这类提示语残留必须拦。"""
+    cases = [_case("【正向】查询批量实时位置", "1、点击【查询】",
+                   "1、结果区显示 2 行", module="主流程（本节属于功能「车辆」")]
+    res = gate.run_gate(cases, "ui")
+    hit = [b for b in res["blocked"] if b.get("code") == "G16"]
+    assert hit, res["blocked"]
+
+
+def test_module_name_chapter_number_is_blocked():
+    cases = [_case("【正向】查询批量实时位置", "1、点击【查询】",
+                   "1、结果区显示 2 行", module="4.27")]
+    res = gate.run_gate(cases, "ui")
+    assert [b for b in res["blocked"] if b.get("code") == "G16"]
+
+
+def test_clean_module_name_passes_without_warning():
+    cases = [_case("【正向】查询批量实时位置", "1、点击【查询】",
+                   "1、结果区显示 2 行", module="批量实时位置查询")]
+    res = gate.run_gate(cases, "ui")
+    assert not [b for b in res["blocked"] if b.get("code") == "G16"]
+    assert not [w for w in res["warnings"] if w.get("code") == "G16w"]
+
+
+def test_module_name_off_plan_is_warning_not_block():
+    """对不上计划单元只提醒：模型按页面切分是常态，硬拦会误伤（实测 38%）。"""
+    from core.generator import gen_plan
+
+    cases = [_case("【正向】查询批量实时位置", "1、点击【查询】",
+                   "1、结果区显示 2 行", module="页面甲")]
+    orig = gen_plan.build
+    gen_plan.build = lambda project: {"ok": True,
+                                      "units": [{"name": "章节一-功能乙", "key": "4.1"}]}
+    try:
+        sec = gate._module_section(cases, "某项目")
+    finally:
+        gen_plan.build = orig
+    assert not sec["blocked"]
+    assert sec["warnings"] and sec["warnings"][0]["code"] == "G16w"

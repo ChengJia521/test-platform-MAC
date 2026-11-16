@@ -152,3 +152,37 @@ def test_scan_shell_clean_batch_is_empty():
     cases = [{"用例标题": "【异常】甲", "预期结果": "1、提示「格式不正确」。\n2、列表仍为 0 行。"}]
     res = g.scan_shell(cases)
     assert res["count"] == 0 and res["lines"] == []
+
+
+# ------------------------------------------------- 把判定推给实测（E9）
+@pytest.mark.parametrize("text", [
+    "以实测为准",
+    "（以实测为准）",
+    "页面表现以实测结果为准",
+    "失败原因以页面实测为准",
+])
+def test_punt_sentence_is_flagged(text):
+    assert g.judge(text)[0] == "E9"
+
+
+@pytest.mark.parametrize("text", [
+    "提交被拦截，页面出现该字段的错误提示",
+    "本条应报缺陷；提示文案以实测为准",     # 判定还在，只把文案推给实测
+    "结果区显示 0 行，提示「无匹配数据」",
+])
+def test_punt_keeps_sentence_with_real_verdict(text):
+    assert g.judge(text)[0] == ""
+
+
+def test_gate_blocks_e9_and_e7_together():
+    from core.generator import gate
+
+    case = {"用例标题": "【异常】导入越界值被拦截", "模块": "导入",
+            "优先级": "P1", "页面菜单": "/import",
+            "前置条件": "1. 已登录且具备「导入」菜单权限",
+            "测试步骤": "1、上传越界模板\n2、点击【提交】",
+            "预期结果": "1、以实测为准",
+            "测试结果": "", "截图": "", "备注": ""}
+    res = gate.run_gate([case], "ui")
+    blocked = [b for b in res["blocked"] if b.get("code") == "G11"]
+    assert blocked and "E9" in blocked[0]["detail"], res["blocked"]
