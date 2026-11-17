@@ -54,6 +54,16 @@ def test_two_paths_share_one_policy_wording():
     assert dim.required_dims("P2") == ("N", "B")
 
 
+# ---- 检查点三问：两条链路都要带，才不会换入口就绕过 V3.2 写作纪律
+def test_two_paths_carry_three_question_selfcheck():
+    from core.agents.case_agent.prompt import SYSTEM_PROMPT
+    system, _ = build_prompt(
+        ".甲", "需求", related=[], recalled=[], columns=["用例标题"], enum_constraints={})
+    for anchor in ("三问", "换执行人能照做"):
+        assert anchor in SYSTEM_PROMPT, f"Agent 提示词缺三问锚点「{anchor}」"
+        assert anchor in system, f"直连提示词缺三问锚点「{anchor}」"
+
+
 # ---- 设计方法：两条链路同一份（内容真源在 core/generator/design_methods）
 # 紧凑行格式（`- 方法｜触发条件 → 产出`）：表格版光表头就多占 300 字符，而这段常驻。
 _METHOD_ANCHORS = ("- 等价类｜", "- 边界值｜", "- 决策表｜", "- 状态转换｜",
