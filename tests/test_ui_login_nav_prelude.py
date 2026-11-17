@@ -147,3 +147,15 @@ def test_generic_synonyms_are_wired():
     # 运行时表（生成脚本真正用的那份）也要带上
     en.use("")
     assert "搜索" in en.ALIASES["查询"]
+
+
+def test_single_level_page_menu_opens_by_name_when_step_has_no_target():
+    """「打开下载记录列表」没引号 → 步骤翻译器解析不出目标名，落 TODO，页面永远没开。
+    单级「页面菜单」的页面名本身可点（真机：页头按钮「导出中心」→ /exportCenter），
+    用它兜底；页面名已写进步骤就不重复点。"""
+    case = {"页面菜单": "导出中心", "用例标题": "【边界】下载记录仅保留近 3 个月",
+            "测试步骤": "1、打开下载记录列表。\n2、逐条核对列表中的生成日期。"}
+    lines = nav_prelude.page_lines(case)
+    assert len(lines) == 1 and "_click_named(page, '导出中心')" in lines[0]
+    assert nav_prelude.page_lines({"页面菜单": "导出中心", "测试步骤": "1、打开导出中心页面"}) == []
+    assert nav_prelude.page_lines({"页面菜单": "导出中心", "测试步骤": "1、点击【导出】"}) == []

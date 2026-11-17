@@ -136,6 +136,10 @@ _NOAUTH = re.compile(r"未登录|未登陆|登出|退出登录|会话过期|登�
 _MENU_SEP = re.compile(r"[>＞→/／｜|－—-]+")
 # 用例自己写了导航（进入/打开…）→ 交给步骤翻译器，别重复补。
 _HAS_NAV = re.compile(r"进入|打开|切换|跳转|访问|前往|回到")
+# 「打开下载记录列表」这类**没有引号**的导航句：步骤翻译器只认引号里的目标名，
+# 解析不出就落 TODO，页面永远没打开。单级「页面菜单」时用这一列兜底。
+_NAMED_NAV = re.compile(r"(?:打开|进入|切换到|跳转至|前往|访问)\s*[^「」『』【】]{1,20}?"
+                        r"(?:列表|页面|页|面板)")
 
 
 def page_lines(case: dict) -> list[str]:
@@ -158,9 +162,18 @@ def page_lines(case: dict) -> list[str]:
     """
     menu = str(case.get("页面菜单") or "").strip()
     parts = [p.strip() for p in _MENU_SEP.split(menu) if p.strip()]
-    if len(parts) < 2:
-        return []
     text = "%s %s" % (case.get("用例标题") or "", case.get("测试步骤") or "")
+    if not parts or _NOAUTH.search(text):
+        return []
+    if len(parts) < 2:
+        # 单级页面名（「导出中心」）：步骤写「打开下载记录列表」这种翻译器解析不出
+        # 目标名的句子时，按这一列的名字点一次——页面名本身可点（页头/菜单都行），
+        # 比留在 TODO 强。用例自己把页面名写进步骤（_leaf_in_text）就不重复点。
+        # 2026-11-17 真机：导出中心页头按钮就是入口，点一次即到 /exportCenter。
+        if not _NAMED_NAV.search(text) or parts[0] in text:
+            return []
+        return ['    _click_named(page, %r)  # 前置导航：按「页面菜单」单级页面名进页'
+                '（core/ui/nav_prelude.py）' % parts[0]]
     if _NOAUTH.search(text):
         return []
     leaf, top = parts[-1], parts[-2]
