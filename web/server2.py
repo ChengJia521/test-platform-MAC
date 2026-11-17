@@ -191,6 +191,7 @@ class Handler(BaseHTTPRequestHandler):
         routes = {
             "/": app.view_home,
             "/cases": app.view_cases,
+            "/library": app.view_library,  # 用例库：只读已生成用例文件
             "/cases/result": app.view_cases_result,
             # 补充用例审核区（打回后自动补生成的结果在这里确认并入）
             "/cases/regen": app.view_cases_regen,
