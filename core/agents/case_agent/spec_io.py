@@ -117,6 +117,36 @@ def _method_pending(cases: list[dict], requirement: str) -> list[dict]:
         return []
 
 
+def _menu_pending(cases: list[dict]) -> list[dict]:
+    """步骤含导航动作但「页面菜单」为空 → 待澄清（V3.2 检查 7，2026-11-17）。
+
+    生成期不依赖真机侦察，这里只检测、不回填：照着步骤做却卡在「先打开哪个页面」
+    的用例不能静默出稿，转成 T-xx 追问交产品给路径。导航动词复用
+    nav_prelude._NAV_WORD 单一真源，不认任何项目菜单名；检测不到就不判断。
+    """
+    try:
+        from core.ui.nav_prelude import _NAV_WORD
+        mods: list[str] = []
+        n = 0
+        for c in cases:
+            if str(c.get("页面菜单") or "").strip():
+                continue
+            if _NAV_WORD.search(str(c.get("测试步骤") or "")):
+                n += 1
+                m = str(c.get("模块") or "").strip() or "未分类"
+                if m not in mods:
+                    mods.append(m)
+        if not n:
+            return []
+        mods_text = "、".join(mods)
+        return [{"question": (
+            f"【待确认】{n} 条用例的步骤含打开/进入等导航动作，但「页面菜单」列为空，"
+            f"照着做无法定位先打开哪个页面（涉及模块：{mods_text}）。请补充页面/菜单路径"),
+            "ref": "页面菜单为空-步骤含导航"}]
+    except Exception:  # noqa: BLE001  与其余 pending 收集器同律：追问不阻断落盘
+        return []
+
+
 def write_workbook(cases: list[dict], path: str,
                    kind: str = "ui", with_trace: bool = False,
                    meta: dict | None = None) -> dict[str, int]:
@@ -146,6 +176,10 @@ def write_workbook(cases: list[dict], path: str,
     req = str((meta or {}).get("requirement") or "")
     extra_items += _dim_pending(cases, req) + _fact_pending(cases, req) \
         + _method_pending(cases, req)
+    # V3.2 交付稿走 sheets_v32.prepare_pending → menu_tids 自己的空菜单闸，
+    # 这里只对普通生成链补同一道闸，避免 v32 下重复登记两条 T-xx。
+    if str((meta or {}).get("id_style") or "") != "v32":
+        extra_items += _menu_pending(cases)
     # 待澄清编号会回写用例的标题/备注，必须先算再写行，否则落盘的是旧编号。
     # 且必须在 repair **之前**：collect_pending 是就地改传入的 dict，而 repair
     # 返回新对象——顺序反了会让调用方手里的用例看不到编号回写（单测会当场发现）。
