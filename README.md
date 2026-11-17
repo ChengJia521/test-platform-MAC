@@ -174,8 +174,14 @@ data/kb/<类别>/_shared.json      跟项目无关的通用内容（评审维度
 - **调试产物用完即删**：定位全链失败会在脚本目录写 `locator_fail_*.json`，跑批收尾
   （`core/ui/run_report.py:post_analysis`）已把它们读进 `failure_analysis.json`，读完即删。
 - **要留但要腾地方的，进归档**：`data/_archive/<用途>-<日期>/`。归档不是删除，确认没用了再 `rm -rf`。
-- 缓存与日志（`__pycache__` / `.pytest_cache` / `logs/` / `screenshots/` / `data/exports/`）
-  都在 `.gitignore` 里，随手可清。
+- **自动清理**：`scripts/clean_junk.py` 一条命令清全部再生垃圾（`__pycache__` / `.pytest_cache` /
+  旧 `logs/*.log` / `screenshots/*` / `data/exports/**` / `data/**/locator_fail_*.json` /
+  `data/kb/states/**` 的探针截图）。`start.py` 启动平台时自动跑一次，7 天一次，失败不影响启动。
+  手工：`.venv/bin/python scripts/clean_junk.py`（dry-run，只列清单）、加 `--apply` 真删。
+- **文档不自动删，只归档**：`docs/*.md` 超过 90 天没改、且没被 README/KB_GUIDE/SESSION_STATE/
+  `docs/collab/README.md` 引用的，清理时移到 `docs/archive/auto-<日期>/`——判错能捞回来。
+  `PROJECT_PROMPT.md`、`开源合规说明.md`、`生成与质量深潜.md`、`待优化清单.md`、
+  `Agent体系建设知识库.md` 在免归档白名单里。
 
 ## 开发约定
 

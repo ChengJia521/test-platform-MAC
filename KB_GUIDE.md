@@ -66,6 +66,13 @@
 
 ---
 
+### 5. 垃圾与证据的留存口径（2026-11-18 起自动化）
+- 可再生的（缓存、旧跑批日志、`locator_fail_*.json`、页面探针截图、导出临时产物）→
+  `scripts/clean_junk.py`，`start.py` 启动时 7 天一次自动清。
+- 归因产物（`failure_analysis.json` / `defect_drafts.md` / `progress-report.md`）→ 跟 run 一起留着，
+  清理规则不碰。
+- 文档 → 只归档不删（>90 天且无引用 → `docs/archive/auto-<日期>/`）。
+
 ## 二、Skill 资产（可直接调用）
 
 ### Skill 1：`testcase-quality-gate`
