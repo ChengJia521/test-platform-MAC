@@ -14,8 +14,8 @@ def view_ui_fill(form) -> str:
     from core.ui import recon_fill
     from web import recon_views as _rv
     app = _rv._app()
-    env = app._load_ui_env()
     project = (form.getfirst("project") or "").strip() or "未命名项目"
+    env = app._load_ui_env(project)
     url = (form.getfirst("url") or "").strip() or env["url"]
     terms = form.getlist("term") if hasattr(form, "getlist") else []
     if not terms:
@@ -61,15 +61,15 @@ def view_ui_recon(form) -> str:
     from core.ui import recon as engine
     from web import recon_views as _rv
     app = _rv._app()
-    env = app._load_ui_env()
     case_file = form.getfirst("file") or ""
-    url = (form.getfirst("url") or "").strip() or env["url"]
-    raw_paths = form.getfirst("paths") or ""
-    paths = [x.strip() for x in raw_paths.replace(",", "\n").splitlines() if x.strip()]
     # 项目名留空时从用例文件名【】里带：映射表按项目分目录，名字必须和第 2 步
     # 生成脚本时用的 project 完全一致，否则生成时查不到这份表。
     project = ((form.getfirst("project") or "").strip()
                or app._project_from_case_path(case_file) or "未命名项目")
+    env = app._load_ui_env(project)
+    url = (form.getfirst("url") or "").strip() or env["url"]
+    raw_paths = form.getfirst("paths") or ""
+    paths = [x.strip() for x in raw_paths.replace(",", "\n").splitlines() if x.strip()]
     if not url:
         return app.page("环境侦察", "/ui",
                         '<div class="err">没有被测地址：请填写测试地址，'

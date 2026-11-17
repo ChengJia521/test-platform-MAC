@@ -52,7 +52,7 @@ def test_missing_project_is_rejected(monkeypatch):
 def test_missing_url_is_rejected(monkeypatch):
     from web import app2
     monkeypatch.setattr(app2, "_load_ui_env",
-                        lambda: {"url": "", "user": "", "pass": ""})
+                        lambda *a, **k: {"url": "", "user": "", "pass": ""})
     page = cev.view_cases_env(_Form(project="样本项目", url=""))
     assert "缺少被测地址" in page
 
@@ -61,7 +61,7 @@ def test_recon_failure_explains_and_does_not_block(monkeypatch):
     """采不到就说原因，并明确「不影响生成」——不能把可选步骤做成阻断。"""
     from web import app2
     monkeypatch.setattr(app2, "_load_ui_env",
-                        lambda: {"url": "http://甲:1", "user": "u", "pass": "p"})
+                        lambda *a, **k: {"url": "http://甲:1", "user": "u", "pass": "p"})
     monkeypatch.setattr(cev.engine, "recon",
                         lambda *a, **k: {"ok": False, "error": "登录未完成：验证码"})
     page = cev.view_cases_env(_Form(project="样本项目"))
@@ -73,7 +73,7 @@ def test_recon_failure_explains_and_does_not_block(monkeypatch):
 def test_recon_success_remembers_env_and_links_back(monkeypatch):
     from web import app2
     monkeypatch.setattr(app2, "_load_ui_env",
-                        lambda: {"url": "", "user": "", "pass": ""})
+                        lambda *a, **k: {"url": "", "user": "", "pass": ""})
     saved = {}
     monkeypatch.setattr(app2, "_save_ui_env",
                         lambda u, n, p: saved.update(url=u, user=n, pwd=p))
@@ -93,7 +93,7 @@ def test_cached_recon_says_no_login(monkeypatch):
     """有效期内复用要明说「本次没有登录」，否则用户以为白跑一趟。"""
     from web import app2
     monkeypatch.setattr(app2, "_load_ui_env",
-                        lambda: {"url": "http://甲:1", "user": "u", "pass": "p"})
+                        lambda *a, **k: {"url": "http://甲:1", "user": "u", "pass": "p"})
     _no_save(monkeypatch)
     monkeypatch.setattr(cev.engine, "recon",
                         lambda *a, **k: {"ok": True, "cached": True, "pages": []})
@@ -125,7 +125,7 @@ def test_hints_accepts_full_width_comma(monkeypatch):
     """预填用的是中文逗号，解析也得认，否则一次填 11 个名字会当成一个。"""
     from web import app2
     monkeypatch.setattr(app2, "_load_ui_env",
-                        lambda: {"url": "http://甲:1", "user": "u", "pass": "p"})
+                        lambda *a, **k: {"url": "http://甲:1", "user": "u", "pass": "p"})
     _no_save(monkeypatch)
     seen = {}
 
