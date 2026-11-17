@@ -18,6 +18,14 @@
 - **四项基线**（`scripts/case_baseline.py <xlsx路径> --project <项目名> [--json out]`）：实测未命中 **6.0%**（60/1007：路径式 3、自造数据 1、真缺证据 38）、待确认 **14.0%**（141）、兜底预期 **6.7%**（268/4005 行）、模块对齐 **73.9%**（34/46）。
 - **全量测试基线**：`env -u PYTHONPATH .venv/bin/python -m pytest tests -q -p no:randomly` → **2456 passed / 2 skipped**；`scripts/verify_generality.py` 双域 6/6、5/5、违规 0。`config/ci_gate.json` 的 `min_passed` 必须跟这个数走（已抬到 2456）。
 
+### 2026-11-17 样例稿零断言 15 → 1（已提交）
+
+- `core/ui/assertion_rules.py`：未通过列表认第二种写法「字段为「X」，原因为「Y」」（原先只认「行号N…校验失败原因「Y」」），走同一条 `_expect_row`。必须排时间/默认值兜底之前——这类句子带「6 个月」「时间跨度」，晚一步就变 TODO。`027c705`。
+- `core/ui/assertion_rules_weak.py`：四类补全器模板句接弱断言——`被全部接受|截断或丢数|处理结果数与提交的 N 一致`→`_expect_query_ok(180000)`；`校验拦截`/`上限提示`→`_expect_validation_tip`；`查询(请求)?(正常|被)(发起|触发|执行)`→`_expect_query_ok`。「未…被拦截」是**通过**的证明，不许判成校验拦截（有回归测试）。`2475666`。
+- 样例稿实测（`docs/collab/samples/cases-商用大数据-20261106-14.xlsx`，验收脚本 `/tmp/chk_audit.py`）：zero-assert **15 → 1**；det 243→**247**、weak 40→**66**、todo 113→**83**，可判定率 71.5%→**79.0%**，weak_fallback 17→3。
+- **剩的 1 条是 UI-100「下载记录仅保留近 3 个月」**（时间窗需要读表内日期与当前时间比，属下一轮规则 3，本轮未做）。`ci_gate` 第 2 维因此仍是违规 1。
+- 单测基线 2456 → **2462 passed / 2 skipped**，`config/ci_gate.json` 的 `min_passed` 同步抬到 2462。
+
 ### 2026-11-17 补修两条（已提交）
 
 - `core/generator/page_fields.py`：`_fields_of` 新增 `_spec()`，读侦察条目里 recon 早采好的 `maxlength`（→ `maxlen`）与 `min`+`max`（两端都有才记 `range`；单边常见于分页控件，写出去等于编规则）；`required` 属性标记也认。`render` 补「取值范围min~max」。此前只有 `_fill_spec` 吃 `dialog_fields.load_rules` 的弹窗规则，本项目那份 0 行，整条路走空 → 37 条边界用例只能写「长度上限待真机确认」。`67a9cd7`，锁 `tests/test_page_fields.py::test_dom_constraints_reach_the_field_row`。
