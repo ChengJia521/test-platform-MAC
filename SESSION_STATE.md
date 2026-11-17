@@ -448,3 +448,21 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
   json 里存的 `shot` 字段现在指向不存在的图 —— 「页面事实」页缩略图会空，重新侦察即恢复；
   相关单测 59 passed（不依赖图片文件）。
 - **未做**：UI 自动化暂停的前端开关（README 已标「⚠️ 暂停对外，入口开关待实现」，不写成已完成）。
+
+## 十九、文档清理 + 定期自动清理（2026-11-18）
+
+- **删了 14 份过期文档**（都在 git 历史里，`git log --all -- docs/` 可捞）：
+  `docs/HANDOFF-20261114-case-quality.md`、`docs/HANDOFF-20261115-case-quality.md`、
+  `docs/交付说明_20261031_生成提速与治理.md`、`docs/交付说明_20261101_*.md`（11 份）。
+  `docs/待优化清单.md` 里 4 处指向它们的引用改成「见 git 历史」。
+- **留下**：`PROJECT_PROMPT.md`（文档同步硬约定指向它）、`开源合规说明.md`、`生成与质量深潜.md`
+  （README 深潜入口）、`待优化清单.md`（仍有效的 backlog）、`Agent体系建设知识库.md`（长期基准）、
+  `prompt_机检式修改.md`（外部批次改写提示词，可复用）、`ui-style-preview.html`。
+- **自动清理**（`scripts/clean_junk.py`，提交 `a364b0c`）：清 `__pycache__`/`.pytest_cache`/
+  `logs/*.log`/`screenshots/*`/`data/exports/**`/`data/**/locator_fail_*.json`/
+  `data/kb/states/**` 的 png+html/`.DS_Store`；dry-run 默认，`--apply` 真删，`--if-stale N` 节流。
+  `start.py` 启动时自动 `--apply --if-stale 7`（提交 `6e521cf`，异常静默）。
+- **文档自动归档**：`docs/*.md` 超 90 天没改且未被 README/KB_GUIDE/SESSION_STATE/`docs/collab/README.md`
+  引用 → 移到 `docs/archive/auto-<日期>/`，不删。白名单见 `scripts/clean_junk.py:DOC_KEEP`。
+- 验证：`tests/test_clean_junk.py` 3 passed（只删再生垃圾、dry-run 不动手、过期文档归档不删）；
+  实际跑一次 `--apply` 回收 10.4 MB（16 项：pycache + `.pytest_cache` + `data/exports`）。
