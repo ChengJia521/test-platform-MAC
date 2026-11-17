@@ -42,7 +42,26 @@ body{font-family:-apple-system,system-ui,"Segoe UI",Roboto,"PingFang SC","Micros
  -webkit-font-smoothing:antialiased}
 a{color:var(--pri);text-decoration:none}
 a:hover{text-decoration:underline}
-/* 顶栏：纯画布 + 发丝底边，无模糊发光 */
+/* 左侧固定导航：内容区在右，不再把 9 个入口挤在顶栏 */
+.app{display:flex;min-height:100vh}
+.side{width:210px;flex:0 0 210px;background:var(--canvas);
+ border-right:1px solid var(--hair);padding:18px 12px;
+ display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+.side .logo{font-weight:600;font-size:15px;letter-spacing:-.3px;
+ color:var(--ink);padding:0 12px 14px;border-bottom:1px solid var(--hair);
+ margin-bottom:12px}
+.side nav{display:flex;flex-direction:column;gap:2px;flex:1}
+.side nav a{padding:9px 12px;border-radius:7px;color:var(--ink-s);
+ text-decoration:none;font-size:13px;display:flex;align-items:center;gap:8px}
+.side nav a:hover{background:var(--s2);color:var(--ink);text-decoration:none}
+.side nav a.on{background:var(--s2);color:var(--ink);font-weight:600}
+.side nav a.paused{opacity:.55;cursor:not-allowed}
+.side .foot{border-top:1px solid var(--hair);padding-top:10px}
+.main{flex:1;min-width:0}
+.topbar{background:var(--canvas);border-bottom:1px solid var(--hair);
+ padding:0 24px;display:flex;align-items:center;justify-content:flex-end;
+ height:52px}
+/* 旧顶栏：report iframe 等独立页仍可能用到 */
 .top{background:var(--canvas);border-bottom:1px solid var(--hair);
  padding:0 24px;display:flex;align-items:center;gap:4px;height:52px;
  position:sticky;top:0;z-index:9}
@@ -83,6 +102,12 @@ input[type=file]::file-selector-button:hover{background:var(--s3);color:var(--in
  .top{height:auto;flex-wrap:wrap;padding:8px 12px;gap:2px}
  .top .logo{margin-right:10px}
  .top a:not(.btn){padding:5px 9px;font-size:12.5px}
+ .side{width:64px;flex-basis:64px;padding:14px 6px}
+ .side .logo{font-size:0;padding:0 0 12px;text-align:center}
+ .side .logo::after{content:"☰";font-size:18px}
+ .side nav a{font-size:0;justify-content:center;padding:10px 0}
+ .side nav a::before{content:attr(data-icon);font-size:16px}
+ .side .foot a{font-size:11px;text-align:center;display:block;overflow:hidden;white-space:nowrap}
  table{font-size:12px}
  th,td{padding:6px 7px}
 }

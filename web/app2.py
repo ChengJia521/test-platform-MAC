@@ -54,10 +54,14 @@ UI_AUTOMATION_PAUSED = True
 UI_PAUSED_MSG = "功能未开发完毕，暂停使用"
 
 NAV = [
-    ("/", "首页"), ("/cases", "用例生成"), ("/ui", "UI自动化"),
-    ("/api", "接口测试"), ("/perf", "性能测试"), ("/runs", "历史运行"),
-    ("/report", "测试报告"), ("/forensics", "待澄清取证"),
+    ("/", "首页", "⌂"), ("/cases", "用例生成", "✎"),
+    ("/library", "用例库", "▤"), ("/ui", "UI自动化", "◎"),
+    ("/api", "接口测试", "◇"), ("/perf", "性能测试", "◈"),
+    ("/runs", "历史运行", "◷"), ("/report", "测试报告", "▣"),
+    ("/forensics", "待澄清取证", "?"),
 ]
+
+NAV_ICONS = {href: icon for href, _, icon in NAV}
 
 
 def page(title, path, body, back=None):
@@ -66,22 +70,29 @@ def page(title, path, body, back=None):
     平台是多步流程（选文件 → 勾选用例 → 执行 → 结果），各步都给显式返回入口，
     用户不用靠浏览器后退键猜历史栈。
     """
-    nav = "".join(
-        (f'<a href="#" class="{"on" if href == path else ""}"'
-         f' onclick="alert(\'{UI_PAUSED_MSG}\');return false">{label}</a>')
-        if href == "/ui" and UI_AUTOMATION_PAUSED else
-        f'<a href="{href}" class="{"on" if href == path else ""}">{label}</a>'
-        for href, label in NAV)
+    nav = []
+    for href, label, icon in NAV:
+        on = " on" if href == path else ""
+        if href == "/ui" and UI_AUTOMATION_PAUSED:
+            nav.append(f'<a href="#" data-icon="{icon}" class="{on} paused" '
+                       f'onclick="alert(\'{UI_PAUSED_MSG}\');return false" '
+                       f'title="{label}：{UI_PAUSED_MSG}">{label} · 暂停</a>')
+        else:
+            nav.append(f'<a href="{href}" data-icon="{icon}" class="{on}">{label}</a>')
+    nav = "".join(nav)
     backbar = ""
     if back:
         href, label = back
         backbar = ('<div style="margin:0 0 12px">'
                    f'<a class="btn gray sm" href="{href}">← 返回{label}</a></div>')
+    # 顶栏只留全局动作；主导航固定在左侧。UI 自动化暂停的提示依旧由侧栏 onclick 弹。
     return f"""<!DOCTYPE html><html lang="zh"><head><meta charset="utf-8">
 <title>{html_esc(title)}</title><style>{CSS}</style></head><body>
-<div class="top"><span class="logo">测试可视化平台</span>{nav}
-<a class="btn gray sm" href="/settings">接入禅道/Jira数据</a></div>
-<div class="wrap">{backbar}{body}</div>
+<div class="app"><aside class="side"><div class="logo">测试可视化平台</div>
+<nav>{nav}</nav><div class="foot">
+<a class="btn gray sm" href="/settings">接入禅道/Jira数据</a></div></aside>
+<div class="main"><div class="topbar"><span class="hint">测试可视化平台 · 用例与执行管理</span></div>
+<div class="wrap">{backbar}{body}</div></div></div>
 <script>
 function tog(id){{var e=document.getElementById(id); if(!e) return;
  var open=e.getAttribute('data-disp')||'block';
@@ -276,6 +287,62 @@ def _uploaded_prds() -> list[dict]:
                     "mtime": time.strftime("%Y-%m-%d %H:%M",
                                            time.localtime(os.path.getmtime(fp)))})
     return out
+
+
+def view_library(params):
+    """用例库：把平台所有已生成用例按项目/类型列出来，带条数、时间与下载/预览。
+
+    只读 store.list_case_files()（已有数据，无需新存储），条数走 _file_case_count
+    的缓存，避免重复开 xlsx。预览用 <details> 内嵌前 10 条标题，不新增路由。
+    """
+    import urllib.parse
+    files = store.list_case_files()
+    rows = ""
+    for f in files:
+        titles = _case_titles_preview(f["file"])
+        preview = ('<details><summary>预览前 10 条</summary><div class="hint">'
+                   + "<br>".join(esc(t) for t in titles) + '</div></details>') if titles else ""
+        rows += f"""<tr><td>{esc(f['project'])}</td>
+<td>{'UI' if f['kind'] == 'ui' else '接口'}</td>
+<td><b>{esc(f['name'])}</b>{preview}</td>
+<td>{_file_case_count(f['file']):,}</td>
+<td>{esc(f['created'])}</td>
+<td><a class="btn sm" href="/download?f={urllib.parse.quote(f['file'])}">下载</a></td></tr>"""
+    if not rows:
+        rows = '<tr><td colspan="6" class="hint">暂无用例文件，请先到「用例生成」上传需求 PRD。</td></tr>'
+    total = sum(_file_case_count(f["file"]) for f in files)
+    body = f"""<h1>用例库</h1>
+<div class="sub">共 {len(files)} 个用例文件 · {total:,} 条用例（按项目与类型归档）</div>
+<div class="card"><div class="tbl-wrap"><table>
+<tr><th>项目</th><th>类型</th><th>文件</th><th>用例数</th><th>生成时间</th><th>操作</th></tr>
+{rows}</table></div></div>"""
+    return page("用例库", "/library", body, back=("/", "首页"))
+
+
+def _case_titles_preview(fpath, n=10):
+    """用例库预览：取第一张含「用例标题」列的表，返回前 n 条标题。"""
+    import openpyxl
+    try:
+        wb = openpyxl.load_workbook(fpath, read_only=True)
+    except Exception:  # noqa: BLE001
+        return []
+    try:
+        for ws in wb.worksheets:
+            head = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), ())
+            try:
+                ci = [str(x).strip() for x in head].index("用例标题")
+            except ValueError:
+                continue
+            out = []
+            for row in ws.iter_rows(min_row=2, values_only=True):
+                if ci < len(row) and row[ci] not in (None, "") and str(row[ci]).strip():
+                    out.append(str(row[ci]).strip())
+                    if len(out) >= n:
+                        break
+            return out
+    finally:
+        wb.close()
+    return []
 
 
 def view_cases(params):
