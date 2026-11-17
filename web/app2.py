@@ -4176,6 +4176,22 @@ def _upload_field(form, name):
     return item
 
 
+def _change_file_text(path: str) -> str:
+    """变更文件（docx/txt/md）取正文，存进 `change_text` 让检索层能召回。
+
+    解析不了（pdf/xlsx 等）返回空串——那个槽位仍只登记文件名，不影响上传。
+    拼上章节号/标题，是为了检索时能按「3 仓库管理」这类编号或模块名命中。
+    """
+    from core.parser.docx_parser import load_chapters
+    try:
+        chs = load_chapters(path, min_depth=1)
+    except Exception:  # noqa: BLE001
+        return ""
+    return "\n\n".join(f"{num} {c['title']}\n{c['text']}".strip()
+                       for num, c in chs.items()
+                       if str(c.get("text") or "").strip())
+
+
 def _save_upload(item) -> str:
     dest = os.path.join(store.ROOT, "data", "uploads",
                         os.path.basename(item.filename))
@@ -4216,12 +4232,15 @@ def view_cases_upload(form):
                                 "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
     c_item = _upload_field(form, "change_file")
+    ctext = ""
     if c_item:
         cpath = _save_upload(c_item)
         docs["change"] = {"name": os.path.basename(cpath), "path": cpath}
+        ctext = _change_file_text(cpath)   # 入检索语料（超长只入前 20000 字，见 rag prd cap）
     pasted = (form.getfirst("change_text") or "").strip()
-    if pasted:
-        docs["change_text"] = pasted
+    text = "\n\n".join(x for x in (ctext, pasted) if x)
+    if text:
+        docs["change_text"] = text
     else:
         docs.pop("change_text", None)   # 表单即状态：清空 textarea = 不再作为输入
     _save_prd_docs(docs, project)
