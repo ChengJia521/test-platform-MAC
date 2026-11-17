@@ -253,6 +253,9 @@ def load_chapters(path: str, min_depth: int | None = None) -> dict[str, dict]:
     raw = parse_prd(path)
     if min_depth is None:
         min_depth = 1 if os.path.splitext(path)[1].lower() in _TXT_EXT else 3
+    # 父级标题（如「4.1 仓库管理」）本身被 min_depth 滤掉，但叶子章节正文里往往
+    # 不提模块名——按模块名检索时命中不到它自己的章节。带上祖先标题路径。
+    titles = {n: c.title for n, c in raw.items()}
     out: dict[str, dict] = {}
     for number, ch in raw.items():
         # "0" 是 _flat_chapter 的整篇兜底章节，本身没有层级，深度过滤对它无意义
@@ -261,9 +264,11 @@ def load_chapters(path: str, min_depth: int | None = None) -> dict[str, dict]:
             continue
         if ch.is_empty:
             continue
+        ancestors = [titles[k] for k in titles if number.startswith(k + ".")]
         out[number] = {
             "number": number,
             "title": ch.title,
+            "path": " > ".join(ancestors),
             "text": ch.render(),
             "table_count": len(ch.tables),
             "body_len": len(ch.render()),
