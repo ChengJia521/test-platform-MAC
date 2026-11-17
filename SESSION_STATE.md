@@ -416,3 +416,9 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - 效果（冷链 717 docs / 425 章）：「仓库管理的字段必填和长度」→ 4.15.6 仓库管理第一；「4.15.6」→ 该章；「怎么导出车辆列表」→ 4.13.3 车辆管理主流程；不相关词仍显式「RAG: 无命中」。
 - 验证：`tests/test_rag_index.py` 8 passed、章节相关子集 57 passed、`scripts/verify_generality.py` 双域 OK。
 - 注意：`data/kb/*` 不入库（.gitignore:49）。重生成章节库需 `load_chapters` + `kb_store.save_kb`；索引靠 `_INDEX_VERSION` 自愈，改切片逻辑记得 +1。
+
+## 十六、槽B 变更文件（docx）正文入检索语料（2026-11-18）
+
+- 缺口：槽A 上传 PRD 自动入 `prd_baseline_chapters` 并可检索；槽B「本次变更」只登记 `{"name","path"}`，正文检索不到（只有粘贴文本 `change_text` 进索引）。
+- 修法（两提交）：`9dc9fec` 新增 `web/app2.py:_change_file_text()`（`load_chapters(min_depth=1)` 拼「编号 标题 + 正文」，解析不了返回空串）；`dda1d9a` 正文改存独立键 `change_file_text`——`_slot_b_text` 本来就从路径读全文进 prompt，并进 `change_text` 会让同一份 docx 在需求里出现两遍；删文件时一并清掉该键。
+- 验证：`tests/test_change_file_text.py` 4 passed（编号+表格正文、pdf 返回空、`_slot_b_text` 不读该键、rag 能召回 `change_file_text`）；槽B/rag 子集 43 passed。
