@@ -213,6 +213,19 @@ def test_fit_title_never_leaves_half_bracket():
     assert "（" not in out, "半截模块名不带信息，整段砍掉"
 
 
+def test_fit_title_repairs_already_short_unbalanced_title():
+    """残稿本身不超 40 字，长度判断不能挡在括号修复之前——否则永远修不掉。
+
+    -262 稿里 6 条就是这种：早先截断留下的半个括号，35~40 字，`fit_title` 一过
+    长度检查直接返回，于是从 -258 一路带到定版。
+    """
+    t = "【异常】查询条件-全部为空时直接查询（平台运营管理 → 用户与菜单管理 →"
+    assert len(t) <= repair._TITLE_MAX
+    out = repair.fit_title(t)
+    assert out == "【异常】查询条件-全部为空时直接查询", out
+    assert repair.fit_title(out) == out, "修复必须幂等"
+
+
 def test_cross_module_tag_fits_or_skipped():
     """区分后缀放得下才加：长模块名降级到末段，实在放不下就不加，不留截断风险。"""
     t = "【边界】「规则名称」-输入 300 字符超长值后查询不报错"
