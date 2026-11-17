@@ -18,6 +18,7 @@ from openpyxl.utils import get_column_letter
 
 from core.agents.case_agent import repair, sheets
 from core.agents.case_agent.spec_def import (ID_COL, KIND_PREFIX, MODULE_KEY,
+                                             SINGLE_SHEET_COLS, SINGLE_SHEET_NAME,
                                              STANDARD_COLS, _COL_WIDTH,
                                              _HEADER_FILL, _HEADER_HEIGHT,
                                              _LEFT_ALIGN)
@@ -160,7 +161,11 @@ def write_workbook(cases: list[dict], path: str,
     随用例文件输出——pending 数据经 meta["pending_out"] 回传调用方，走独立追问文档。
     """
     prefix = _id_prefix(kind)
-    cols = STANDARD_COLS + (("req_id",) if with_trace else ())
+    # 单 sheet 交付版式（2026-11-17 用户定稿）：meta["layout"]=="single_sheet" 时
+    # 全部用例写入一个「测试用例」sheet，模块/页面菜单/优先级前置。默认路径不变。
+    single = str((meta or {}).get("layout") or "") == "single_sheet"
+    cols = (SINGLE_SHEET_COLS if single
+            else STANDARD_COLS + (("req_id",) if with_trace else ()))
     # 标题为空的行不写：执行不了也追溯不了，写出去只会在「未分类」sheet 里留一片
     # 空白，用户还以为拿到了整批（2026-10-31 实测 88 条里有 30 行空白）。
     # 丢了多少由调用方统计并回给模型，不能在这里静默吞掉。
@@ -251,31 +256,48 @@ def write_workbook(cases: list[dict], path: str,
     if v32:
         from core.agents.case_agent import sheets_v32_delivery as _dv
         _dv.assign_v32_ids(cases, str(meta.get("project") or ""))
-    for name, group in groups.items():
+    if single:
+        # 一个「测试用例」sheet 装全部用例（定稿版式）；module_ids 仍按原模块
+        # 归档，附加页的结构映射/评审表反查照旧。
+        sheet_groups = [(SINGLE_SHEET_NAME, [c for g in groups.values() for c in g])]
+    else:
+        sheet_groups = list(groups.items())
+    for name, group in sheet_groups:
         ws = wb.create_sheet(name)
-        for r, case in enumerate(group, 2):
+        r = 1
+        for case in group:
+            r += 1
             seq += 1
             platform_no = f"{prefix}-{seq:03d}"
             no = str(case.get("V32_ID") or platform_no) if v32 else platform_no
-            module_ids.setdefault(name, []).append(no)
+            key = (case.get(MODULE_KEY) or name) if single else name
+            module_ids.setdefault(key, []).append(no)
             # 回写给下游附加页：评审表标签列、追溯表反查都要拿真实编号。
             # 此前只写进 cell，case dict 里没有，评审表「编号」列整列为空
             # （mac 判 fd6ceba 的 §2 必填第 2 条）。
             case[ID_COL] = platform_no
             for i, col in enumerate(cols, 1):
-                val = no if col == ID_COL else (case.get(col, "") or None)
+                if col == ID_COL:
+                    val = no
+                elif col == MODULE_KEY:
+                    val = case.get(MODULE_KEY) or name
+                else:
+                    val = case.get(col, "") or None
                 if v32 and col == "备注":
                     tag = f"平台编号：{platform_no}"
                     val = (str(val) + "；" if val else "") + tag
                 ws.cell(r, i, val)
         style_sheet(ws, cols)
+        if single:
+            ws.freeze_panes = "E2"
+            ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{r}"
     # 结构映射页（V3.2 Step 3，2026-11-06）要按落盘时的真实编号反查章节，
     # 所以编号现场顺手把 模块 → 编号清单 记进 meta 传下去。
     meta["module_ids"] = module_ids
     sheets.write_extra_sheets(wb, groups, cases, meta, pending)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     wb.save(path)
-    return {name: len(group) for name, group in groups.items()}
+    return {SINGLE_SHEET_NAME: seq} if single else {name: len(group) for name, group in groups.items()}
 
 
 def read_workbook(path: str) -> list[dict]:
