@@ -12,6 +12,14 @@
 
 ## 0、最新状态
 
+### 2026-11-17 生成期「检查点三问」硬闸（V3.2 可吸取处，已提交）
+
+- 需求：用户 (m01002)「把 V3.2 的可吸取的地方都补上」→ (m01067) 收敛「就是**用例生成这块**，其他的先不管」；拍板 (m01110) **硬拦：不过不出稿**。三方调研（V3.2 机制清单 / 平台能力盘点 / references 对照）确认：V3.2 的 8 硬闸+37 软规则里，平台真正缺的是「检查点三问」没接**生成落盘前**硬闸——判据现成却困在孤立 `scripts/v32_lint.py`（core 不能反向依赖 scripts），`step6_validator.py` 只在 v32 **交付链**跑。
+- 落地：`core/generator/checkpoint_lint.py`（126 行，纯函数、合成域无业务词）——C1 标题须场景非名词短语/≤40 字、C2 预期须无可判模糊句式（`操作成功`/`正常展示`/`系统支持` 等）、C3 步骤≠预期条数；`gate()` 返回 `{"ok":False,"error":"拦了哪几条","自查":{"阻断","拦截数","明细"}}`，全过返回 None。**关键 bug 修复**：`check_one` 必须先剥「1、」行号再判，否则行号数字被 `_NUM` 当可判定物让空壳永远漏网（`scripts/v32_lint.py` 原实现即此陷阱，样例稿 C2 命中 0 的根因）。接进 `core/agents/case_agent/tools_io.py` 的 `write_cases`（`_archive` 前，6 行），update 模式只校验本次提交。
+- 判据取舍（ponytail）：C2 只挡点名模糊句式，不把「列表返回数据」这类普通可判句一棍子打死；可观察事件词表（弹出/提示/返回/加载…）算 concrete，避免误伤既有夹具。放宽部分由 case_validity V3/V10 与 G11 E7/E9 兜底。
+- 测试：`tests/test_checkpoint_gate.py`（6 纯函数）+ `tests/test_checkpoint_gate_wiring.py`（2 接线：不过不落盘/过了落盘）；修 1 处既有夹具标题（`tests/test_batch_concurrency.py` 名词短语标题 → 场景标题）。全套 **2471 → 2479 passed / 2 skipped**，通用性闸 9 passed；`config/ci_gate.json` min_passed 2471→2479。
+- 未做（用户只要用例生成这块）：step6_validator 的边界 trio / PRD 追溯表 / 通用矩阵 P0 检查未搬进普通生成链（v32 交付链已有）；cover_matrix H/I 默认不判、G4/G5 quick_check 降级仍挂。
+
 ### 2026-11-17 生成期空菜单闸（用户批准「补生成期」，已提交）
 
 - 需求：用户定义「用例质量 OK = 照着步骤能测系统功能、正反覆盖、预期能看出对错」，不满此前一直在下游 UI 断言打补丁；查过 V3.2 技能包与行业（arXiv:2510.03641 两步法）后确认平台能力齐、缺的是**生成期闸没卡死**。批准只补一处通用闸。
