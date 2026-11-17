@@ -31,7 +31,7 @@ import re
 
 from core.ui import menu_tree
 
-__all__ = ["use", "parent_of", "is_page_entry", "MENU_HELPERS"]
+__all__ = ["use", "project", "parent_of", "is_page_entry", "MENU_HELPERS"]
 
 _ACTIVE: contextvars.ContextVar = contextvars.ContextVar("ui_menu_nav", default="")
 
@@ -66,6 +66,11 @@ def is_page_entry(name: str) -> bool:
         if any(item == key for item in items):
             return True
     return key in set(menu_tree.route_items(proj))
+
+
+def project() -> str:
+    """当前生成挂着的项目名（`use()` 设置）；没挂返回空串。"""
+    return str(_ACTIVE.get() or "")
 
 
 def parent_of(name: str) -> str:

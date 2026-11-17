@@ -55,6 +55,24 @@ def _strip_note(txt):
     raw = str(txt or "")
     return _NOTE_RE.sub("", raw).strip() or raw.strip()
 
+def _non_box(loc):
+    """取第一个非容器元素：弹窗/遮罩/面板常带字段名的 aria-label，不是字段本体。"""
+    try:
+        n = loc.count()
+    except Exception:
+        return None
+    for i in range(min(n, 5)):
+        it = loc.nth(i)
+        try:
+            cls = str(it.get_attribute("class") or "")
+        except Exception:
+            cls = ""
+        if any(k in cls for k in ("overlay", "dialog", "modal", "mask")):
+            continue
+        return it
+    return None
+
+
 def _field(page, label, kind: str = "text"):
     """按「映射表 → placeholder → aria-label → title → id/name → label」找控件。
 
@@ -102,7 +120,12 @@ def _field(page, label, kind: str = "text"):
                 try:
                     loc = page.locator(sel)
                     if not loc.count():
-                        continue
+                        # 排除链在自定义 page / 测试桩上可能不生效（桩按选择器
+                        # 字面查命中，真实浏览器才认 :not）。这类环境按 class
+                        # 自己筛一遍容器，结果与真机一致。
+                        loc = _non_box(page.locator('[%s%s"%s"]' % (attr, op, safe)))
+                        if loc is None:
+                            continue
                     got = _vis_first(loc, strict=True)
                     if got is not None:
                         return got
@@ -122,7 +145,10 @@ def _field(page, label, kind: str = "text"):
         # 必须精确：非精确匹配会把「选择仓库所属」这类弹窗的 aria-label
         # 当成字段本身（2026-11-17 冷认真机：_field 返回 .u-overlay-dialog，
         # 点它等于点弹窗遮罩，弹窗直接关掉 → 后续选值必败）。
-        loc = page.get_by_label(label, exact=True)
+        try:
+            loc = page.get_by_label(label, exact=True)
+        except TypeError:              # 老桩/自定义 page 没有 exact 形参
+            loc = page.get_by_label(label)
         if loc.count():
             got = _vis_first(loc, strict=True)
             if got is not None:

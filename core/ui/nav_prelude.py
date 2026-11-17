@@ -186,10 +186,14 @@ def page_lines(case: dict, project: str = "") -> list[str]:
     # 侦察本就是 goto 进去采的——深链可达是一手事实。菜单项（如「车辆管理」）
     # 在路由表里查不到，仍走 _nav_menu，行为不变。
     from core.ui import menu_tree as _mt   # 延迟导入：与本模块无环，但省启动开销
-    route = _mt.route_path(project, leaf) if project else ""
+    route, tab = _mt.nav_route(project, top, leaf) if project else ("", "")
     if route:
-        return ['    _goto_href(page, %r)  # 前置导航：路由表直达（「%s」不在可点'
-                '菜单里，见 core/ui/nav_prelude.py）' % (route, leaf)]
+        out = ['    _goto_href(page, %r)  # 前置导航：路由直达（「%s」不在可点'
+               '菜单里，见 core/ui/nav_prelude.py）' % (route, leaf)]
+        if tab:
+            out.append('    _click_named(page, %r)  # 前置导航：路由页内的页签切换'
+                       '（nav_alias.json 的 tab 项）' % tab)
+        return out
     return ['    _nav_menu(page, %r, %r)  # 前置导航：按「页面菜单」进入目标页'
             '（core/ui/nav_prelude.py）' % (top, leaf)]
 

@@ -148,6 +148,64 @@ def route_path(project: str, name: str) -> str:
     return str(mapping.get(key) or "")
 
 
+def nav_route(project: str, top: str, leaf: str) -> tuple[str, str]:
+    """（deep-link path, 页内页签文字）；查不到返回 ("", "")。
+
+    为什么（2026-11-17 冷链真机 397 条失败里导航占大头）：用例「页面菜单」列
+    与真机结构有三处对不上——①一级菜单别名（平台运营管理→运营管理、冷链追溯
+    追踪→一屏管全车）；②「冷链一张图」的子看板是**各自独立路由**，菜单树 tabs
+    里根本没有；③「一屏管全车」四项是页内纯文本切换，得 goto 后再按文本点。
+    这些全是本项目事实，落在 `data/kb/selectors/<项目>/nav_alias.json`，core 只查表。
+    """
+    aliases, routes = _alias_tables(project)
+    key = lambda s: re.sub(r"\s+", "", str(s or ""))            # noqa: E731
+    names: list[str] = []
+    for raw in ("%s>%s" % (top, leaf) if top else "", leaf, top):
+        n = key(raw)
+        if not n:
+            continue
+        names.append(aliases.get(n, n))
+        for sep in ("-", ">", "→", "/"):
+            if sep in n:
+                tail = n.split(sep)[-1]
+                names.append(aliases.get(tail, tail))
+    for n in names:
+        if n in routes:
+            return routes[n]
+    for n in names:
+        p = route_path(project, n)
+        if p:
+            return (p, "")
+    return ("", "")
+
+
+def _alias_tables(project: str) -> tuple[dict[str, str], dict[str, tuple[str, str]]]:
+    """(别名表, 入口表)，都按去掉空白后的名字索引；没有 nav_alias.json 时两层都空。"""
+    proj = selector_map.safe_project(project)
+    p = os.path.join(_dir(project), "nav_alias.json")
+    try:
+        mt = os.path.getmtime(p)
+    except OSError:
+        return {}, {}
+    ck = proj + "|navalias"
+    hit = _CACHE.get(ck)
+    if hit and hit[0] == mt:
+        return hit[1]
+    data = _read(p)
+    norm = lambda s: re.sub(r"\s+", "", str(s or ""))            # noqa: E731
+    aliases = {norm(k): norm(v) for k, v in (data.get("aliases") or {}).items() if norm(k) and norm(v)}
+    routes: dict[str, tuple[str, str]] = {}
+    for k, v in (data.get("routes") or {}).items():
+        n = norm(k)
+        if not n or not isinstance(v, dict):
+            continue
+        path = str(v.get("path") or "").strip()
+        if path.startswith("/"):
+            routes[n] = (path, str(v.get("tab") or "").strip())
+    _CACHE[ck] = (mt, (aliases, routes))
+    return aliases, routes
+
+
 def paths(project: str) -> list[tuple[str, str]]:
     """[（功能名, 完整路径）]；路径形如「系统管理 > 用户管理」。
 

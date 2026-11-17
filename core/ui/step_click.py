@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 
 from core.ui import menu_nav as _menu
+from core.ui import menu_tree as _mt
 from core.ui import nav_steps as _nav
 from core.ui import selectors as _sel
 from core.ui.data_files import _quote, _upload_line
@@ -133,6 +134,26 @@ def _click_line_impl(name: str, force: bool = False, step: str = "") -> str:
             "  # 未侦察项目：语义链兜底，失败信息会列出试过的 role")
 
 
+def _alias_line(name: str) -> str:
+    """步骤级导航也查 nav_alias.json：命中就给深链（+页签），不再点菜单。
+
+    2026-11-17 冷链真机：前置导航改好后仍有大批失败，因为多数用例的步骤 01
+    本身就是「进入『定位追踪』页面」——这句走 `click_line` → `_nav_menu`，
+    绕过了入口表，于是「一屏管全车」四项、「冷链一张图」各看板照样点不到。
+    """
+    proj = _menu.project()
+    if not proj:
+        return ""
+    route, tab = _mt.nav_route(proj, "", name)
+    if not route:
+        return ""
+    out = [f"    _goto_href(page, {_quote(route)})"
+           f"  # 导航直达：nav_alias.json 登记的入口（「{one_line(name)}」）"]
+    if tab:
+        out.append(f"    _click_named(page, {_quote(tab)})  # 导航直达：路由页内的页签")
+    return "\n".join(out)
+
+
 def click_line(name: str, force: bool = False, step: str = "") -> str:
     """外包一层：目标在真机菜单树里属于某个一级菜单时，改用菜单导航 helper。
 
@@ -142,6 +163,9 @@ def click_line(name: str, force: bool = False, step: str = "") -> str:
     line = _click_line_impl(name, force, step)
     if not line.lstrip().startswith("_click_named("):
         return line
+    hit = _alias_line(name)
+    if hit:
+        return hit
     top = _menu.parent_of(name)
     if top:
         # 叶子项始终在 DOM（仅视觉折叠），其 click 监听直接驱动路由跳转；
