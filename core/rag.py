@@ -40,7 +40,15 @@ ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
 
 NO_HIT = "RAG: 无命中"
 _TEXT_CAP = 700
+# 章节型语料（PRD 一章带一张字段表/主流程表就上千字）：700 字截断会把表格整块
+# 砍掉，而字段的必填/长度/校验规则只存在表里，砍掉后检索等于没有。
+_LONG_TEXT_CAP = 20000
 _SNIPPET = 120
+# 标题里命中查询词的加权（见 search）：1.0 = 正文权重
+_TITLE_W = 2.0
+# 索引构建版本：改了切片/截断/取标题逻辑就 +1，ensure() 据此重建旧索引。
+# 只比源文件 mtime 的话，代码改了索引不会动，改动看起来「没生效」。
+_INDEX_VERSION = 3
 
 
 def _read_json(path: str):
@@ -119,15 +127,27 @@ def _kb_docs(project: str = "") -> list[dict]:
             else kb_store.load_kb(kind, project)
         if not data:
             continue
+        cap = _LONG_TEXT_CAP if label == "prd" else _TEXT_CAP
         items = data if isinstance(data, list) else list(data.items())
         for it in items:
             if isinstance(it, dict):
                 title = next((str(it[k]) for k in ("rule", "title", "chapter")
                               if it.get(k)), "")
-                docs.append({"kind": label, "title": title[:60], "text": _flat(it)})
+                docs.append({"kind": label, "title": title[:60],
+                             "text": _flat(it, cap)})
             else:
-                docs.append({"kind": label, "title": str(it[0])[:60],
-                             "text": _flat(it[1])})
+                # 章节型语料 {"4.1.6": {"number","title","path","text"}}：标题要带
+                # 章节名和祖先路径，光剩编号时「仓库管理」「字段校验」检索不到。
+                sub = it[1].get("title") if isinstance(it[1], dict) else ""
+                up = it[1].get("path") if isinstance(it[1], dict) else ""
+                title = f"{it[0]} {sub}".strip() if sub else str(it[0])
+                if up:
+                    title = f"{title} · {up}"
+                # text 只放正文：把编号/标题/祖先路径也拼进去会在正文开头制造
+                # 一堆「字段/管理」这类高频词的假命中，片段永远停在第 1 行。
+                body = it[1].get("text") if isinstance(it[1], dict) else None
+                docs.append({"kind": label, "title": title[:60],
+                             "text": _flat(body if body else it[1], cap)})
     return [d for d in docs if d["text"]]
 
 
@@ -173,7 +193,7 @@ def _stamp() -> str:
 def build(project: str = "") -> dict:
     docs = _kb_docs(project) + (_project_docs(project) if _safe_name(project) else [])
     idx = {"project": _safe_name(project), "built": time.strftime("%Y-%m-%d %H:%M:%S"),
-           "stamp": _stamp(), "docs": docs}
+           "version": _INDEX_VERSION, "stamp": _stamp(), "docs": docs}
     path = _index_path(project)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
@@ -185,6 +205,7 @@ def ensure(project: str = "") -> dict:
     """读索引文件；缺/坏/学习线语料已变 → 现场重建（产物落 data/kb/rag_index/）。"""
     data = _read_json(_index_path(project))
     if isinstance(data, dict) and isinstance(data.get("docs"), list) \
+            and data.get("version") == _INDEX_VERSION \
             and data.get("stamp") == _stamp():
         return data
     return build(project)
@@ -201,6 +222,38 @@ def _grams(s: str) -> set[str]:
     return {s[i:i + 2] for i in range(len(s) - 1)} if len(s) >= 2 else set()
 
 
+def _snippet(text: str, kws: list[str], q_bi: set[str] = frozenset(),
+             width: int = _SNIPPET * 2) -> str:
+    """取「命中词最集中」的窗口：词以出现次数加权（少见词才是答案词），
+    只取开头或最早命中时，多关键词查询永远只看到章节第一句。"""
+    if not text:
+        return ""
+    pos: dict[str, list[int]] = {}
+    for w in {w for w in kws if w in text} | {g for g in q_bi if g in text}:
+        if len(w) < 2:
+            continue
+        i, ps = text.find(w), []
+        while i >= 0:
+            ps.append(i)
+            i = text.find(w, i + len(w))
+        if ps:
+            pos[w] = ps
+    if not pos:
+        return text[:width]
+    cand = [p for ps in pos.values() if len(ps) <= 8 for p in ps]
+    best, best_s = (cand or [p for ps in pos.values() for p in ps])[0], -1.0
+    for p in (cand or [best]):
+        lo, hi = p - width // 2, p + width // 2
+        s = sum(len([q for q in ps if lo <= q <= hi]) / len(ps)
+                for ps in pos.values())
+        if s > best_s:
+            best, best_s = p, s
+    start = max(0, best - width // 2)
+    end = min(len(text), start + width)
+    start = max(0, end - width)
+    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+
+
 def search(project: str = "", query: str = "", k: int = 6,
            kinds: tuple | None = None) -> list[dict]:
     """关键词子串命中优先；无命中时退化到 bigram 重叠比。返回带 score/snippet。"""
@@ -211,19 +264,22 @@ def search(project: str = "", query: str = "", k: int = 6,
         if kinds and str(d.get("kind") or "") not in kinds:
             continue
         text = str(d.get("text") or "")
+        title = str(d.get("title") or "")
+        ratio = len(q_bi & _grams(text)) / len(q_bi) if q_bi else 0.0
+        # 标题（章节名/FR 模块名）权重高于正文：正文里提到模块名往往只是顺带
+        # 举例（字典管理章里提一句仓库管理），标题才说明「这一章就是讲它」。
+        t_ratio = len(q_bi & _grams(title)) / len(q_bi) if q_bi else 0.0
         hits = sum(1 for w in kws if w in text)
         if hits:
-            score = float(hits)
-        elif not kws and q_bi:
-            # 给了关键词就只认关键词命中；模糊 bigram 只兜「拆不出关键词」的查询
-            ratio = len(q_bi & _grams(text)) / len(q_bi)
-            if ratio < 0.5:
-                continue
-            score = ratio
+            score = hits / max(1, len(kws)) + _TITLE_W * t_ratio
+        elif ratio >= 0.5 or t_ratio >= 0.5:
+            # 中文查询常不带空格，整句搜不到子串：退到「正文 ∪ 标题」的 bigram
+            # 重叠，任一侧过半才收，避免散词噪声。
+            score = ratio + _TITLE_W * t_ratio
         else:
             continue
         out.append({**d, "score": round(score, 3),
-                    "snippet": text[:_SNIPPET]})
+                    "snippet": _snippet(text, kws, q_bi)})
     out.sort(key=lambda r: -r["score"])
     return out[:max(0, int(k))]
 
@@ -234,7 +290,7 @@ def format(hits: list) -> list[str]:
         return [NO_HIT]
     return ["RAG: [%s] %s :: %s" % (d.get("kind") or "?",
                                     (d.get("title") or d.get("kind") or "?")[:60],
-                                    (d.get("snippet") or "")[:_SNIPPET])
+                                    d.get("snippet") or "")
             for d in hits]
 
 

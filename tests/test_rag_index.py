@@ -73,10 +73,40 @@ def test_shared_docs_reusable_and_project_isolated(kb_root):
 def test_evidence_channel_excludes_assertion_rows(kb_root):
     """证据通道只认快照/golden：断言行的 key 是预期原文，不能自证页面真值。"""
     hits = rag.search("demoA", "列表展示10条数据", kinds=("snapshot", "golden"))
-    assert hits == []
-    assert rag.format(hits) == ["RAG: 无命中"]
+    # 金标里本来就记着同一条预期（它是证据），但断言行（自证循环）一条都不许进
+    assert all(d["kind"] in ("snapshot", "golden") for d in hits)
+    assert not [d for d in hits if d["kind"] == "assertion"]
     # 无过滤的正常通道能到该断言行
     assert [d["kind"] for d in rag.search("demoA", "列表展示10条数据")][0] == "assertion"
+
+
+def test_prd_chapter_keeps_long_table_and_ancestor_title(kb_root):
+    """PRD 章节正文常上千字：整章入库（不截 700），标题带祖先模块名。"""
+    d = kb_root / "prd_baseline_chapters"
+    d.mkdir()
+    body = "功能描述：" + "铺垫" * 500 + "【表1】| 字段名 | 必填 |\n| 车牌号 | 是 |"
+    (d / "demoA.json").write_text(json.dumps(
+        {"3.2.6": {"number": "3.2.6", "title": "（6）字段与业务规则",
+                   "path": "3 需求 > 仓库管理", "text": body}}, ensure_ascii=False),
+        encoding="utf-8")
+    doc = [x for x in rag.ensure("demoA")["docs"] if x["kind"] == "prd"][0]
+    assert "必填" in doc["text"] and "车牌号" in doc["text"]   # 千字后的表格还在
+    assert "仓库管理" in doc["title"]
+    # 按模块名+字段表整句检索能命中，且片段带表格内容
+    hits = rag.search("demoA", "仓库管理字段必填")
+    assert hits and "必填" in hits[0]["snippet"]
+
+
+def test_stale_index_without_version_is_rebuilt(kb_root):
+    """代码改了但源文件 mtime 没变：旧索引（无 version）必须自动重建。"""
+    path = os.path.join(str(kb_root), "rag_index", "demoA.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump({"stamp": rag._stamp(), "docs": [{"kind": "old", "text": "旧"}]},
+                  fh, ensure_ascii=False)
+    idx = rag.ensure("demoA")
+    assert idx["version"] == rag._INDEX_VERSION
+    assert not [x for x in idx["docs"] if x["kind"] == "old"]
 
 
 def test_kb_search_tool_announces_rag_section(kb_root):
