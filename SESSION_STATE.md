@@ -23,6 +23,14 @@
 - `core/generator/page_fields.py`：`_fields_of` 新增 `_spec()`，读侦察条目里 recon 早采好的 `maxlength`（→ `maxlen`）与 `min`+`max`（两端都有才记 `range`；单边常见于分页控件，写出去等于编规则）；`required` 属性标记也认。`render` 补「取值范围min~max」。此前只有 `_fill_spec` 吃 `dialog_fields.load_rules` 的弹窗规则，本项目那份 0 行，整条路走空 → 37 条边界用例只能写「长度上限待真机确认」。`67a9cd7`，锁 `tests/test_page_fields.py::test_dom_constraints_reach_the_field_row`。
 - `config/ci_gate.json` 的 `min_passed` 2380 → **2456**（阈值落后实测 76 条 = 留了 76 条静默删除余量）。`e08e859`。
 
+### 2026-11-17 历史产物清理（已执行，有备份）
+
+用户要求「历史验证生成的测试用例删了」。按「只留里程碑稿」执行：`data/projects/*/cases/ui/` 只删流水号自动稿，`runs/` 只留基线 run。备份在 `data/_archive/`（`cases-ui-backup-20261117-112044.tar.gz` 15M/231 稿、`runs-backup-20261117-112049.tar.gz` 824K/不含截图）。
+
+- 冷链 cases/ui 182 → **8**；商用大数据 44 → **2**；冷链 runs 7 → **1**（`20261115-172625`，18 passed/85 failed，自带 script.py+report）；`data` 593M → **354M**。
+- `ci_gate` 现状（实测）：第 1 维 PASS 2456、第 3 维 PASS 71.5%；**第 2 维 FAIL 违规 26（全 zero-assert）**、**第 4 维 FAIL 10.7%（6/56，读的是商用大数据 11-03 旧 run）**。两维都是既有问题，非本次删除导致。
+- 交接细节与下轮两个选项见 `docs/collab/HANDOFF-20261117.md`。
+
 ### 本轮五条根因修复（已提交，别再重查）
 
 | 问题 | 根因 | 位置 / commit |
@@ -163,6 +171,9 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 | — | **长期项（已挂 15 天，2026-11-02 起未动）**：`0` 参考技能包、接口脚本请求体/断言深化（需真实接口文档+可访问环境）、接禅道/Jira（等平台稳定） | 三项都等外部条件，不是本机可推进的事 |
 | 1 | 待确认分诊后的三方答复（产品 48 / 执行 193 / 平台 160） | 需人工/真机，`--apply` 只是打标签 |
 | 2 | 模块对齐剩下 10 个模块 | 真没写进 PRD，需补章节树或在 `data/kb/prd_baseline_chapters/` 补页面级小节 |
+| 3 | **`ci_gate` 第 2 维 zero-assert 26 条**（`core/ui/step_guard.py:9`：整条用例无可判定断言） | 真代码缺陷；要改先看这 26 条是哪类用例、`script_generator.py:112` 那段取舍要不要翻 |
+| 4 | **`ci_gate` 第 4 维通过率 10.7%**（读商用大数据 `20261103-165145` 旧 run） | 不是代码坏，是没新数据：重跑商用大数据（便宜）或跑冷链全量 503 块（真开销，未跑） |
+| 5 | 待确认里「长度上限」37 条 | 代码已能吐 `长度≤N`，但 `data/` 的 262 稿是旧产物，要**重跑一代稿**才会消失 |
 
 ---
 
