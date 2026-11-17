@@ -18,8 +18,8 @@ import os
 from core.ui.headed_fixtures import ARTIFACT_BLOCK, SHARED_BLOCK
 from core.ui.locator_blocks import LOCATOR_HELPERS
 from core.ui.locator_label import LABEL_HELPERS
-from core.ui.login_template import LOGIN_HELPERS
-from core.ui.script_templates import HEADER
+from core.ui.recon_env import load_login_cfg
+from core.ui.script_templates import build_header
 
 SMOKE_NOTE = ("[smoke] 冒烟结果仅作连通性检查，不作发版唯一门禁；"
               "标准回归请走完整流水线（侦察→生成→子集→全量）")
@@ -79,12 +79,9 @@ def smoke_script(base_url: str, project: str = "", buttons: list[str] | None = N
     body = _FUNCS.format(note=("# " + SMOKE_NOTE), note2=("# " + SMOKE_NOTE))
     consts = ("# 冒烟关键按钮（来源：选择器注册表的可点条目，机器扫描）\n"
               "SMOKE_BUTTONS = %r\n\n" % (list(buttons or [])))
-    header = (HEADER.replace("{base_url}", base_url)
-                    .replace("{name}", "ui_smoke.py")
-                    .replace("{login_helpers}", LOGIN_HELPERS)
-                    .replace("{locator_helpers}", LOCATOR_HELPERS + LABEL_HELPERS)
-                    .replace("{head_block}",
-                             SHARED_BLOCK + ARTIFACT_BLOCK + STORAGE_BLOCK))
+    header = build_header(base_url, "ui_smoke.py", repr(load_login_cfg(project)),
+                          LOCATOR_HELPERS + LABEL_HELPERS,
+                          SHARED_BLOCK + ARTIFACT_BLOCK + STORAGE_BLOCK)
     return header.replace("{functions}", consts + body)
 
 

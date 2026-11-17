@@ -17,6 +17,10 @@ from core.ui import selector_registry as reg  # noqa: E402
 def test_smoke_script_has_three_checks_and_env_vars():
     script = smoke.smoke_script("http://127.0.0.1:8081", "", buttons=["查询"])
     ast.parse(script)
+    # 模板占位符必须全部替换干净：{login_cfg} 漏替换时 `LOGIN_CFG = {login_cfg}`
+    # 是合法集合字面量，ast.parse 拦不住，只能按残留占位符断言。
+    assert "{login_cfg}" not in script and "{base_url}" not in script \
+        and "{functions}" not in script
     for name in ("test_01_login_state_valid", "test_02_target_page_open",
                  "test_03_key_buttons_clickable"):
         assert name in script
