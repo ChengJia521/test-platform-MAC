@@ -45,6 +45,14 @@ def view_forensics(q) -> str:
     if not project:
         return _pick_project(app, esc)
     msg = (q.get("msg", [""])[0] or "").strip()
+    cat = (q.get("cat", ["all"])[0] or "all").strip()
+    if cat not in ("all",) + fplan.PLAN_ORDER:
+        cat = "all"
+    try:
+        page = max(1, int((q.get("page", ["1"])[0] or "1")))
+    except ValueError:
+        page = 1
+    PER_PAGE = 20
 
     items = qs.open_items(project)
     try:
@@ -78,16 +86,40 @@ def view_forensics(q) -> str:
                  '在 Edge/平台实机采到反馈后，直接粘贴回填即可销号；未填环境的'
                  'design_gap/manual 类请走「导出追问文档」给产品答复。</div>')
 
-    for cat in fplan.PLAN_ORDER:
-        rows = plan["groups"][cat]
+    # 分组筛选条：不碰台账，只换视图。每类带条数，默认「全部」。
+    tabs = [("all", "全部", plan["total"])] + [
+        (c, fplan.PLAN_LABELS[c], len(plan["groups"][c]))
+        for c in fplan.PLAN_ORDER if plan["groups"][c]]
+    body += '<div class="bar">'
+    for key, label, n in tabs:
+        cls = "btn sm" if key == cat else "btn sm gray"
+        body += (f'<a class="{cls}" href="/forensics?project='
+                 f'{urllib.parse.quote(project)}&cat={key}">{esc(label)} {n}</a>')
+    body += '</div>'
+
+    shown_cats = fplan.PLAN_ORDER if cat == "all" else (cat,)
+    for c in shown_cats:
+        rows = plan["groups"][c]
         if not rows:
             continue
-        body += (f'<div class="card"><h2>{esc(fplan.PLAN_LABELS[cat])}'
+        total_pages = max(1, (len(rows) + PER_PAGE - 1) // PER_PAGE)
+        if cat == "all":
+            cur = 1                      # 全部视图每组只显示第一页，避免糊屏
+            page_rows = rows[:PER_PAGE]
+        else:
+            cur = min(page, total_pages)
+            page_rows = rows[(cur - 1) * PER_PAGE: cur * PER_PAGE]
+        body += (f'<div class="card"><h2>{esc(fplan.PLAN_LABELS[c])}'
                  f'（{len(rows)}）</h2>'
-                 f'<div class="hint">{esc(fplan.step_hint(cat))}</div>')
-        for r in rows:
+                 f'<div class="hint">{esc(fplan.step_hint(c))}</div>')
+        for r in page_rows:
             body += _QROW.format(i=esc(r["id"]), q=esc(r["question"]),
                                  r=esc(r["ref"]), p=esc(project))
+        if len(rows) > len(page_rows):
+            more = (f'/forensics?project={urllib.parse.quote(project)}'
+                    f'&cat={c}&page={cur + 1}')
+            body += (f'<div class="hint">显示 {len(page_rows)}/{len(rows)} 条 · '
+                     f'<a href="{more}">下一页 →</a>（共 {total_pages} 页）</div>')
         body += "</div>"
 
     if not plan["total"]:
