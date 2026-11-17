@@ -422,3 +422,12 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - 缺口：槽A 上传 PRD 自动入 `prd_baseline_chapters` 并可检索；槽B「本次变更」只登记 `{"name","path"}`，正文检索不到（只有粘贴文本 `change_text` 进索引）。
 - 修法（两提交）：`9dc9fec` 新增 `web/app2.py:_change_file_text()`（`load_chapters(min_depth=1)` 拼「编号 标题 + 正文」，解析不了返回空串）；`dda1d9a` 正文改存独立键 `change_file_text`——`_slot_b_text` 本来就从路径读全文进 prompt，并进 `change_text` 会让同一份 docx 在需求里出现两遍；删文件时一并清掉该键。
 - 验证：`tests/test_change_file_text.py` 4 passed（编号+表格正文、pdf 返回空、`_slot_b_text` 不读该键、rag 能召回 `change_file_text`）；槽B/rag 子集 43 passed。
+
+## 十七、垃圾文件治理：同名覆盖 + 调试产物用完即删（2026-11-18）
+
+- 现场：冷链 case 目录一小时堆 108 份内容近乎相同的 `...-<n>.xlsx`（3.3MB）；`data/` 根下 68 个 `locator_fail_*.json`（272KB）。
+- 根因①：`core/store.py:save_case_file` 撞名就追加 `-2/-3…`。改为同名覆盖（自动名只含项目-类型-日期），提交 `a158fa7` + `tests/test_case_file_overwrite.py`。
+- 根因②：`core/ui/locator_resolver.py:_loc_fail` 每次定位失败在脚本目录写一份 json，`defect_draft` 归因后没人删。改为 `post_analysis` 收尾调用 `_cleanup_locator_fail` 清掉（归因已进 `failure_analysis.json`），提交 `6c5db85` + `tests/test_locator_fail_cleanup.py`。
+- 清场：删 108 份编号草稿 + 68 个 locator_fail；`-定版`/`-定版A`/`-实测核对`/`-V3.2全量（多sheet）` 移入 `data/_archive/冷链用例-20261118/`（未删，可随时清）。
+- 保留：`...-V3.2重生成-全量-单sheet.xlsx`（当前最终版 1061 条）+ 4 份 git 跟踪的历史交付（验收稿/子集 ×2）。
+- `data/intent_routes.json` 是配置（`core/intent_router.py:100` 读），不在清理范围。
