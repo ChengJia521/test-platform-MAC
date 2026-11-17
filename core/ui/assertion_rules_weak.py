@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from core.ui.assertion_tokens import _TIP_EXCLUDE, _TIP_RE, _VIEW_RE
+from core.ui.assertion_tokens import _lit
 
 # 「进入…详情页，展示X」：X 是结果区字段，有没有数据由环境决定 → 弱断言。
 _DETAIL_DATA_RE = re.compile(r"进入[^，。；]{0,12}详情页[，,]?\s*(?:展示|显示)")
@@ -144,7 +145,7 @@ def weak_branch(src: str, toks: list[str], neg: bool,
         # （config/vocab_alias.json 的 field_alias），不进通用代码。
         from core.ui import field_alias as _fa
         extra = "".join(', "%s"' % a for a in _fa.aliases(tok))
-        return (f'_expect_any_text(page, "{tok}"{extra}, "暂无")', "weak",
+        return (f'_expect_any_text(page, "{_lit(tok)}"{extra}, "暂无")', "weak",
                 f"数据依赖：结果区需给出反馈（「{tok}」或空态「暂无…」）")
     hit = _track_canvas(src)
     if hit:
@@ -168,7 +169,7 @@ def weak_branch(src: str, toks: list[str], neg: bool,
         if _ev.check(toks[0]) == "miss":
             frag = _tf.best(toks[0], min_len=3)
             if frag and frag != toks[0]:
-                return (f'expect(page.locator("body")).to_contain_text("{frag}")',
+                return (f'expect(page.locator("body")).to_contain_text("{_lit(frag)}")',
                         "weak",
                         f"「{toks[0]}」页面查无此词 → 弱断言：断页面实有片段「{frag}」")
             return (f"# TODO: 需人工补断言（「{toks[0]}」页面查无此词，也无可用片段）",

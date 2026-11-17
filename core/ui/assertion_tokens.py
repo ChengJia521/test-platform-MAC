@@ -140,6 +140,19 @@ def _ok_value(tok: str, names_ok: bool = False) -> bool:
     return True
 
 
+
+def _lit(s) -> str:
+    """把任意文案压成能安全放进 Python 双引号字面量的一段。
+
+    用例预期会原样引用页面提示（`提示「"（根部门名）"下已存在…」`），裸插时
+    内层 `"` 提前终止字符串，整份脚本 `ast.parse` 失败（2026-11-17 冷链实测
+    4 条 / 1733 条断言）。压平成单引号而非反斜杠转义：`_sanitize` 的 `[^"]`
+    类正则不会被转义符打断，且 PRD 里的 `"` 多是引用符，页面实际渲染为
+    `“”`/`'`。代价：页面文案真含 ASCII 双引号时断言按单引号匹配。
+    """
+    return (str(s or "").replace("\\", "／").replace('"', "'")
+            .replace("\n", " ").replace("\r", " "))
+
 def _clean(tok: str) -> str:
     tok = str(tok or "").strip().strip("，。；、：: 　")
     tok = re.sub(r"(?:等|等字段|等字段信息|信息|选项)$", "", tok).strip()

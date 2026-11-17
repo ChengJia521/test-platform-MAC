@@ -22,6 +22,8 @@ TODO，其中 722 句的待补原因是「无字面量」（抽不出可断的�
 
 from __future__ import annotations
 
+from core.ui.assertion_tokens import _lit
+
 import re
 
 # 弹窗的存在形式：真机快照（data/kb/selectors/*/*.html）里是
@@ -149,7 +151,7 @@ def _field_empty(src: str, module: str, step: str):
             return None
     except Exception:                     # noqa: BLE001
         pass
-    return (f'_expect_value(page, "{label}", "")', "value",
+    return (f'_expect_value(page, "{_lit(label)}", "")', "value",
             f"「{label}」应为空 → 断控件 value 为空（空值判定在 helper 内，容忍占位符）")
 
 

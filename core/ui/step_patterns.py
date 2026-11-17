@@ -15,6 +15,8 @@ script_generator 只保留：脚本模板、切分、可自动化判定与 gener
 
 from __future__ import annotations
 
+from core.ui.assertion_tokens import _lit
+
 import re
 
 from core.ui import action_patterns as _rich
@@ -169,7 +171,7 @@ def _translate_single(s: str, out: list[str], allow_bare_input: bool,
     if m:
         target = "未通过" if "未通过" in s else "校验数据"
         _chain_prefix(s[:m.start()], out, allow_bare_input, depth)
-        out.append(f'    _expect_any_text(page, "{target}", "开始校验")'
+        out.append(f'    _expect_any_text(page, "{_lit(target)}", "开始校验")'
                    f"  # 弱断言：{one_line(s)[:24]}（校验页需先点【开始校验】，真值待确认）")
         _chain(s[m.end():], out, allow_bare_input, depth)
         return

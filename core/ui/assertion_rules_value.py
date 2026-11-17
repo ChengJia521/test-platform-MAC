@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import re
+from core.ui.assertion_tokens import _lit
 
 from core.ui.assertion_time import dt_full as _dt_full
 from core.ui.assertion_time import dt_pair as _dt_pair
@@ -112,7 +113,7 @@ def value_branch(src: str, step: str = "") -> tuple[str, str, str] | None:
                 # 精确比 value 必假失败 → 弱断言：控件可达即可。
                 return (f'expect(_field(page, "{field}")).to_be_visible()', "weak",
                         f"时间/默认值类「{field}」→ 弱断言：控件可达（值随当前时间变化）")
-            return (f'_expect_value(page, "{field}", "{val}")', "value",
+            return (f'_expect_value(page, "{_lit(field)}", "{_lit(val)}")', "value",
                     f"字段「{field}」显示值应含 {val}"
                     + ("（select-container 容器取文本）" if role == "select-container" else ""))
     # ①.4 「起止时间均显示X」（等值时段用例）：起止同值时用例不写「A～B」而写

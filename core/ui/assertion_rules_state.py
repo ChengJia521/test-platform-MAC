@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import re
+from core.ui.assertion_tokens import _lit
 
 # ① 控件取值选中态（值允许单字：「选中「是」/「否」」是 radio 高频写法）
 _SEL_VAL = re.compile(r"[「『]([^」』]{2,16})[」』]\s*选中\s*[「『]([^」』]{1,16})[」』]")
@@ -109,14 +110,14 @@ def state_branch(src: str, step: str = "") -> tuple[str, str, str] | None:
     if m and not re.search(r"[不未无没]", src[max(0, m.start() - 4):m.start()]):
         field, val = m.group(1).strip(), m.group(2).strip()
         if field and val:
-            return (f'_expect_value(page, "{field}", "{val}")', "value",
+            return (f'_expect_value(page, "{_lit(field)}", "{_lit(val)}")', "value",
                     f"「{field}」显示「{val}」→ 断控件取值（显式引号值）")
     # ① 控件取值选中态（radio/select：选中即取值）
     m = _SEL_VAL.search(src)
     if m:
         field, val = m.group(1).strip(), m.group(2).strip()
         if field and val:
-            return (f'_expect_value(page, "{field}", "{val}")', "value",
+            return (f'_expect_value(page, "{_lit(field)}", "{_lit(val)}")', "value",
                     f"「{field}」选中「{val}」→ 断控件取值等于选中值")
     # ② 行复选框状态（checked 是结构真值，不靠文案）
     parts: list[str] = []
@@ -147,7 +148,7 @@ def state_branch(src: str, step: str = "") -> tuple[str, str, str] | None:
     if m:
         field = m.group(1).strip()
         if field:
-            return (f'_expect_value(page, "{field}", "")', "value",
+            return (f'_expect_value(page, "{_lit(field)}", "")', "value",
                     f"「{field}」下拉无选中值 → 断控件取值为空")
     # ④ 默认停留页签：有同名 tab 证据才放行（名字也可能是菜单/模块名）
     m = _TAB_DEF.search(src)

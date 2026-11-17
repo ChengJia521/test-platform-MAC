@@ -17,7 +17,7 @@ import re
 
 from core.ui.assertion_tokens import (
     _DETAIL_RE, _LOGIN_OK_RE, _LOGIN_RE, _NEG_RE, _NOISE, _STATUS_RE, _TIP_RE,
-    _clean, tokens,
+    _clean, _lit, tokens,
 )
 from core.ui.assertion_rules_value import value_branch  # noqa: F401  分支组1
 from core.ui.assertion_rules_weak import weak_branch    # noqa: F401  分支组2
@@ -110,7 +110,7 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
         name = m_keep.group(1).strip()
         from core.ui import page_evidence as _ev
         if name and _ev.has(name):
-            return (f'expect(page.get_by_text("{name}").first).to_be_visible()',
+            return (f'expect(page.get_by_text("{_lit(name)}").first).to_be_visible()',
                     "weak", f"「保留{name}」→ 断该入口仍在页面（弱断言，不锁位置）")
         return ("# TODO: 需人工补断言（「保留X」的 X 页面查无证据，入口名待确认）",
                 "todo", "保留对象无页面证据")
@@ -233,7 +233,7 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
         # 不能断 body 文本：placeholder 不进 textContent，`to_contain_text`
         # 100% 假失败。这条句式是本轮唯一能证明「占位提示写得对」的断言。
         ph = m_ph.group(2)
-        return (f'expect(page.get_by_placeholder("{ph}")).to_be_visible()', "value",
+        return (f'expect(page.get_by_placeholder("{_lit(ph)}")).to_be_visible()', "value",
                 f"占位提示「{ph}」→ 该 placeholder 的输入框可见（placeholder 不进正文文本）")
     m_pn = _PROMPT_THEN_NEG.search(src)
     if m_pn and _PROMPT_NEG_TAIL.search(src) and not re.search(
@@ -242,7 +242,7 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
         # 它有字面量、能判真假；后半句「不展示 Y」是提示成立后的必然结果
         # （校验拦住就不出结果）。旧链从「不展示」开始取 token，前半句的正向
         # 真值被整句吞掉，落 TODO（实测 3 条）。
-        return (f'expect(page.locator("body")).to_contain_text("{m_pn.group(1)}")',
+        return (f'expect(page.locator("body")).to_contain_text("{_lit(m_pn.group(1))}")',
                 "text", f"提示文案「{m_pn.group(1)}」出现 → 校验已拦截，结果区不出数据")
     if toks and (neg or not _TIP_RE.search(src)):
         # 确定性抽到的字面量也要过证据闸：引号里可能就是菜单名/构件名，断死必假
@@ -252,7 +252,7 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
         toks = [t for t in toks if not _ev.suspicious(t, module)] or toks[:0]
     if toks and neg:
         tok = toks[0]
-        return (f'expect(page.locator("body")).not_to_contain_text("{tok}")',
+        return (f'expect(page.locator("body")).not_to_contain_text("{_lit(tok)}")',
                 "neg", f"预期「不出现 {tok}」→ 正文不得包含")
     # ③ 弱断言/数据依赖分支组：条数统计弹窗 / 过渡态 / 详情数据 / 渲染条数 /
     #    展示片段 / 提示类降级。命中即返回；没命中才落到最后的字面量兜底。
@@ -294,7 +294,7 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
             return ("# TODO: 需人工补断言（隐藏/否定类：需在弹窗或表单容器内断不可见，"
                     "容器范围待确认；不可断成「正文出现该词」）", "todo",
                     "隐藏语义不可正向断")
-        return (f'expect(page.locator("body")).to_contain_text("{tok}")',
+        return (f'expect(page.locator("body")).to_contain_text("{_lit(tok)}")',
                 "text", f"预期出现 {tok} → 正文包含")
     # 「列表/表格字段为 A、B、C」：列头就是页面上的可见文本，断第一个字段存在即可
     # （CSV 文件内容不在此列——那是本地文件，页面断不了）。
@@ -304,7 +304,7 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
             from core.ui import page_evidence as _ev
             head = _clean(m.group(1).split("、")[0])
             if head and head not in _NOISE and _ev.has(head):
-                return (f'expect(page.locator("body")).to_contain_text("{head}")',
+                return (f'expect(page.locator("body")).to_contain_text("{_lit(head)}")',
                         "text", f"列表列头「{head}」应可见（取自预期字段清单）")
     # ①.7 「X 录入成功」类：页面不会显示这句话，但它一定意味着**录入动作生效了**
     #      → 借配对步骤的控件名与输入值，断控件回显。必须排在状态文案分支**之前**：
@@ -313,14 +313,14 @@ def _deterministic(text: str, module: str = "", step: str = "") -> tuple[str, st
     if _subj.is_fill_status(src):
         _f, _v = _subj.subject_from_step(step)
         if _f and _v:
-            return (f'_expect_value(page, "{_f}", "{_v}")', "value",
+            return (f'_expect_value(page, "{_lit(_f)}", "{_lit(_v)}")', "value",
                     f"「{src}」表示录入动作生效 → 借步骤主语断控件「{_f}」回显 {_v}"
                     "（页面无此文案，故不断文案）")
     if _STATUS_RE.match(src) and src not in _NOISE:
         from core.ui import page_evidence as _ev
         why = _ev.suspicious(src, module)
         if not why:
-            return (f'expect(page.locator("body")).to_contain_text("{src}")', "text",
+            return (f'expect(page.locator("body")).to_contain_text("{_lit(src)}")', "text",
                     f"状态反馈文案「{src}」应出现在页面上")
         # 文档话术、页面不展示 → 宁可留 TODO，也不制造假失败（实测 15 条）
         return (f"# TODO: 需人工补断言（状态文案「{src}」页面无可断证据）",

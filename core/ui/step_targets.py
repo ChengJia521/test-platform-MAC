@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from core.ui.assertion_tokens import _lit
+
 import re
 
 from core.ui import assertion_map as _am
@@ -127,7 +129,7 @@ def post_process(units: list[dict], target: dict, row: dict) -> None:
         al = _fa.aliases(m.group(1))
         if al and _ev.check(m.group(1)) == "miss":
             extra = "".join(', "%s"' % a for a in al)
-            code = (f'_expect_any_text(page, "{m.group(1)}"{extra})'
+            code = (f'_expect_any_text(page, "{_lit(m.group(1))}"{extra})'
                     f'  # 字段别名改写：页面真值见任一叫法')
             row.update(code=code, kind="weak",
                        note=str(row.get("note") or "")

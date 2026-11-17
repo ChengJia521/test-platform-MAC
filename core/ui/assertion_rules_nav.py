@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+from core.ui.assertion_tokens import _lit
 
 # 导航动词；「不进入/停留在/无需打开」是否定句，直接不认领。
 # 目标名后面常跟一段限定语（「X」文件上传页面）：带引号和无引号分开认，
@@ -62,7 +63,7 @@ def _nav(src: str):
 
     for frag in _fragments(target):
         if ev.has(frag):
-            return (f'expect(page.locator("body")).to_contain_text("{frag}")',
+            return (f'expect(page.locator("body")).to_contain_text("{_lit(frag)}")',
                     "visible_text",
                     f"进入「{target}」→ 目标页特征词「{frag}」可见")
     if re.search(r"列表|结果|详情|表格|数据", head):
