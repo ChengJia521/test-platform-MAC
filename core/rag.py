@@ -46,6 +46,9 @@ _LONG_TEXT_CAP = 20000
 _SNIPPET = 120
 # 标题里命中查询词的加权（见 search）：1.0 = 正文权重
 _TITLE_W = 2.0
+# 模糊召回的最低相关度（正文+标题 bigram 重叠之和）：中文整句拆出的 bigram
+# 有一半是「的/和」这类虚词，只看单侧会漏掉正常整句查询
+_REL_MIN = 0.5
 # 索引构建版本：改了切片/截断/取标题逻辑就 +1，ensure() 据此重建旧索引。
 # 只比源文件 mtime 的话，代码改了索引不会动，改动看起来「没生效」。
 _INDEX_VERSION = 3
@@ -272,9 +275,9 @@ def search(project: str = "", query: str = "", k: int = 6,
         hits = sum(1 for w in kws if w in text)
         if hits:
             score = hits / max(1, len(kws)) + _TITLE_W * t_ratio
-        elif ratio >= 0.5 or t_ratio >= 0.5:
-            # 中文查询常不带空格，整句搜不到子串：退到「正文 ∪ 标题」的 bigram
-            # 重叠，任一侧过半才收，避免散词噪声。
+        elif ratio + t_ratio >= _REL_MIN:
+            # 中文查询常不带空格，整句搜不到子串：退到正文+标题的 bigram 重叠，
+            # 叠不够就丢（散词噪声），够了再按标题加权排序。
             score = ratio + _TITLE_W * t_ratio
         else:
             continue

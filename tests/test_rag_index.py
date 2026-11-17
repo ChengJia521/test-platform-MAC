@@ -97,6 +97,22 @@ def test_prd_chapter_keeps_long_table_and_ancestor_title(kb_root):
     assert hits and "必填" in hits[0]["snippet"]
 
 
+def test_natural_sentence_query_prefers_own_module_chapter(kb_root):
+    """中文整句常不带空格：只提一句别的模块名，不许盖过该模块自己的章节。"""
+    d = kb_root / "prd_baseline_chapters"
+    d.mkdir()
+    (d / "demoA.json").write_text(json.dumps({
+        "3.2.6": {"number": "3.2.6", "title": "（6）字段与业务规则",
+                  "path": "3 需求 > 仓库管理",
+                  "text": "【表1】| 字段名 | 必填 | 长度 |\\n| 仓库名称 | 是 | ≤128 字 |"},
+        "3.3.6": {"number": "3.3.6", "title": "（6）字段与业务规则",
+                  "path": "3 需求 > 字典管理",
+                  "text": "字典项来源可引用仓库管理模块维护的仓库清单。"},
+    }, ensure_ascii=False), encoding="utf-8")
+    hits = rag.search("demoA", "仓库管理的字段必填和长度")
+    assert hits and hits[0]["title"].startswith("3.2.6")
+
+
 def test_stale_index_without_version_is_rebuilt(kb_root):
     """代码改了但源文件 mtime 没变：旧索引（无 version）必须自动重建。"""
     path = os.path.join(str(kb_root), "rag_index", "demoA.json")
