@@ -12,6 +12,13 @@
 
 ## 0、最新状态
 
+### 2026-11-17 第 4 步转化：断言转义 bug 已修（提交 35e031a）+ 真机跑进行中
+
+- **环境最终定案**：用户 (m00834)「https://zsl-dev.e6gpshk.com/login?redirect=/index 测试环境是这个」；`coldchain.uat.unidatachina.com` 全 DNS NXDOMAIN（本机/8.8.8.8/223.5.5.5 都查不到），环境取 zsl-dev，`env_profile.json` 已是该地址无需改。规划文档 §2 仍写 uat，待回填。
+- **第 4 步阻点已解**：449 条生成时炸 `ScriptSyntaxError: script.py 第 6512 行 … invalid character '（' (U+FF08)`。根因不是用例问题，是断言模板把整句预期裸插进双引号字面量（12 处插值点跨 9 个模块）。修法：`core/ui/assertion_tokens.py` 新增 `_lit(s)`（`"`→`'`、`\\`→`／`、换行→空格，沿用 `assertion_types._q` 口径），12 处全套；**不用反斜杠转义**，因为 `assertion_map._sanitize` 的 `[^"]` 类正则会被打断。
+- 证据：探针 449 条 / 1733 断言 bad 4 → **bad 0**；`/tmp/coldchain_ui/script.py` 1,130,577 字符 `ast.parse` 通过、449 test（420 可执行 / 29 待补）；`tests/test_assertion_quote_escape.py` + 断言套件 **136 passed**。
+- 真机跑命令（后台 job）：`TEST_USERNAME=admin TEST_PASSWORD=admin123 PYTHONPATH=. .venv/bin/python -m pytest /tmp/coldchain_ui/script.py -v --no-header --browser=chromium -p no:cacheprovider --confcutdir=$PWD`，日志 `/tmp/coldchain_ui/run.log`。已收集 449 items，首条 SKIPPED、第 2 条 FAILED —— 第 6 步四类分流待结果。
+
 ### 2026-11-17 冷链 UI 自动化交接文档（新会话入口）
 
 - 用户 (m01508)「按 V3.2 顺序来一遍，用冷链项目，不要用商用大数据」+ (m01511)「写交接文档」。**本轮只写文档、未开真机、未生成脚本**。
