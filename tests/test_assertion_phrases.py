@@ -102,3 +102,31 @@ def test_row_reason_alt_phrasing_is_row_assertion():
                     "原因为「开始时间在6个月之前」；该条计入校验不通过条数。")
     assert kind == "det" and '_expect_row(page, "开始时间在6个月之前")' in code
 
+
+# ---------------------------------------------------------------- 批量/查询模板句
+
+def test_batch_accepted_and_count_match_use_query_helper():
+    """「被全部接受 / 结果数与提交数一致」：条数真值随数据变，只断结果区有反馈。"""
+    for src in ("100 行对象被全部接受，页面无截断或丢数提示。",
+                "操作完成，处理结果数与提交的 20 个一致。"):
+        code, kind = _k(src)
+        assert kind == "weak" and "_expect_query_ok" in code, src
+
+
+def test_query_issued_uses_query_helper():
+    code, kind = _k("两种合法位数均通过校验，查询正常发起，页面无位数类报错。")
+    assert kind == "weak" and "_expect_query_ok" in code
+
+
+def test_validation_block_and_cap_hint_use_validation_tip():
+    for src in ("其余位数的取值被校验拦截，不发起查询。",
+                "第 101 行，页面给出上限提示。"):
+        code, kind = _k(src)
+        assert kind == "weak" and "_expect_validation_tip" in code, src
+
+
+def test_not_blocked_by_case_is_not_validation_block():
+    """「未…被拦截」是**通过**的证明：判成校验拦截就是断反，必假失败。"""
+    code, kind = _k("取值被正常受理，未因大小写形式被拦截，查询正常执行。")
+    assert kind == "weak" and "_expect_query_ok" in code
+

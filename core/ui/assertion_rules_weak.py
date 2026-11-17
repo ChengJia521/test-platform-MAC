@@ -65,6 +65,22 @@ def weak_branch(src: str, toks: list[str], neg: bool,
     if re.search(r"页面(?:重新)?加载完成|页面已(?:重新)?加载", src):
         return ("_expect_page_ready(page)", "weak",
                 "页面加载完成 → 等网络空闲 + 正文可见 + 无错误类文案（不白屏、不报错）")
+    # 补全器模板句（2026-11-17 样例稿实测 11 条零断言）：句子的真值都落在
+    # 「页面有没有反馈」上，没有可断字面量，按四种通用落点接住。
+    if re.search(r"被全部接受|截断或丢数"
+                 r"|处理结果数与提交的\s*\d+\s*(?:行|个|条)\s*一致", src):
+        return ("_expect_query_ok(page, timeout=180000)", "weak",
+                "对象被全部接受/结果数与提交数一致 → 结果区有反馈且无失败类文案；"
+                "条数真值（分页、截断口径）待人工按截图核对")
+    if re.search(r"校验拦截", src):
+        return ("_expect_validation_tip(page)", "weak",
+                "取值被校验拦截 → 页面出现校验类反馈（不发起查询由该反馈本身证明）")
+    if re.search(r"上限提示", src):
+        return ("_expect_validation_tip(page)", "weak",
+                "超出上限 → 页面出现校验/上限类反馈节点（具体文案以实测为准）")
+    if re.search(r"查询(?:请求)?(?:正常|被)(?:发起|触发|执行)", src):
+        return ("_expect_query_ok(page, timeout=180000)", "weak",
+                "查询正常发起/执行 → 结果区有反馈且无失败类文案")
     # 只写了「失败/错误提示」没写文案（产品没给，探针也没采到）：
     # 真值 = 页面上出现了错误类反馈，不是那句具体措辞。断「有反馈」而不是留 TODO。
     if not toks and re.search(r"(?:失败|错误|异常|报错)\s*(?:提示|提示语|弹窗)", src):
