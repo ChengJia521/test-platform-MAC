@@ -431,3 +431,16 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - 清场：删 108 份编号草稿 + 68 个 locator_fail；`-定版`/`-定版A`/`-实测核对`/`-V3.2全量（多sheet）` 移入 `data/_archive/冷链用例-20261118/`（未删，可随时清）。
 - 保留：`...-V3.2重生成-全量-单sheet.xlsx`（当前最终版 1061 条）+ 4 份 git 跟踪的历史交付（验收稿/子集 ×2）。
 - `data/intent_routes.json` 是配置（`core/intent_router.py:100` 读），不在清理范围。
+
+## 十八、全仓文件体检 + 文档对齐现状（2026-11-18）
+
+- **删掉的**（都是可再生/已被替代的）：仓库内 `__pycache__` 653 个（75MB）、`.pytest_cache` 628K、
+  `logs/*.log` 旧跑批日志 664K、`screenshots/` 6 张旧红绿图 68K、`data/exports/_smoke` 292K、
+  `data/_archive/*.tar.gz` 两份 11-17 备份 18MB（原目录都在）。合计腾出约 95MB，仓库 602M（含 .venv 290M）。
+- **保留的**（判断依据：有日期的证据不删）：`docs/collab/` 全部交接/基线/交付说明（双机协作互相引用，
+  删了断链，且是验收举证材料）；`data/kb` 119M（检索语料，gitignore 不入库但线上要用）；
+  `logs/*.json`（`case_baseline.json` 等是脚本产物，被 `scripts/case_baseline.py:158` 引用）。
+- **文档对齐**：`README.md`（能力表去掉 80/98 旧数、补 RAG 行、venv 命令改跨平台、新增「文件卫生」小节、
+  文档索引前置 SESSION_STATE）；`KB_GUIDE.md`（§3 PRD 章节库改现状：425 章/287 表/`path` 字段；
+  新增 §3.1 RAG 检索层：`_INDEX_VERSION` 规则、懒重建、切片与打分规则、槽B `change_file_text`）。
+- **未做**：UI 自动化暂停的前端开关（README 已标「⚠️ 暂停对外，入口开关待实现」，不写成已完成）。
