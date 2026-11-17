@@ -115,6 +115,39 @@ def route_items(project: str) -> list[str]:
     return out
 
 
+def route_path(project: str, name: str) -> str:
+    """路由表里该页面名对应的 path（`/userbase/basicInfo`）；查不到返回空串。
+
+    为什么需要（2026-11-17 冷认真机）：菜单树里挂在**用户头像下拉**或页内
+    子菜单下的页面（「个人中心 > 基础信息」），一级/二级菜单里都点不到，叶子
+    文本在进入前根本不在 DOM，`_nav_menu` 三个分支全落空。而路由表的 path 是
+    侦察用 goto 进去采的页面——深链可达是一手事实，不是推断。
+    """
+    key = re.sub(r"\s+", "", str(name or ""))
+    if not key:
+        return ""
+    proj = selector_map.safe_project(project)
+    p = os.path.join(_dir(project), "bsk_routes.json")
+    try:
+        mt = os.path.getmtime(p)
+    except OSError:
+        return ""
+    ck = proj + "|routepath"
+    hit = _CACHE.get(ck)
+    if hit and hit[0] == mt:
+        mapping = hit[1]
+    else:
+        mapping: dict[str, str] = {}
+        for r in (_read(p).get("routes") or []):
+            n = re.sub(r"\s+", "", str((r or {}).get("menu") or ""))
+            path = str((r or {}).get("path") or "").strip()
+            if not (n and path.startswith("/")) or n in mapping:
+                continue
+            mapping[n] = path
+        _CACHE[ck] = (mt, mapping)
+    return str(mapping.get(key) or "")
+
+
 def paths(project: str) -> list[tuple[str, str]]:
     """[（功能名, 完整路径）]；路径形如「系统管理 > 用户管理」。
 

@@ -222,5 +222,19 @@ def _select_plain(page, label, value) -> None:
         pass
     if _click_option(page, value):
         return
+    # 2026-11-17 冷认真机：「仓库所属」这类字段其实是 **radio 组**
+    # （u-radio-group，label 用 for 关联），点容器根本不弹层、选项文案就在
+    # 字段容器里——按文案点一次即可。只在下拉选项没出现时兜底，常规下拉不变。
+    # 注意不能用 _loc_left_ms：走到这里时本步定位预算通常已被前面的
+    # 5s 弹层等待吃干，剩余预算会返回 1ms → 兜底分支秒失败（实测）。
+    _lb = globals().get("_label_box")      # locator_label 的结构兜底，可能未注入
+    for _scope in (box, _lb(page, label) if _lb else None):
+        if _scope is None:
+            continue
+        try:
+            _scope.get_by_text(value, exact=True).first.click(timeout=3000)
+            return
+        except Exception:                          # noqa: BLE001  换下一个作用域
+            continue
     raise AssertionError("点开下拉「%s」后找不到选项「%s」" % (label, value))
 '''

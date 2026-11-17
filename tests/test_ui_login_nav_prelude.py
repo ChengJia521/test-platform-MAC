@@ -159,3 +159,60 @@ def test_single_level_page_menu_opens_by_name_when_step_has_no_target():
     assert len(lines) == 1 and "_click_named(page, '导出中心')" in lines[0]
     assert nav_prelude.page_lines({"页面菜单": "导出中心", "测试步骤": "1、打开导出中心页面"}) == []
     assert nav_prelude.page_lines({"页面菜单": "导出中心", "测试步骤": "1、点击【导出】"}) == []
+
+
+def test_page_lines_prefers_route_deeplink(monkeypatch):
+    """路由表里有这个页面 → 深链直达，不点菜单。
+
+    2026-11-17 冷认真机：「个人中心 > 基础信息」的「个人中心」是右上角头像下拉项，
+    「基础信息」进页后才渲染，_nav_menu 真实点击与事件派发全落空，整批首步失败；
+    而 bsk_routes.json 记着 `/userbase/basicInfo`（侦察就是 goto 进去采的）。
+    """
+    from core.ui import menu_tree
+
+    monkeypatch.setattr(menu_tree, "route_path",
+                        lambda project, name: "/userbase/basicInfo"
+                        if name == "基础信息" else "")
+    case = {"页面菜单": "个人中心 > 基础信息", "用例标题": "【正向】绑定仓库",
+            "测试步骤": "1、点击【绑定仓库】"}
+    lines = nav_prelude.page_lines(case, "冷链物流综合平台")
+    assert len(lines) == 1
+    assert "_goto_href(page, '/userbase/basicInfo')" in lines[0]
+    assert "_nav_menu" not in lines[0]
+    # 没挂项目上下文（老调用方）→ 行为与改造前逐字一致
+    assert "_nav_menu(page, '个人中心', '基础信息')" in nav_prelude.page_lines(case)[0]
+
+
+def test_route_path_reads_bsk_routes(tmp_path, monkeypatch):
+    """route_path 只搬路由表事实：菜单名精确匹配，取不到返回空串。"""
+    import json
+
+    from core.ui import menu_tree
+
+    sel = tmp_path / "sel" / "proj"
+    sel.mkdir(parents=True)
+    (sel / "bsk_routes.json").write_text(json.dumps(
+        {"routes": [{"menu": "基础信息", "path": "/userbase/basicInfo"},
+                    {"menu": "坏条目", "path": "no-slash"}]}, ensure_ascii=False),
+        encoding="utf-8")
+    monkeypatch.setattr(menu_tree, "_dir", lambda project: str(sel))
+    monkeypatch.setattr(menu_tree.selector_map, "safe_project", lambda p: "proj")
+    menu_tree._CACHE.pop("proj|routepath", None)
+    assert menu_tree.route_path("proj", "基础信息") == "/userbase/basicInfo"
+    assert menu_tree.route_path("proj", "坏条目") == ""
+    assert menu_tree.route_path("proj", "不存在") == ""
+
+
+def test_nav_menu_splits_two_level_path():
+    """「个人中心 > 基础信息」这类整条路径当叶子名传进来时，要逐级取最后一段。
+
+    2026-11-17 冷认真机：步骤写「进入『个人中心 > 基础信息』页面」，翻译层把
+    整个引号内容当菜单名，DOM 里查不到 → 首步必败（与 page_lines 的深链修复
+    不是同一处）。
+    """
+    from core.ui import menu_nav
+
+    text = menu_nav.MENU_HELPERS
+    assert '"＞"' in text and '"→"' in text and '"/"' in text
+    assert "逐级分隔符都取最后一段做候选" in text
+    compile(text, "menu_helpers", "exec")

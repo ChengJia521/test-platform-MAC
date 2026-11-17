@@ -169,8 +169,15 @@ def _nav_menu(page, top, name):
        不认业务词：凡「可展开且当前折叠」的菜单项都点一次，靠重试命中。
     """
     cands = [str(name or "").strip()]
-    if "-" in cands[0]:
-        cands.append(cands[0].split("-")[-1].strip())
+    # 叶子名可能带前缀分组（「规则管理-装卸频次分级规则」）或整条两级路径
+    # （2026-11-17 冷认真机：「进入『个人中心 > 基础信息』页面」被整句当叶子名
+    # 传进来，DOM 里当然找不到）→ 逐级分隔符都取最后一段做候选。
+    for sep in ("-", ">", "＞", "→", "/", "／"):
+        if sep not in cands[0]:
+            continue
+        tail = cands[0].split(sep)[-1].strip()
+        if tail and tail not in cands:
+            cands.append(tail)
 
     def _try_leaf():
         for cand in cands:

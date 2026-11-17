@@ -92,7 +92,13 @@ def _field(page, label, kind: str = "text"):
         # 「用户状态 请选择」）。所以每种属性先试精确值。
         for attr in ("placeholder", "aria-label", "title", "name", "id"):
             for op in ("=", "*="):
-                sel = '[%s%s"%s"]' % (attr, op, safe)
+                # 容器类元素（弹窗/遮罩/面板）不是字段本体，却常带一个包含
+                # 字段名的 aria-label（「选择仓库所属」弹窗 vs「仓库所属」字段）。
+                # 2026-11-17 冷认真机：*= 命中弹窗 → 点它等于点遮罩，弹窗被关掉，
+                # 后续选值必败。这里统一排除容器类。
+                sel = ('[%s%s"%s"]:not([class*=overlay])'
+                       ':not([class*=dialog]):not([class*=modal])'
+                       ':not([class*=mask])') % (attr, op, safe)
                 try:
                     loc = page.locator(sel)
                     if not loc.count():
@@ -113,7 +119,10 @@ def _field(page, label, kind: str = "text"):
         except Exception:
             pass
     try:
-        loc = page.get_by_label(label)
+        # 必须精确：非精确匹配会把「选择仓库所属」这类弹窗的 aria-label
+        # 当成字段本身（2026-11-17 冷认真机：_field 返回 .u-overlay-dialog，
+        # 点它等于点弹窗遮罩，弹窗直接关掉 → 后续选值必败）。
+        loc = page.get_by_label(label, exact=True)
         if loc.count():
             got = _vis_first(loc, strict=True)
             if got is not None:

@@ -28,7 +28,7 @@ import json
 import os
 import re
 
-__all__ = ["plate_of", "load", "lines", "batch_lines"]
+__all__ = ["plate_of", "load", "lines", "batch_lines", "page_lines"]
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -142,7 +142,7 @@ _NAMED_NAV = re.compile(r"(?:打开|进入|切换到|跳转至|前往|访问)\s*
                         r"(?:列表|页面|页|面板)")
 
 
-def page_lines(case: dict) -> list[str]:
+def page_lines(case: dict, project: str = "") -> list[str]:
     """按「页面菜单」列补一条进页导航（`系统管理 > 用户管理` → `_nav_menu`）。
 
     病史（2026-11-13 冷链真机）：用例的「页面菜单」写明目标页，但步骤本身不含
@@ -179,6 +179,17 @@ def page_lines(case: dict) -> list[str]:
     leaf, top = parts[-1], parts[-2]
     if leaf and leaf in text and _HAS_NAV.search(text):
         return []
+    # 路由表里有这个页面 → 深链直达，别去点菜单。
+    # 2026-11-17 冷认真机：「个人中心 > 基础信息」的「个人中心」是右上角头像
+    # 下拉项、「基础信息」是进页后才渲染的子菜单，_nav_menu 真实点击与事件派发
+    # 全落空（整批首步失败）。而 bsk_routes.json 记着 `/userbase/basicInfo`，
+    # 侦察本就是 goto 进去采的——深链可达是一手事实。菜单项（如「车辆管理」）
+    # 在路由表里查不到，仍走 _nav_menu，行为不变。
+    from core.ui import menu_tree as _mt   # 延迟导入：与本模块无环，但省启动开销
+    route = _mt.route_path(project, leaf) if project else ""
+    if route:
+        return ['    _goto_href(page, %r)  # 前置导航：路由表直达（「%s」不在可点'
+                '菜单里，见 core/ui/nav_prelude.py）' % (route, leaf)]
     return ['    _nav_menu(page, %r, %r)  # 前置导航：按「页面菜单」进入目标页'
             '（core/ui/nav_prelude.py）' % (top, leaf)]
 

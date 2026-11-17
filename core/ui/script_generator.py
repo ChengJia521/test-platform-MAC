@@ -85,7 +85,7 @@ def _build_items(cases: list[dict], project: str = "") -> tuple[list[dict], list
         # ② 首步就在「详情页/结果列表页」上操作、用例又没写怎么到这里时，
         # 把「切页签 + 填车牌 + 点查询」补在最前面。
         # 不补的话 #87/#88 从首页直接点【导出数据】，断在第 1 步（2026-10-29）。
-        pre = _navp.page_lines(case) + _navp.lines(
+        pre = _navp.page_lines(case, project) + _navp.lines(
             case, (units[0].get("raw") or "") if units else "", project)
         if pre and units:
             units[0]["lines"] = list(pre) + list(units[0]["lines"])
