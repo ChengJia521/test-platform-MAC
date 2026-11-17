@@ -88,3 +88,17 @@ def test_page_ready_helper_has_no_tautology():
     from core.ui.assertion_helpers_nav import NAV_HELPERS
     body = NAV_HELPERS.split("def _expect_page_ready")[1]
     assert "locator(\"body\")).to_be_visible" not in body
+
+
+# ---------------------------------------------------------------- 未通过列表行断言
+
+def test_row_reason_alt_phrasing_is_row_assertion():
+    """「字段为「X」，原因为「Y」」=「行号N…校验失败原因「Y」」的另一种写法。
+
+    真值都落在同一张未通过列表上；不接住这句就会掉进时间/默认值兜底变 TODO
+    （2026-11-17 样例稿实测 4 条）。
+    """
+    code, kind = _k("校验结果中该项被单独列出：字段为「开始时间」，"
+                    "原因为「开始时间在6个月之前」；该条计入校验不通过条数。")
+    assert kind == "det" and '_expect_row(page, "开始时间在6个月之前")' in code
+
