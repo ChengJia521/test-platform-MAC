@@ -397,3 +397,13 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 指标：实测未命中（假字段/旧叫法，走 `fact_observed.verify`；分四类只有「真缺证据」值得再跑真机）、待确认（认 `【待确认】` 与剥记号后的 `待确认：`）、兜底预期（`无报错提示` 行/预期行）、模块对齐（`gate.module_alignment`，与 G16 共用判据）。
 
 **规则：之后新增 pass 必须能降其中至少一项，否则不进**（用户 2026-11-16 认可此口径）。
+
+---
+
+## 十四、冷链 UI 第 5 步：导航入口表（2026-11-17）
+
+- 全量真机 449 条：21 通过 / 397 失败 / 31 跳过；失败里导航占大头（步骤 01 导航类 351 条）。
+- 根因两层：①前置导航 `page_lines` 只按叶子名查路由表；②多数用例的**步骤 01 本身**是「进入『X』页面」，走 `step_click.click_line → _nav_menu`，完全绕过路由/入口表。
+- 修法（提交 `73c3fd5`）：`menu_tree.nav_route(project, top, leaf) -> (path, tab)` 读 `data/kb/selectors/<项目>/nav_alias.json`（aliases 别名 + routes 独立路由/页内页签）；`nav_prelude` 与 `step_click._alias_line` 共用这张表；`locator_blocks._non_box` 给不支持 `:not` 的 page 兜底容器筛选。
+- 单点验证（12 条代表用例，3 组并行）：导航类失败 **8 → 0**，失败点后移到①断言口径（用例写「车辆分布统计看板」，真机是「车辆分布看板」；写「车牌选择」，真机是「请选择车牌号」）②下拉选值（授权类型/授权状态/所在区域选项未出现）③元素定位（主体资产 tab、工具条【矩形】、地图 hover）。
+- `tests/test_ui_*.py` 621 passed。`nav_alias.json` 在 data/kb（.gitignore:49 忽略，侦察数据不入库）。
