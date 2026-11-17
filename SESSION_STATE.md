@@ -443,4 +443,8 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - **文档对齐**：`README.md`（能力表去掉 80/98 旧数、补 RAG 行、venv 命令改跨平台、新增「文件卫生」小节、
   文档索引前置 SESSION_STATE）；`KB_GUIDE.md`（§3 PRD 章节库改现状：425 章/287 表/`path` 字段；
   新增 §3.1 RAG 检索层：`_INDEX_VERSION` 规则、懒重建、切片与打分规则、槽B `change_file_text`）。
+- **又删 50MB 证据截图**（用户确认 2026-11-18）：`data/kb/states/<项目>/` 下 252 张
+  `<页面>.<试探>.png/.html` 全删，只留 57 个同名 `.json`（代码只读 json，`core/ui/state_facts.py:28`）。
+  json 里存的 `shot` 字段现在指向不存在的图 —— 「页面事实」页缩略图会空，重新侦察即恢复；
+  相关单测 59 passed（不依赖图片文件）。
 - **未做**：UI 自动化暂停的前端开关（README 已标「⚠️ 暂停对外，入口开关待实现」，不写成已完成）。
