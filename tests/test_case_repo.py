@@ -66,6 +66,28 @@ def test_record_only_real_results():
     assert hist[-1]["result"] == "失败" and hist[-1]["note"] == "接口超时"
 
 
+def test_fingerprint_ignores_export_tail_paren():
+    """导出轮次补在标题末尾的「（模块名）」不是身份：括号里留全路径还是只留末段
+    都算同一条，否则同一道题在库里堆成两条、旧的那条永远当孤儿（2026-11-17 实测
+    5 条）。限定词与数值必须保留，30 字和 100 字是两道题。"""
+    a = _case(title="【边界】「车牌号」超长被拦截（冷链一张图 > 车辆分布）")
+    b = _case(title="【边界】「车牌号」超长被拦截（车辆分布）")
+    c = _case(title="【边界】「车牌号」超长被拦截")
+    assert repo.fingerprint(a) == repo.fingerprint(b) == repo.fingerprint(c)
+    assert repo.fingerprint(_case(title="【边界】名称30字保存")) != \
+        repo.fingerprint(_case(title="【边界】名称100字保存"))
+
+
+def test_load_rekeys_legacy_entries():
+    """老库的键是旧口径算的，读完必须按新口径重算——否则 record 找不到人。"""
+    c = _case(title="【边界】甲超长被拦截（甲模块）")
+    repo.merge("甲", [c], "v1")
+    lib = repo.load("甲")
+    assert list(lib) == [repo.fingerprint(c)]
+    r = repo.record("甲", [dict(c, 测试结果="通过")], "r1")
+    assert r["recorded"] == 1
+
+
 def test_unknown_project_is_empty_not_crash():
     assert repo.stats("不存在的项目")["total"] == 0
     assert "用例库为空" in repo.render_stats(repo.stats("不存在的项目"))

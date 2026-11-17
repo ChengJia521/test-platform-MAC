@@ -22,11 +22,11 @@ import hashlib
 import re
 import time
 
+from core.generator import case_dedup
+
 KIND = "case_repo"
 MAX_RESULTS = 20
 
-# 指纹只用「模块 + 标题」：编号每轮重排，步骤/预期会修订，都不宜当身份。
-_ID_FIELDS = ("模块", "用例标题")
 # 用 split 而不是字面量元组：这是「列名清单」不是业务词表，但 AST 闸区分不了，
 # 写成容器会被计为共享层新增中文表（core/* 332 > 331）。
 _TEXT_FIELDS = "前置条件 测试步骤 预期结果 页面菜单 优先级".split()
@@ -42,9 +42,20 @@ def _norm(s: str) -> str:
 
 
 def fingerprint(case: dict) -> str:
-    """一条用例的稳定标识（同一模块同一标题恒等）。"""
-    raw = "|".join(_norm(case.get(f) or "") for f in _ID_FIELDS)
+    """一条用例的稳定标识（同模块 + 归一标题恒等）。
+
+    标题走 `case_dedup.norm_title`（去类型前缀、去写盘补的末尾「（模块名）」括号、
+    去标点）：同一用例换个导出轮次，括号里可能留全路径也可能只留末段，裸比标题
+    会把同一道题算成两条，旧条目就永远赖在库里当孤儿（2026-11-17 实测 5 条）。
+    """
+    raw = "|".join([_norm(case.get("模块") or ""),
+                    _norm(case_dedup.norm_title(case.get("用例标题") or ""))])
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+
+
+def _entry_fp(it: dict) -> str:
+    """库条目 → 指纹（读老库时按当前口径重算用）。"""
+    return fingerprint({"模块": it.get("module"), "用例标题": it.get("title")})
 
 
 def _content(case: dict) -> str:
@@ -53,9 +64,32 @@ def _content(case: dict) -> str:
 
 
 def load(project: str) -> dict[str, dict]:
-    """库里该项目的全部条目：{指纹: 条目}。读不出来当空库。"""
+    """库里该项目的全部条目：{指纹: 条目}。读不出来当空库。
+
+    键一律按当前口径**重算**（不采信文件里的老键）：指纹算法一改，老键就和
+    `fingerprint(case)` 对不上，`record()` 找不到人、旧条目永远当孤儿挂着
+    （2026-11-17 实测 5 条）。两条老条目撞到同一键（标题只差末尾括号）时
+    合并成一条，结果历史都留着，`first` 取早的那个——宁可留痕，不静默丢。
+    只在内存里重算，不在这里写盘；下一次 merge/record 落盘时自然转正。
+    """
     data = _store().load_own(KIND, project) or {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, dict] = {}
+    for key, it in data.items():
+        if not isinstance(it, dict):
+            continue
+        fp = _entry_fp(it) or key
+        old = out.get(fp)
+        if old is None:
+            out[fp] = it
+            continue
+        a, b = sorted((old, it), key=lambda x: -len(x.get("results") or []))
+        out[fp] = dict(a, results=(list(a.get("results") or []) +
+                                   list(b.get("results") or []))[-MAX_RESULTS:],
+                       first=min(str(a.get("first") or ""), str(b.get("first") or ""))
+                       or a.get("first") or "")
+    return out
 
 
 def _save(project: str, data: dict) -> None:
