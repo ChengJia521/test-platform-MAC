@@ -18,13 +18,14 @@
 - **四项基线**（`scripts/case_baseline.py <xlsx路径> --project <项目名> [--json out]`）：实测未命中 **6.0%**（60/1007：路径式 3、自造数据 1、真缺证据 38）、待确认 **14.0%**（141）、兜底预期 **6.7%**（268/4005 行）、模块对齐 **73.9%**（34/46）。
 - **全量测试基线**：`env -u PYTHONPATH .venv/bin/python -m pytest tests -q -p no:randomly` → **2456 passed / 2 skipped**；`scripts/verify_generality.py` 双域 6/6、5/5、违规 0。`config/ci_gate.json` 的 `min_passed` 必须跟这个数走（已抬到 2456）。
 
-### 2026-11-17 样例稿零断言 15 → 1（已提交）
+### 2026-11-17 样例稿零断言 15 → 0（已提交，UI-100 时间窗已收口）
 
 - `core/ui/assertion_rules.py`：未通过列表认第二种写法「字段为「X」，原因为「Y」」（原先只认「行号N…校验失败原因「Y」」），走同一条 `_expect_row`。必须排时间/默认值兜底之前——这类句子带「6 个月」「时间跨度」，晚一步就变 TODO。`027c705`。
 - `core/ui/assertion_rules_weak.py`：四类补全器模板句接弱断言——`被全部接受|截断或丢数|处理结果数与提交的 N 一致`→`_expect_query_ok(180000)`；`校验拦截`/`上限提示`→`_expect_validation_tip`；`查询(请求)?(正常|被)(发起|触发|执行)`→`_expect_query_ok`。「未…被拦截」是**通过**的证明，不许判成校验拦截（有回归测试）。`2475666`。
-- 样例稿实测（`docs/collab/samples/cases-商用大数据-20261106-14.xlsx`，验收脚本 `/tmp/chk_audit.py`）：zero-assert **15 → 1**；det 243→**247**、weak 40→**66**、todo 113→**83**，可判定率 71.5%→**79.0%**，weak_fallback 17→3。
-- **剩的 1 条是 UI-100「下载记录仅保留近 3 个月」**（时间窗需要读表内日期与当前时间比，属下一轮规则 3，本轮未做）。`ci_gate` 第 2 维因此仍是违规 1。
-- 单测基线 2456 → **2462 passed / 2 skipped**，`config/ci_gate.json` 的 `min_passed` 同步抬到 2462。
+- 规则 3（时间窗）：`近 N 个月…内的记录` / `每条记录日期落在近 N 个月窗内` / `超过 N 个月的存量记录不再展示` → `_expect_recent_rows(page, N)`（det）。真值 = 表内每行日期都不早于「今天 − N 个月」；**按行扫日期不锁列名**（生成日期/更新时间是项目叫法），中文月份（近三个月）也认；整表解析不出日期报「【数据缺口】」而不是判过。`assertion_helpers_nav.py`（`0471a11`）+ `assertion_rules_weak.py`（`6d62ef2`）。
+- 样例稿实测（`docs/collab/samples/cases-商用大数据-20261106-14.xlsx`，验收脚本 `/tmp/chk_audit.py`）：zero-assert **15 → 0（counts 为空）**；det 243→**250**、weak 40→**66**、todo 113→**80**，可判定率 71.5%→**79.8%**，expect_lines 338→356，weak_fallback 17→2。
+- 单测基线 2456 → **2467 passed / 2 skipped**，`config/ci_gate.json` 的 `min_passed` 同步抬到 2467；`verify_generality.py` 电商 6/6、支付 5/5、违规 0。
+- 仍 FAIL 的是 `ci_gate` 第 4 维（10.7%，读 11-03 旧 run，既有问题，不是本轮引入）。
 
 ### 2026-11-17 补修两条（已提交）
 
