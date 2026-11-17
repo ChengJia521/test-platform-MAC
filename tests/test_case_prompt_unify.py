@@ -10,18 +10,22 @@
 
 from core.generator.case_generator import build_prompt
 
-# 两条路径都必须出现的口径锚点（与 dimensions.REQUIRED_BY_PRIORITY 一致）。
-_ANCHORS = ("八维全覆盖", "N/B/E/A", "N/B/T/E/A/D/I/S", "写操作禁止标 P2", "幂等")
-# 2026-11-16：路径①改成上界口径（八维全铺是 3876 条的直接来源），不再要求
-# 「八维全覆盖」；路径②（case_generator 直连）仍是旧口径，收口另行安排。
-_AGENT_ANCHORS = ("矩阵是评审尺子", "每模块每类 ≤2 条", "N/B/E", "写操作禁止标 P2")
+# 两条路径共用的口径锚点（与 dimensions.REQUIRED_BY_PRIORITY 一致）。
+# 2026-11-17：路径②（case_generator 直连）跟上路径①的上界口径——「P0 八维全覆盖」
+# 是 3876 条的直接来源，两条链路必须同时不许再出现它，否则换个入口就绕过上界。
+_ANCHORS = ("矩阵是评审尺子", "每模块每类 ≤2 条", "N/B/E", "写操作禁止标 P2",
+            "不要求八维全铺")
+# 只许消失、不能回来的旧口径（八维全铺 / P0 要求 T·D·I·S）。
+_DEAD = ("八维全覆盖", "N/B/T/E/A/D/I/S")
 
 
 def test_case_agent_prompt_carries_dim_policy():
     """路径①：Agent 提示词带维度编码、优先级与生成上界口径。"""
     from core.agents.case_agent.prompt import SYSTEM_PROMPT
-    for a in _AGENT_ANCHORS:
+    for a in _ANCHORS:
         assert a in SYSTEM_PROMPT, f"case_agent 系统提示词缺口径「{a}」"
+    for a in _DEAD:
+        assert a not in SYSTEM_PROMPT, f"case_agent 提示词又出现旧口径「{a}」"
 
 
 def test_case_generator_prompt_carries_dim_policy():
@@ -31,6 +35,21 @@ def test_case_generator_prompt_carries_dim_policy():
         related=[], recalled=[], columns=["用例标题"], enum_constraints={})
     for a in _ANCHORS:
         assert a in system, f"case_generator 系统提示词缺口径「{a}」"
+    for a in _DEAD:
+        assert a not in system, f"case_generator 提示词又出现旧口径「{a}」"
+
+
+def test_two_paths_share_one_policy_wording():
+    """两条链路的档位口径必须逐字同源：改一处必须改到真源，不是各写一份。"""
+    from core.agents.case_agent.prompt import SYSTEM_PROMPT
+    from core.generator import dimensions as dim
+    system, _ = build_prompt(
+        ".甲", "需求", related=[], recalled=[], columns=["用例标题"], enum_constraints={})
+    for line in ("不要求八维全铺", "矩阵是评审尺子"):
+        assert line in SYSTEM_PROMPT and line in system, line
+    # 口径值本身只在 dimensions 里定义一次，提示词只引用不复述。
+    assert dim.required_dims("P1") == ("N", "B", "E", "A")
+    assert dim.required_dims("P2") == ("N", "B")
 
 
 # ---- 设计方法：两条链路同一份（内容真源在 core/generator/design_methods）
