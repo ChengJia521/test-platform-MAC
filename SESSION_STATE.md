@@ -16,7 +16,12 @@
 
 - **定版稿**：`data/projects/冷链物流综合平台/cases/ui/…-20261116-262.xlsx`，**1007 条 / 46 模块**（原 1028，本轮删 21 条废用例）。
 - **四项基线**（`scripts/case_baseline.py <xlsx路径> --project <项目名> [--json out]`）：实测未命中 **6.0%**（60/1007：路径式 3、自造数据 1、真缺证据 38）、待确认 **14.0%**（141）、兜底预期 **6.7%**（268/4005 行）、模块对齐 **73.9%**（34/46）。
-- **全量测试基线**：`env -u PYTHONPATH .venv/bin/python -m pytest tests -q -p no:randomly` → **2455 passed / 2 skipped**；`scripts/verify_generality.py` 双域 6/6、5/5、违规 0。`config/ci_gate.json` 的 `min_passed` 必须跟这个数走。
+- **全量测试基线**：`env -u PYTHONPATH .venv/bin/python -m pytest tests -q -p no:randomly` → **2456 passed / 2 skipped**；`scripts/verify_generality.py` 双域 6/6、5/5、违规 0。`config/ci_gate.json` 的 `min_passed` 必须跟这个数走（已抬到 2456）。
+
+### 2026-11-17 补修两条（已提交）
+
+- `core/generator/page_fields.py`：`_fields_of` 新增 `_spec()`，读侦察条目里 recon 早采好的 `maxlength`（→ `maxlen`）与 `min`+`max`（两端都有才记 `range`；单边常见于分页控件，写出去等于编规则）；`required` 属性标记也认。`render` 补「取值范围min~max」。此前只有 `_fill_spec` 吃 `dialog_fields.load_rules` 的弹窗规则，本项目那份 0 行，整条路走空 → 37 条边界用例只能写「长度上限待真机确认」。`67a9cd7`，锁 `tests/test_page_fields.py::test_dom_constraints_reach_the_field_row`。
+- `config/ci_gate.json` 的 `min_passed` 2380 → **2456**（阈值落后实测 76 条 = 留了 76 条静默删除余量）。`e08e859`。
 
 ### 本轮五条根因修复（已提交，别再重查）
 
@@ -128,8 +133,6 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 | 测试报告深化 | 概述+执行环境+失败明细+覆盖度全自动（`deepening.py`）；版本/人员无数据源，留空 |
 | 接禅道/Jira | 占位按钮 |
 | 用例库 web 入口 | 未做（CLI 够用，要页面再说） |
-| `scripts/gen_cases.py --units "4.2"` 子串误伤 4.27/4.28/4.29 | 绕行用 `--chapters`；要修就改成「数字形式只比 key/keys」 |
-| `单元证据` 只含字段名与控件类型 | 不含必填/长度（探针数据里没有，那部分在 PRD 字段表与 field_spec） |
 
 ---
 
