@@ -43,6 +43,21 @@
 - 仍对不上的 10 个是**真没写进 PRD**（企业管理/车辆画像/品类管理/字典管理等，PRD 只在别处顺带提一句），不是抽取问题；要提只能靠采集侧补章节树，或在 `data/kb/prd_baseline_chapters/` 补页面级小节。
 - 教训：写测试时 `_unit_name` 的标题优先分支会先返回，用真名当标题测不出入口名逻辑——测试数据必须用结构节标题（`字段与业务规则` 这类，`sections.short_title` 对它返回空）。
 
+### 2026-11-17 两条生成链统一 8 维口径（去掉「P0 八维全覆盖」）
+
+- 路径①（Agent 主链 `prompt_sections.S3_MATRIX`）2026-11-16 已改上界口径，路径②（`case_generator` 直连 / web app2 主链 / Agent 兜底）`core/generator/case_prompt.py` 与 `scripts/make_case_template.py` 的 `_RULES` 仍写「P0 → N/B/T/E/A/D/I/S 八维全覆盖」——换个入口生成就绕过上界。
+- 统一为 `P0 → N/B/E + 需求实有维度取 1~2 个（不要求八维全铺）`、`P1 → N/B/E`、`P2 → N/B`，并补「矩阵是评审尺子，不是生成清单」。
+- 实测 -262 稿：旧口径下 P0 模块待补 36 维（S 25 / A 6 / D 2 / I 1 / B 1 / T 1），strict 硬缺口 28 个模块；换 N/B/E 后软缺口 28→2、硬缺口 28→2。commit `095a3e4`。
+- **未动（待裁决）**：`core/generator/dimensions.py:34` 的 `REQUIRED_BY_PRIORITY["P0"]` 仍是 `DIM_ORDER`，改它等于改门禁判定与 strict 硬缺口，与「只统一提示词口径」分开裁决。
+- 教训：`tests/test_case_prompt_unify.py` 原先给两条链各一套锚点，等于把不一致固化成合法状态；现共用一个 `_ANCHORS` + `_DEAD`（旧口径只许消失）。
+
+### 2026-11-17 用例库孤儿归零（case_repo 指纹归一尾括号）
+
+- 根因：`fingerprint()` 裸比「模块+标题」，但导出轮次会往标题末尾补「（模块名）」——老稿留全路径 `（冷链一张图 > 车辆分布）`、新稿只留末段 `（车辆分布）`，同一道题两个指纹，旧条目永远赖在库里（5 条，库 1033 vs 稿 1028 差的就是它们）。
+- 改法：`fingerprint` 走 `case_dedup.norm_title`（去类型前缀 + 去尾括号 + 去标点，限定词与数值保留 30≠100）；`load()` 按当前口径重算键，撞键时合并结果历史、`first` 取早，只在内存重算不写盘。
+- 实测：库 1033 → **1028 条**，对 -262 稿 `diff` = gone 0 / new 0 / changed 2 / same 1026，无真用例丢失。commit `9c2cbfc`，全量 2451 passed。
+- 注意：`load()` 的重算只在下次 `merge`/`record` 落盘时才固化到文件，单跑 `diff` 不改盘（避免每次读都写）。
+
 ---
 
 ## 一、项目
