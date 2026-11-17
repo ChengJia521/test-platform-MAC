@@ -3,7 +3,7 @@
 这些断言锁住三件事：
 1. 维度是**推断**出来的，不是模型自报的——否则门禁形同虚设；
 2. 优先级口径（P0 关键写路径 / P1 其他写 / P2 读）不会被后续改动放宽；
-3. 覆盖要求按**口径档**算，把关键写路径标成 P2 也躲不掉八维要求。
+3. 覆盖要求按**口径档**算，把关键写路径标成 P2 也躲不掉 N/B/E 要求。
 """
 
 from core.generator import dimensions as dim
@@ -60,10 +60,12 @@ def test_batch_is_a_qualifier_not_a_core_write():
 
 
 def test_required_dims_by_priority():
-    assert dim.required_dims("P0") == dim.DIM_ORDER
-    assert dim.required_dims("P1") == ("N", "B", "E", "A")
+    # 2026-11-17 改口径：P0 不再是八维全覆盖（真交付稿凑不齐，门禁永远红）。
+    # 与 prompt_sections / case_prompt 的措辞同源，改一处必须改三处。
+    assert dim.required_dims("P0") == ("N", "B", "E")
+    assert dim.required_dims("P1") == ("N", "B", "E")
     assert dim.required_dims("P2") == ("N", "B")
-    assert dim.required_dims("") == ("N", "B", "E", "A")      # 空档按 P1 保守处理
+    assert dim.required_dims("") == ("N", "B", "E")           # 空档按 P1 保守处理
 
 
 def test_low_priority_write_is_flagged():
@@ -78,7 +80,7 @@ def test_case_requirement_follows_policy_not_stated_priority():
     """把关键写路径标成 P2 也不能少要维度。"""
     sneaky = _case("【正向】提交批量查询任务", "1、上传「模板」\n2、点击【提交】",
                    prio="P2")
-    assert dim.case_requirement(sneaky) == dim.DIM_ORDER
+    assert dim.case_requirement(sneaky) == ("N", "B", "E")
 
 
 # --------------------------------------------------------------- 模块矩阵
@@ -94,11 +96,11 @@ def _full_module():
     ]
 
 
-def test_matrix_requires_eight_dims_for_core_write_module():
+def test_matrix_core_write_module_needs_three_dims():
     m = dim.matrix({"批量查询": _full_module()})
     row = m["modules"][0]
-    assert row["required"] == list(dim.DIM_ORDER)
-    assert row["missing"] == []                  # 八维齐全
+    assert row["required"] == ["N", "B", "E"]    # 八维是上限不是门槛
+    assert row["missing"] == []                  # N/B/E 全有
     assert m["pass"] is True
 
 
@@ -111,12 +113,16 @@ def test_matrix_hard_only_when_core_dims_missing():
 
 
 def test_matrix_strict_mode_turns_every_missing_dim_hard():
-    partial = _full_module()[:-1]                # 去掉 XSS 那条 → 缺 S
-    relaxed = dim.matrix({"批量查询": partial})
-    strict = dim.matrix({"批量查询": partial}, strict=True)
-    assert relaxed["pass"] is True               # S 属软缺口，不拦
+    # 只有正向 + 异常 → 缺 B。默认硬缺口只认 N/E，strict 才把 B 也当硬缺口。
+    partial = [
+        _case("【正向】查询实时位置", prio="P2"),
+        _case("【异常】查询报错提示失败", prio="P2"),
+    ]
+    assert [r["missing"] for r in dim.matrix({"车辆查询": partial})["modules"]] == [["B"]]
+    assert dim.matrix({"车辆查询": partial})["pass"] is True      # B 属软缺口，不拦
+    strict = dim.matrix({"车辆查询": partial}, strict=True)
     assert strict["pass"] is False
-    assert [r["dims"] for r in strict["hard_missing"]] == [["S"]]
+    assert [r["dims"] for r in strict["hard_missing"]] == [["B"]]
 
 
 def test_matrix_read_module_needs_boundary_but_missing_normal_is_hard():

@@ -108,13 +108,22 @@ def test_missing_hard_dimension_blocks():
 
 
 def test_soft_dimension_gap_only_warns():
-    """缺幂等/安全这类维度不拦，但要进 warnings 逐条列出，Agent 据此补齐。"""
-    cases = [c for c in _eight_dims()
-             if "XSS" not in c["用例标题"] and "连续点击" not in c["用例标题"]]
+    """缺必需但不致命的维度不拦，但要进 warnings 逐条列出，Agent 据此补齐。
+
+    2026-11-17 口径变化：P0/P1 只要求 N/B/E，默认硬缺口只认 N/E——所以现在
+    唯一「必需但软」的是 B，幂等/安全已不在要求集里、缺了也不再提醒。
+    """
+    # 正向 + 异常两条：N/E 齐、真缺 B（P0/P1 要求 N/B/E，但 B 只算软缺口）。
+    cases = [_case("【正向】上传合法模板并提交查询",
+                   "1、点击【批量实时位置查询】\n2、点击【提交】",
+                   "1、进入批量实时位置查询页面\n2、提示「提交成功」", "P0"),
+             _case("【异常】未登录提交跳转登录页",
+                   "1、点击【提交】",
+                   "1、跳转登录页并要求重新登录")]
     res = gate.run_gate(cases, "ui")
     assert res["pass"] is True, gate.gate_lines(res)
     texts = " ".join(w["detail"] for w in res["warnings"])
-    assert "I-幂等" in texts and "S-安全" in texts
+    assert "B-边界" in texts
 
 
 def test_strict_mode_blocks_every_missing_dimension():

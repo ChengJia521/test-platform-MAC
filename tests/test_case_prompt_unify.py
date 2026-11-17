@@ -48,7 +48,9 @@ def test_two_paths_share_one_policy_wording():
     for line in ("不要求八维全铺", "矩阵是评审尺子"):
         assert line in SYSTEM_PROMPT and line in system, line
     # 口径值本身只在 dimensions 里定义一次，提示词只引用不复述。
-    assert dim.required_dims("P1") == ("N", "B", "E", "A")
+    # 2026-11-17：P0 也跟着改成 N/B/E——真源、两处提示词、门禁必须是同一个值。
+    assert dim.required_dims("P0") == ("N", "B", "E")
+    assert dim.required_dims("P1") == ("N", "B", "E")
     assert dim.required_dims("P2") == ("N", "B")
 
 

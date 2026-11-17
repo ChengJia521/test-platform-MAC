@@ -42,6 +42,35 @@ def _is_header(name: str, body: str) -> bool:
     return bool(toks) and all(t.lower() in _HEADER_TOKENS for t in toks)
 
 
+# 功能清单表的格值：只打勾/横线，不写约束。和「是否必填」用同一批标记，
+# 但这里看的是**整行**——字段表最多一列打勾，功能清单表行行都是勾。
+_CHECK_CELLS = _REQUIRED_CELL | {"—", "–", "--", "-", "×", "✗", "○", "●", "/", ""}
+_CTRL_CELL_RE = re.compile(r"输入|下拉|选择|文本|数字|日期|时间|上传|开关|滑块"
+                           r"|input|select|textarea|radio|checkbox|date", re.I)
+
+
+def _is_matrix_row(line: str) -> bool:
+    """除首格之外全是打勾/横线 → 这是「功能清单表」，首格是操作名不是字段。
+
+    为什么单列一条（2026-11-17 实测）：PRD 除字段表外还有一张「功能｜Web｜APP｜
+    小程序」的功能清单表——
+
+        | 失败重试 | √ | √ | √ |
+        | 仓库解绑 | √ | — | — |
+
+    它没有控件列也没有必填列，`_not_field_row` 的判据全落在空处；而整体为「是」
+    的必填标记它又对得上 → 逐行产「【异常】失败重试-为空时提交被拦截」这种**对
+    按钮清空再校验**的用例（-262 定版稿 45 条里 21 条出自这里，整批是废的）。
+    判据只认格子形态、不认业务词：有控件词的行不算（字段表确有控件列写「√」）。
+    """
+    row = _cells(line)
+    if len(row) < 3:
+        return False                       # 两列的「| 字段 | 说明 |」不是清单表
+    if any(_CTRL_CELL_RE.search(c) for c in row[1:]):
+        return False
+    return all(c.lower() in _CHECK_CELLS for c in row[1:])
+
+
 def _required_in_cell(line: str) -> bool:
     """「是否必填」按列判（控件类型右边那一列），不看正文里的「必填」二字。
 
@@ -70,6 +99,9 @@ def _not_field_row(line: str, name: str) -> bool:
     # 注意：**空首格**不能挡——「必填，长度不超过 20 个字符」这种没写字段名的行，
     # 正是要产「缺字段名」追问的合法信号（见 tests/test_pending_downgrade.py）。
     if (name or "").strip() and not re.sub(r"[\s\d\W_]+", "", name):
+        return True
+    # ④ 功能清单表的行（除首格外整行打勾）→ 首格是操作名，「清空它再提交」不成立。
+    if _is_matrix_row(line):
         return True
     row = _cells(line)
     if len(row) < 2:
