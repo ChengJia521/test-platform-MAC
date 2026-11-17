@@ -416,7 +416,7 @@ def view_cases(params):
     # 环境快照卡片：只在第 2 步、且项目名已定时出现（快照按项目分目录存）
     env_block = ""
     if step == 2 and project:
-        _env = _load_ui_env()
+        _env = _load_ui_env(project)
         env_block = case_env_views.env_card(project, _env["url"], _env["user"])
 
     gen_block = ""
@@ -1962,14 +1962,38 @@ def _golden(project: str = "") -> dict:
 UI_ENV_FILE = os.path.join(ROOT, "data", "ui_env.json")
 
 
-def _load_ui_env() -> dict:
-    """读上次的测试环境；文件缺失/损坏一律当没记住，不抛错。"""
+def _load_ui_env(project: str | None = None) -> dict:
+    """按项目读测试环境：选了项目只读该项目 env_profile.json，没选才用全局兜底。
+
+    全局 ui_env.json 是早期单项目遗留（存的是某一份冷链地址），所有项目共用会串，
+    所以一旦传了 project 就绝不再掺全局——某项目没配就显示空，让用户去配。
+    字段统一成 url / user / pass，供各视图与执行链共用。
+    """
+    keys = ("url", "user", "pass")
+    if project:
+        try:
+            from core.generator import env_profile as _ep
+            prof = _ep.load(project) or {}
+        except Exception:                        # noqa: BLE001  配置缺失当没配
+            prof = {}
+        if not prof:
+            return {k: "" for k in keys}
+        login = prof.get("login") if isinstance(prof.get("login"), dict) else {}
+        acct = {}
+        accounts = prof.get("accounts")
+        if isinstance(accounts, list) and accounts and isinstance(accounts[0], dict):
+            acct = accounts[0]
+        return {
+            "url": str(login.get("url") or prof.get("base_url") or ""),
+            "user": str(acct.get("user") or acct.get("role") or ""),
+            "pass": str(acct.get("password") or ""),
+        }
     try:
         with open(UI_ENV_FILE, encoding="utf-8") as f:
             d = json.load(f)
     except (OSError, ValueError):
         d = {}
-    return {k: str(d.get(k, "") or "") for k in ("url", "user", "pass")}
+    return {k: str(d.get(k, "") or "") for k in keys}
 
 
 def _save_ui_env(url: str, user: str, pwd: str) -> None:
@@ -2008,7 +2032,7 @@ def view_ui(params):
     if UI_AUTOMATION_PAUSED:
         return view_ui_paused()
     files = store.list_case_files()
-    env = _load_ui_env()
+    env = _load_ui_env(_project_from_case_path(files[0]["file"]) if files else "")
     opts = "".join(
         f'<option value="{esc(f["file"])}">{esc(f["name"])}</option>' for f in files)
     if not files:
@@ -2173,8 +2197,8 @@ def view_ui_extract(form):
     spread = "、".join(f"{name}（{n}）" for name, n in sheets)
 
     import json as _j
-    env = _load_ui_env()          # 上次填过的测试环境：弹窗里直接带出
     project = _project_from_case_path(path)
+    env = _load_ui_env(project)   # 所选项目的测试环境：弹窗里直接带出
     # 项目名默认从文件名带出；带不出来（上传的文件名里没有【项目】）才让用户手选，
     # 因为 run 目录要按项目归档，落进「未命名项目」之后很难再归位。
     proj_bar = ""
@@ -2504,8 +2528,8 @@ def view_ui_exec(params):
     fwd_url = params.get("url", [""])[0]
     fwd_user = params.get("user", [""])[0]
     fwd_pass = params.get("pass", [""])[0]
-    # 没带参数（直接打开该地址/旧链接）时，用上次记住的环境兜底，不用重填。
-    env = _load_ui_env()
+    # 没带参数（直接打开该地址/旧链接）时，用所选项目配置兜底，不用重填。
+    env = _load_ui_env(project)
     fwd_url = fwd_url or env["url"]
     fwd_user = fwd_user or env["user"]
     fwd_pass = fwd_pass or env["pass"]
