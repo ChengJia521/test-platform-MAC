@@ -4152,6 +4152,8 @@ def view_cases_prd_del(form):
                 if os.path.realpath((v or {}).get("path", "")) != real}
         if len(left) == len(docs):
             continue
+        if "change" not in left:
+            left.pop("change_file_text", None)   # 变更正文只属于那个文件，删了别留
         _save_prd_docs(left, proj)
         if "baseline" not in left:
             bch = kb_store.path_for("prd_baseline_chapters", proj)
@@ -4232,15 +4234,18 @@ def view_cases_upload(form):
                                 "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
     c_item = _upload_field(form, "change_file")
-    ctext = ""
     if c_item:
         cpath = _save_upload(c_item)
         docs["change"] = {"name": os.path.basename(cpath), "path": cpath}
-        ctext = _change_file_text(cpath)   # 入检索语料（超长只入前 20000 字，见 rag prd cap）
+        # 检索语料单独存一份：_slot_b_text 从路径读全文，这个键它不读，免得两遍。
+        ftext = _change_file_text(cpath)
+        if ftext:
+            docs["change_file_text"] = ftext
+        else:
+            docs.pop("change_file_text", None)   # 换成解析不了的文件，旧的别再命中
     pasted = (form.getfirst("change_text") or "").strip()
-    text = "\n\n".join(x for x in (ctext, pasted) if x)
-    if text:
-        docs["change_text"] = text
+    if pasted:
+        docs["change_text"] = pasted
     else:
         docs.pop("change_text", None)   # 表单即状态：清空 textarea = 不再作为输入
     _save_prd_docs(docs, project)
