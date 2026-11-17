@@ -95,6 +95,34 @@ def test_placeholder_hint_keeps_spec_drops_echo():
     assert "hint" not in rows["车牌号"]          # 与字段名重复，无信息量
 
 
+def test_dom_constraints_reach_the_field_row():
+    """recon 采到的 maxlength / min+max 必须进字段行。
+
+    2026-11-17 实测：项目快照里有 maxlength 50 条、min/max 各 43 条，但生成侧
+    一条没读，稿子里 37 条边界用例只能写「长度上限待真机确认」。
+    """
+    table = {
+        "企业名称": {"role": "textbox", "name": "企业名称", "label": "企业名称",
+                 "count": 1, "maxlength": "100"},
+        "搜索半径": {"role": "spinbutton", "name": "搜索半径", "label": "搜索半径",
+                 "count": 1, "min": "1", "max": "50"},
+        "半个范围": {"role": "spinbutton", "name": "半个范围", "label": "半个范围",
+                 "count": 1, "min": "0"},
+        "已标注必填": {"role": "textbox", "name": "已标注必填", "label": "已标注必填",
+                  "count": 1, "required": "1"},
+        "脏值长度": {"role": "textbox", "name": "脏值长度", "label": "脏值长度",
+                 "count": 1, "maxlength": "any"},
+    }
+    rows = {r["name"]: r for r in pf._fields_of(table)}
+    assert rows["企业名称"]["maxlen"] == 100
+    assert rows["搜索半径"]["range"] == (1, 50)
+    assert "range" not in rows["半个范围"]           # 单边不记，写了就是编规则
+    assert rows["已标注必填"]["required"] is True     # recon 记了 required 属性
+    assert "maxlen" not in rows["脏值长度"]
+    text = pf.render([rows["企业名称"], rows["搜索半径"]])
+    assert "长度≤100" in text and "取值范围1~50" in text
+
+
 def test_same_name_same_context_is_deduped():
     table = {"a": {"role": "textbox", "name": "备注", "label": "备注", "count": 1},
              "b": {"role": "textbox", "name": "备注", "label": "备注", "count": 1}}

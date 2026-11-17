@@ -64,8 +64,36 @@ def _strip(text: str) -> str:
 
 
 def _required(*vals) -> bool:
-    """必填信号来自界面：recon 把星号一起抓进了 label/name/key。"""
-    return any(str(v or "").strip().startswith(("*", "＊")) for v in vals)
+    """必填信号来自界面：星号在 label/name/key 上，或者 recon 记了 required 属性。"""
+    for v in vals:
+        s = str(v or "").strip()
+        if s.startswith(("*", "＊")) or s in ("1", "true", "True"):
+            return True
+    return False
+
+
+def _num(v):
+    """recon 存的约束是字符串；非数字（空/`any`）一律当没采到。"""
+    try:
+        return int(float(str(v).strip()))
+    except (TypeError, ValueError):
+        return None
+
+
+def _spec(row: dict, entry: dict) -> None:
+    """把侦察条目上采到的 `maxlength` / `min`+`max` 灌进字段行。
+
+    这两条是生成侧最缺的规格：PRD 常只写「不超过 N 字」或干脆不写，而真机
+    DOM 里有。不读它们，模型只能落「长度上限待真机确认」这类待确认占位符。
+    只在两端都有时才记范围——单边 min 或 max 常见于分页/序号控件，写出去会
+    让模型编「必须 ≥1」这种不存在的规则。
+    """
+    ml = _num(entry.get("maxlength"))
+    if ml and ml > 0:
+        row["maxlen"] = ml
+    lo, hi = _num(entry.get("min")), _num(entry.get("max"))
+    if lo is not None and hi is not None and lo < hi:
+        row["range"] = (lo, hi)
 
 
 def _hint(name: str, placeholder) -> str:
@@ -111,7 +139,8 @@ def _fields_of(table: dict) -> list[dict]:
             continue
         seen.add(sig)
         row = {"name": name, "kind": kind,
-               "required": _required(label, raw_name, key)}
+               "required": _required(label, raw_name, key, entry.get("required"))}
+        _spec(row, entry)
         hint = _hint(name, entry.get("placeholder"))
         if hint:
             row["hint"] = hint
@@ -250,6 +279,8 @@ def render(rows: list[dict]) -> str:
             parts.append("必填")
         if r.get("maxlen"):
             parts.append("长度≤%d" % r["maxlen"])
+        if r.get("range"):
+            parts.append("取值范围%d~%d" % tuple(r["range"]))
         if r.get("options"):
             parts.append("可选:" + "/".join(str(o) for o in r["options"]))
         up = r.get("upload") or {}
