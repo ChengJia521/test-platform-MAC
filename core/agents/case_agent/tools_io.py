@@ -183,6 +183,12 @@ def write_cases(cases_json: str, mode: str = "generate", target_run_id: str = ""
         # 静默丢弃会让「提交 15 条、文件里只有 9 条」这种事故查不出来
         # （2026-10-31 真实端到端丢了 30 条，用户拿到的文件少了三分之一）。
         blank = sum(1 for c in cases if spec.is_blank(c))
+        # V3.2 检查点三问硬闸：空壳用例（名词短语标题 / 无可判定预期 / 步骤预期
+        # 不齐）落盘前拦下并给清单。update 模式只校验本次提交，不让历史草稿拖住。
+        from core.generator.checkpoint_lint import gate as _checkpoint_gate
+        blocked = _checkpoint_gate(cases if mode == "generate" else json.loads(cases_json))
+        if blocked:
+            return _dump(blocked)
         rec = _archive(cases, project, kind)
         box = _pending()
         box["kind"] = kind
