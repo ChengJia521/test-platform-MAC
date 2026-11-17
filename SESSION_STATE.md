@@ -407,3 +407,12 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - 修法（提交 `73c3fd5`）：`menu_tree.nav_route(project, top, leaf) -> (path, tab)` 读 `data/kb/selectors/<项目>/nav_alias.json`（aliases 别名 + routes 独立路由/页内页签）；`nav_prelude` 与 `step_click._alias_line` 共用这张表；`locator_blocks._non_box` 给不支持 `:not` 的 page 兜底容器筛选。
 - 单点验证（12 条代表用例，3 组并行）：导航类失败 **8 → 0**，失败点后移到①断言口径（用例写「车辆分布统计看板」，真机是「车辆分布看板」；写「车牌选择」，真机是「请选择车牌号」）②下拉选值（授权类型/授权状态/所在区域选项未出现）③元素定位（主体资产 tab、工具条【矩形】、地图 hover）。
 - `tests/test_ui_*.py` 621 passed。`nav_alias.json` 在 data/kb（.gitignore:49 忽略，侦察数据不入库）。
+
+## 十五、冷链 PRD 当资料库：RAG 按章节精准检索（2026-11-18）
+
+- 用户口径：需求还会变，先把冷链这份 PRD 当资料库，让 RAG 检索能精准命中。
+- 根因（不是 PRD 质量差）：`core/rag.py:56 _TEXT_CAP = 700` 把每篇 doc 拍平后截断，而 PRD 章节 4.15.6 有 3900+ 字，字段表/主流程表整块落在后段被砍掉；标题又只取条目首字段，叶子章节标题（「（6）字段与业务规则」）不含模块名。
+- 修法（三提交）：`dcbec91` `load_chapters` 给章节加 `path`（被 min_depth 滤掉的祖先标题）；`fd18c04` PRD 章节整章入库（cap 20000）、标题 = 编号+小节名+祖先路径、索引加 `version` 自动重建、snippet 取命中词最密窗口、标题权重 2.0；`183b4fc` 无空格中文整句改为「正文+标题 bigram 重叠之和 ≥0.5」过线。
+- 效果（冷链 717 docs / 425 章）：「仓库管理的字段必填和长度」→ 4.15.6 仓库管理第一；「4.15.6」→ 该章；「怎么导出车辆列表」→ 4.13.3 车辆管理主流程；不相关词仍显式「RAG: 无命中」。
+- 验证：`tests/test_rag_index.py` 8 passed、章节相关子集 57 passed、`scripts/verify_generality.py` 双域 OK。
+- 注意：`data/kb/*` 不入库（.gitignore:49）。重生成章节库需 `load_chapters` + `kb_store.save_kb`；索引靠 `_INDEX_VERSION` 自愈，改切片逻辑记得 +1。
