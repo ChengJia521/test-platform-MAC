@@ -48,6 +48,11 @@ import web.exec_jobs as exec_jobs  # noqa: E402
 from web.assets import CSS  # noqa: E402
 
 
+# 入口开关：UI 自动化功能未开发完毕，默认暂停——导航点击只弹提示、直达 URL 也进不去，
+# 后端链路与代码资产全部保留（打开这个开关即恢复）。
+UI_AUTOMATION_PAUSED = True
+UI_PAUSED_MSG = "功能未开发完毕，暂停使用"
+
 NAV = [
     ("/", "首页"), ("/cases", "用例生成"), ("/ui", "UI自动化"),
     ("/api", "接口测试"), ("/perf", "性能测试"), ("/runs", "历史运行"),
@@ -62,6 +67,9 @@ def page(title, path, body, back=None):
     用户不用靠浏览器后退键猜历史栈。
     """
     nav = "".join(
+        (f'<a href="#" class="{"on" if href == path else ""}"'
+         f' onclick="alert(\'{UI_PAUSED_MSG}\');return false">{label}</a>')
+        if href == "/ui" and UI_AUTOMATION_PAUSED else
         f'<a href="{href}" class="{"on" if href == path else ""}">{label}</a>'
         for href, label in NAV)
     backbar = ""
@@ -1918,7 +1926,20 @@ def _save_ui_env(url: str, user: str, pwd: str) -> None:
         pass          # 记不住不影响主流程，静默跳过
 
 
+def view_ui_paused():
+    """暂停页：导航点击、直达 /ui 都落到这里，后端链路不动。"""
+    body = f"""<h1>UI 自动化</h1>
+<div class="card"><div class="ok">{esc(UI_PAUSED_MSG)}。</div>
+<div class="hint">该模块还在修（断言口径、下拉选值、元素定位三类失败未收敛），
+功能与脚本资产都保留，恢复时把 <code>web/app2.py:UI_AUTOMATION_PAUSED</code> 改成 False 即可。</div>
+<div class="bar"><a class="btn gray" href="/">回首页</a>
+<a class="btn gray" href="/cases">去用例生成</a></div></div>"""
+    return page("UI自动化（暂停）", "/ui", body, back=("/", "首页"))
+
+
 def view_ui(params):
+    if UI_AUTOMATION_PAUSED:
+        return view_ui_paused()
     files = store.list_case_files()
     env = _load_ui_env()
     opts = "".join(
