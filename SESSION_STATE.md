@@ -18,6 +18,7 @@
 - **修 1 断言转义（35e031a）**：`core/ui/assertion_tokens.py::_lit` 把 `"`→`'`（不用反斜杠，`assertion_map._sanitize` 的 `[^"]` 正则会断），12 处插值点全替；探针 449 条/1733 断言 bad 4→0。
 - **修 2 导航（81ba87f）**：真机采到「个人中心」**不是**一级菜单，在头像下拉 `.u-dropdown.avatar-menu` 里（hover 才渲染），`bsk_menu_tree.json` 记错了；`bsk_routes.json`（55 条）可靠 → 新增 `menu_tree.route_path()`，`nav_prelude.page_lines(case, project)` 命中即发 `_goto_href('/userbase/basicInfo')`；另 `_nav_menu` 候选按 `- > ＞ → / ／` 逐级取尾段（步骤里「个人中心 > 基础信息」整条路径曾被当叶子名）。
 - **修 3 radio（81ba87f）**：`_field(..., kind="select")` 曾返回 `.u-overlay-dialog`（`[aria-label*="仓库所属"]` 命中「选择仓库所属」弹窗，点它=点遮罩，弹窗被关）→ 属性匹配统一排除 overlay/dialog/modal/mask + `get_by_label(exact=True)`；「仓库所属」实为 `u-radio-group`，`_select_plain` 加文案兜底（**不能用 `_loc_left_ms`**：本步预算已被 5s 弹层等待吃干→返回 1ms→兜底秒败）。
+- **占位数据（用户 m01580「造文件」）**：`data/projects/<项目>/data/` 下造 6 个 xlsx（**`data/` 被 .gitignore 忽略，不进仓库**，换机器要按命名重建）：`个人中心-基础信息-正向.xlsx`、`个人中心-基础信息-异常.xlsx`、`个人中心-使用反馈-正向.xlsx`、`运营管理-冷链资源管理-车辆管理-正向.xlsx`、`运营管理-冷链资源管理-仓库管理-异常.xlsx`、`运营管理-冷链资源管理-正向.xlsx`。命名规则不是随便起：`data_files.assign` 按**字符覆盖率 ≥0.6** 归模块，`pick` 再要求**文件名场景词与用例标题同类**（`_SCEN_WORDS`：正向/异常/空值/超限/结果均异常）——只造 `模块.xlsx` 会全部落「缺场景数据文件」skip，必须带场景后缀。结果：11 处上传 skip 全部解除。
 - **第 6 步已有一条确定结论（用例缺陷类）**：点「租赁」后 `租赁库容`=0，再点「下一步」才=2 → 用例「选完立即出现租赁字段集」是**预期时机写错**，不是脚本问题。
 
 
