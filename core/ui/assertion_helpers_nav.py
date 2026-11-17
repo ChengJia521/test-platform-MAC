@@ -47,6 +47,53 @@ def _expect_validation_tip(page, timeout=10000):
     expect(hit.first).to_be_visible(timeout=timeout)
 
 
+def _expect_recent_rows(page, months=3, timeout=20000):
+    """近 N 个月窗口：表体每行的日期都不早于「今天 − N 个月」。
+
+    真值本身就是日期比较，与项目无关；列名（生成日期/更新时间/创建时间）是
+    项目叫法，所以**不锁列名**，按行扫通用日期写法（2026-08-01 / 2026/8/1 /
+    2026年8月1日）。一行解析不出日期就跳过；整表一条日期都没有 → 报「数据
+    缺口」，不判通过——空结果最容易被误当成合规。
+    """
+    import calendar as _cal
+    import datetime as _dt
+    today = _dt.date.today()
+    y, m = today.year, today.month - int(months)
+    while m <= 0:
+        m += 12
+        y -= 1
+    cutoff = _dt.date(y, m, min(today.day, _cal.monthrange(y, m)[1]))
+    pat = re.compile(r"(20\\d{2})\\s*[-/.年]\\s*(\\d{1,2})\\s*[-/.月]\\s*(\\d{1,2})")
+    sel = ("table:not(.u-date-table):not([class*=date-table]) tbody tr, "
+           ".u-table__body tr, .el-table__body tbody tr, .ant-table-tbody tr")
+    seen, bad = 0, []
+    for _ in range(int(timeout / 500)):
+        try:
+            texts = page.locator(sel).all_inner_texts()
+        except Exception:                      # noqa: BLE001  元素 detach 时重采
+            texts = []
+        seen, bad = 0, []
+        for txt in texts:
+            for gy, gm, gd in pat.findall(txt):
+                try:
+                    d = _dt.date(int(gy), int(gm), int(gd))
+                except ValueError:             # 2026-13-45 这类脏日期不算证据
+                    continue
+                seen += 1
+                if d < cutoff:
+                    bad.append(" ".join(txt.split())[:60])
+                    break
+        if seen:
+            break
+        page.wait_for_timeout(500)
+    if not seen:
+        raise AssertionError("【数据缺口】表格里没有可解析的日期，无法取证近 %s 个月窗口"
+                             "（页面可能没渲染日期列，需人工按截图核对）" % months)
+    if bad:
+        raise AssertionError("有 %d 行日期早于 %s（近 %s 个月窗口外）：%s"
+                             % (len(bad), cutoff, months, " | ".join(bad)))
+
+
 def _expect_page_ready(page, timeout=15000):
     """页面可用：真的加载完了，而且没崩。
 

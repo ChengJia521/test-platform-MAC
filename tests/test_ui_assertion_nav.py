@@ -162,3 +162,57 @@ def test_nav_output_has_no_business_words():
         hit = _hit(src)
         text = (hit[0] + hit[2]) if hit else ""
         assert not [w for w in words if w in text], (src, text)
+
+
+# --------------------------------------------------------------- 近 N 个月窗口
+
+def _recent_rows():
+    from core.ui.assertion_helpers_nav import NAV_HELPERS
+    ns = {"re": __import__("re")}
+    exec(NAV_HELPERS, ns)                      # 与生成脚本共用同一块 helper
+    return ns["_expect_recent_rows"]
+
+
+class _RowsPage:
+    """只喂给 _expect_recent_rows：locator() 返回固定行文本。"""
+
+    def __init__(self, texts):
+        self._texts = texts
+
+    def locator(self, css):
+        texts = self._texts
+
+        class _Loc:
+            def all_inner_texts(self):
+                return texts
+        return _Loc()
+
+    def wait_for_timeout(self, ms):
+        return None
+
+
+def _days_ago(n):
+    import datetime as _dt
+    return (_dt.date.today() - _dt.timedelta(days=n)).strftime("%Y-%m-%d")
+
+
+def test_recent_rows_pass_when_all_dates_in_window():
+    rows = _recent_rows()
+    rows(_RowsPage(["生成日期 %s 甲.pdf" % _days_ago(2),
+                    "生成日期 %s 乙.pdf" % _days_ago(70)]))
+
+
+def test_recent_rows_fails_on_date_outside_window():
+    rows = _recent_rows()
+    with pytest.raises(AssertionError) as ei:
+        rows(_RowsPage(["生成日期 %s 甲.pdf" % _days_ago(10),
+                        "生成日期 %s 乙.pdf" % _days_ago(120)]))
+    assert "早于" in str(ei.value)
+
+
+def test_recent_rows_without_any_date_is_data_gap():
+    """一条日期都解析不到时不许判通过（空结果最容易被当成合规）。"""
+    rows = _recent_rows()
+    with pytest.raises(AssertionError) as ei:
+        rows(_RowsPage(["甲.pdf 已下载"]))
+    assert "数据缺口" in str(ei.value)
