@@ -466,3 +466,17 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
   引用 → 移到 `docs/archive/auto-<日期>/`，不删。白名单见 `scripts/clean_junk.py:DOC_KEEP`。
 - 验证：`tests/test_clean_junk.py` 3 passed（只删再生垃圾、dry-run 不动手、过期文档归档不删）；
   实际跑一次 `--apply` 回收 10.4 MB（16 项：pycache + `.pytest_cache` + `data/exports`）。
+
+## 二十、UI 自动化出口暂停 + 历史数据清空（2026-11-18）
+
+- **出口暂停**（用户要求「点了弹窗提示，不能进去页面」）：`web/app2.py:UI_AUTOMATION_PAUSED = True`，
+  导航项改 `onclick alert('功能未开发完毕，暂停使用')`，`view_ui()` 直接返回 `view_ui_paused()`；
+  `web/server2.py` 的 do_GET/do_POST 拦 `/ui` 全部子端点。提交 `cc5b1fe`、`9042989`，
+  `tests/test_ui_paused_entry.py` 2 passed。恢复 = 改 False。
+- **历史数据清空**：4 个项目（冷链/商用大数据/支付交易/电商订单）的 `runs/`、`reports/`
+  共 126MB 移入 `data/_archive/history-20261118/<项目>/`（未删，可随时 rm）。清后
+  `/`、`/runs`、`/report`、`/cases`、`/forensics` 五页冒烟均正常渲染。
+- **待澄清取证页面体检**：功能正常，冷链台账 `data/projects/冷链物流综合平台/pending_questions.json`
+  有 401 条 open（生成时的 T-xx 待确认占位）；`forensics_plan.build_plan` 分组：
+  interactive 110 / snapshot 44（可自动核 154，需先采环境快照）/ design_gap 50 / manual 197。
+  页面看起来「问题多」是台账数据量，不是 bug；待决定：批量关闭 or 按模块过滤 or 清空台账。
