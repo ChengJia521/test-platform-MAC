@@ -42,6 +42,13 @@ def test_plain_requirement_skips_optional_sections():
         assert anchor in text, anchor
 
 
+def test_three_question_selfcheck_carried():
+    """V3.2 检查点三问写进 Agent 主链提示词：写时就自检，不依赖写完被硬闸拦。"""
+    text = P.build_system_prompt("", _PLAIN_REQ)
+    for anchor in ("过三问", "换执行人能照做"):
+        assert anchor in text, anchor
+
+
 def test_dual_doc_section_injected_only_when_marked():
     for mark in ("本次发版改动", "完整需求 · 背景基线"):
         text = P.build_system_prompt("", f"需求：{mark} 新增导出按钮")
