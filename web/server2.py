@@ -64,6 +64,11 @@ class Handler(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query, encoding='utf-8')
 
+        # UI 自动化暂停：/ui 与它的所有子端点一律落到提示页（后端链路仍在，开关见 app2）
+        if app.UI_AUTOMATION_PAUSED and u.path.startswith("/ui"):
+            self._send(app.view_ui_paused())
+            return
+
         # Agent 统一入口（第 ④ 环）：4 个端点与具体 Agent 数量无关，新增 Agent
         # 只改 config/agents.json，不在这里加路由。旧页面端点一字不动。
         if u.path == "/agent/list":
@@ -221,6 +226,10 @@ class Handler(BaseHTTPRequestHandler):
         self._send(fn(q))
 
     def do_POST(self):
+        u = urllib.parse.urlparse(self.path)
+        if app.UI_AUTOMATION_PAUSED and u.path.startswith("/ui"):
+            self._send(app.view_ui_paused())
+            return
         ctype = self.headers.get("Content-Type", "")
         # 统一启动端点收 JSON（params 可以是嵌套结构），旧页面仍走表单解析。
         if self.path == "/agent/start" and ctype.startswith("application/json"):
