@@ -25,7 +25,7 @@
 - 规则 3（时间窗）：`近 N 个月…内的记录` / `每条记录日期落在近 N 个月窗内` / `超过 N 个月的存量记录不再展示` → `_expect_recent_rows(page, N)`（det）。真值 = 表内每行日期都不早于「今天 − N 个月」；**按行扫日期不锁列名**（生成日期/更新时间是项目叫法），中文月份（近三个月）也认；整表解析不出日期报「【数据缺口】」而不是判过。`assertion_helpers_nav.py`（`0471a11`）+ `assertion_rules_weak.py`（`6d62ef2`）。
 - 样例稿实测（`docs/collab/samples/cases-商用大数据-20261106-14.xlsx`，验收脚本 `/tmp/chk_audit.py`）：zero-assert **15 → 0（counts 为空）**；det 243→**250**、weak 40→**66**、todo 113→**80**，可判定率 71.5%→**79.8%**，expect_lines 338→356，weak_fallback 17→2。
 - 单测基线 2456 → **2467 passed / 2 skipped**，`config/ci_gate.json` 的 `min_passed` 同步抬到 2467；`verify_generality.py` 电商 6/6、支付 5/5、违规 0。
-- 真机验证（2026-11-17，`https://zsl-dev.e6gpshk.com`，登录 admin）：`_expect_recent_rows` 在导出中心记录表实跑 **13 行全过**（日期列在真机上叫「创建时间」而非「生成日期」——不锁列名的决定被真机证实；选择器 `.u-table__body tr` 命中）。菜单里**没有**单独的「下载记录」入口，「下载记录列表」按导出中心那张带「下载」列的记录表理解。
+- 真机验证记录（2026-11-17）：`_expect_recent_rows` 在 `https://zsl-dev.e6gpshk.com`（中数联管理系统）导出中心页实跑 **13 行全过**——这证明 helper 与 `.u-table__body tr` 选择器在真实 uview 表格上成立，但**该站点不是商用大数据的项目环境**（商用大数据是 `http://172.16.41.212:8086/` 车船可视化平台），UI-100 的目标页尚未在它自己的环境里验证。
 - 仍 FAIL 的是 `ci_gate` 第 4 维（10.7%，读 11-03 旧 run，既有问题，不是本轮引入）。
 
 ### 2026-11-17 补修两条（已提交）
