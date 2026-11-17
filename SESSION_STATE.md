@@ -28,6 +28,8 @@
 - **第 2 步规划文档已落盘待用户过目**：`docs/collab/冷链UI自动化-规划-20261117.md`（含范围/视口/L1~L4 定位/断言/数据隔离/parametrize/审计回填/未决项）。**未经用户过目不许进第 4~5 步（脚本/真机）**。
 - 下一步顺序：用户过目规划文档 → 第 3 步 `core/ui/ui_subset.py` 筛 P0/P1 可点击可填表子集 → 第 4~6 步三件套转化→生成脚本→真机全量跑→失败四类分流（真机前向用户确认授权并改 base_url）。
 - 踩坑：gen_cli `--timeout` 到期会杀 daemon worker（job_store 内存 dict 不持久化），分批生成需显式加大 timeout 或在同进程等合并收尾。
+- **单 sheet 交付版式已固化（提交 1568c13）**：用户定稿全量稿列序 `用例编号/模块/页面菜单/优先级/用例标题/前置条件/测试步骤/预期结果/备注/测试结果/截图`（11 列、冻结 E2、筛选 A1:K1062、模块列宽 26）。定稿展示稿 `data/projects/冷链物流综合平台/cases/ui/【冷链物流综合平台】-UI测试用例-20261117-V3.2重生成-全量-单sheet.xlsx`（1061 条）。平台侧 `spec_def` 加 `SINGLE_SHEET_COLS/SINGLE_SHEET_NAME`、`spec_io.write_workbook` 认 `meta["layout"]=="single_sheet"` 写单「测试用例」sheet，**默认一模块一 sheet 路径零回归**；新增 `tests/test_single_sheet_layout.py`。基线回归 134 passed（5 个 `test_ui_stage11._row_cands` 失败是改动前既有、与 sheet 无关）。后续 gen 传该 meta 即出新格式。
+- 用户曾用 ask_user_question 先选「全项目默认翻单 sheet」，经二次确认代价（≈6 测试文件+工具契约+交付布局撞车）后**改回开关方案**；勿再默认翻转全项目。
 
 ### 2026-11-17 三问写进提示词（V3.2 借鉴收尾，已提交）
 
