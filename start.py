@@ -46,10 +46,21 @@ def load_dotenv() -> None:
         os.environ.setdefault(key.strip(), value.strip())
 
 
+def auto_clean(py: Path) -> None:
+    """启动时清一次再生垃圾（缓存/旧日志/调试产物，7 天一次）。失败不影响启动。"""
+    try:
+        subprocess.run([str(py), str(ROOT / "scripts" / "clean_junk.py"),
+                        "--apply", "--if-stale", "7"],
+                       cwd=str(ROOT), timeout=120, check=False)
+    except Exception:                                  # noqa: BLE001
+        pass
+
+
 def main() -> int:
     port = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_PORT
     py = venv_python() or Path(sys.executable)
     load_dotenv()
+    auto_clean(py)
     os.environ["PYTEST_PY"] = str(py)
     # 本机配了 HTTP 代理时，打向 127.0.0.1 的接口用例也会被送进代理并返回
     # 502（实测踩过）。接口用例几乎都指向本地服务，这里统一放行本地地址。
