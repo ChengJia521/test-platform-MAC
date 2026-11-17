@@ -108,7 +108,7 @@ def test_write_cases_result_survives_toolnode_thread_hop(monkeypatch, tmp_path):
                 return AIMessage(content="", tool_calls=[{
                     "name": "write_cases", "id": "c1",
                     "args": {"cases_json": json.dumps(
-                        [_case(f"【正向】台账-第{i}条") for i in range(3)],
+                        [_case(f"【正向】台账查询后第{i}条加载") for i in range(3)],
                         ensure_ascii=False)}}])
             return AIMessage(content="done")
 
@@ -118,7 +118,8 @@ def test_write_cases_result_survives_toolnode_thread_hop(monkeypatch, tmp_path):
                     on_step=steps.extend)
     assert out["count"] == 3, out["steps"]
     assert [c["用例标题"] for c in out["cases"]] == [
-        "【正向】台账-第0条", "【正向】台账-第1条", "【正向】台账-第2条"]
+        "【正向】台账查询后第0条加载", "【正向】台账查询后第1条加载",
+        "【正向】台账查询后第2条加载"]
     assert out["file"], "归档路径也要能从工具线程传回来"
 
 
