@@ -24,8 +24,18 @@ _EXEMPT = ("def ", "_ready(", "_settle_click", "expect(", "download_info",
            "page.goto(", "page.reload()", "wait_for", "#", "with ")
 STATEMENT_MAX_LINES = 30      # 单个函数内平铺代码行上限（超了必须拆 step_NN）
 
-_ASSERT_LINE = re.compile(r"^(?:expect\(|assert\s|_expect_value\(|_expect_not_empty\("
-                          r"|_expect_value_len\(|_expect_any_text\(|_expect_time_range\()")
+# 断言语句 = `assert` 或任意 `_expect_*` helper 调用。**不逐个列名字**：helper 集
+# 每加一个就漏判一次（2026-11-17 实测 _expect_validation_tip/_expect_query_ok/
+# _expect_error_region 三个名字没登记，11 条有真断言的用例被误报零断言）。
+_ASSERT_LINE = re.compile(r"^(?:assert\s|_?expect\w*\()")
+_EXPECT_LINE = re.compile(r"^_?expect\w*\(")
+
+
+def is_expect_line(line: str) -> bool:
+    """这行是不是 expect/`_expect_*` 调用（assert_stats 统计物理行时共用同一口径）。"""
+    return bool(_EXPECT_LINE.match(str(line or "").strip()))
+
+
 _TODO_MARK = "TODO: 需人工补断言"
 # 零断言兜底的那一行带这个标记（生成器写入）：可见性占位不算验证。
 WEAK_MARK = "zero-assert-fallback"

@@ -30,11 +30,9 @@ def assert_stats(script: str, items: list[dict]) -> dict:
     # `_expect_value(...)` 也是断言（容错比较后仍抛 AssertionError），2026-10-28 起
     # 字段取值断言改走它，计数必须一起算，否则 det 与 expect 行数对不上。
     # `_expect_any_text(...)`（数据依赖的「结果区有反馈」弱断言）同理。
-    expect_lines = sum(1 for ln in lines
-                       if ln.strip().startswith(("expect(", "_expect_value(",
-                                                 "_expect_value_len(",
-                                                 "_expect_any_text(",
-                                                 "_expect_time_range(")))
+    # 2026-11-17：改用 step_guard.is_expect_line 统一口径——原先这里逐名列了 5 个
+    # helper，新 helper 一加就数不到，与零断言审计各自维护两份名单必然漂移。
+    expect_lines = sum(1 for ln in lines if _guard.is_expect_line(ln))
     fallback = sum(1 for ln in lines if _guard.WEAK_MARK in ln
                    and ln.strip().startswith("expect("))
     # 观察类步骤（「查看某某」）的数：它们不产 TODO 也不产断言，单列出来，

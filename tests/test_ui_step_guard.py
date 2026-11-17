@@ -193,6 +193,17 @@ def test_guard_passes_when_any_step_has_real_assertion():
     assert guard.audit(script)["ok"]
 
 
+def test_any_expect_helper_counts_as_assertion():
+    """任意 `_expect_*` helper 都算真断言：不许靠逐个列名字认（漏登记就误报）。"""
+    for call in ("_expect_validation_tip(page)",
+                 "_expect_query_ok(page)",
+                 "_expect_error_region(page)",
+                 "_expect_new_one_added_tomorrow(page)"):
+        script = _STEP_ONLY_TODO.replace(
+            '    # TODO: 需人工补断言（请求次数）｜待补原因：请求次数', "    " + call)
+        assert guard.audit(script)["ok"], call
+
+
 def test_synthetic_batch_is_zero_violation_including_zero_assert(tmp_path, monkeypatch):
     """合成项目整批审计 0 违规——含 zero-assert 规则（防悄悄放宽）。
 
