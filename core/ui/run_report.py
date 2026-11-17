@@ -98,6 +98,7 @@ def post_analysis(run_dir: str, project: str = "") -> dict:
     except Exception as e:                     # noqa: BLE001
         paths.pop("progress_report", None)
         print("[run-report] 进度报告跳过：%s: %s" % (type(e).__name__, e))
+    _cleanup_locator_fail(run_dir)   # 归因已落盘，定位产物别再堆在脚本目录
     return paths
 
 
@@ -113,6 +114,25 @@ def _script_dir(run_dir: str) -> list[str]:
     except Exception:                          # noqa: BLE001
         return []
     return [os.path.dirname(script)] if script else []
+
+
+def _cleanup_locator_fail(run_dir: str) -> int:
+    """定位失败产物已由 diagnose_failures 读进 failure_analysis.json，读完即删。
+
+    每次定位失败写一份，一次全量跑能攒上百个；它们只服务于本次归因。
+    """
+    n = 0
+    for base in _script_dir(run_dir):
+        if not os.path.isdir(base):
+            continue
+        for name in os.listdir(base):
+            if name.startswith("locator_fail_") and name.endswith(".json"):
+                try:
+                    os.remove(os.path.join(base, name))
+                    n += 1
+                except OSError:
+                    pass
+    return n
 
 
 __all__ = ["post_analysis"]
