@@ -480,3 +480,10 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
   有 401 条 open（生成时的 T-xx 待确认占位）；`forensics_plan.build_plan` 分组：
   interactive 110 / snapshot 44（可自动核 154，需先采环境快照）/ design_gap 50 / manual 197。
   页面看起来「问题多」是台账数据量，不是 bug；待决定：批量关闭 or 按模块过滤 or 清空台账。
+
+## 二十一、左侧导航+用例库+使用说明+待澄清分页（2026-11-18）
+- 按用户 m00830「可以，按照这个顺序」授权三步：
+  ①左侧固定侧栏（210px 可折叠成图标，UI自动化灰置「·暂停」标仍弹提示）+ 顶栏只留全局条；新增「用例库」页 `/library`（`web/app2.py:view_library`，列项目/类型/条数/时间/下载/前10条预览，数据来自 `store.list_case_files()`）；提交 `0c48d88`、`be149f5`；`tests/test_library_page.py` 2 passed。
+  ②`docs/使用说明.md`（从零到交付全模块用法、失败处理、文件口径、UI恢复开关位置）；README 文档索引前置；提交 `e43c42c`、`8086b62`。
+  ③待澄清取证页（用户选「只加过滤+分页」）：`web/forensics_views.py` 加 `?cat=` 分组筛选（全部/interactive/snapshot/design_gap/manual）+ `?page=` 分页（PER_PAGE=20，全部视图每组只出第一页）；台账数据一字未动；提交 `7af3d15`；`tests/test_forensics_paging.py` 1 passed。
+- 全量测试 2508 passed / 2 failed（两个失败在 `core/ui/nav_prelude.py` 的业务词账本 26>25、`core/*` 目录合计 332>331，**非本次改动引入**，我本轮只动 web/ 与 docs/），2 skipped。
