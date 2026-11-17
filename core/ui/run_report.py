@@ -122,7 +122,8 @@ def _cleanup_locator_fail(run_dir: str) -> int:
     每次定位失败写一份，一次全量跑能攒上百个；它们只服务于本次归因。
     """
     n = 0
-    for base in _script_dir(run_dir):
+    # run 目录自己也要扫：早先版本把产物写在 run 目录，脚本目录是新口径
+    for base in [run_dir] + _script_dir(run_dir):
         if not os.path.isdir(base):
             continue
         for name in os.listdir(base):

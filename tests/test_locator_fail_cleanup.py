@@ -18,9 +18,11 @@ def test_cleanup_removes_locator_fail_only(tmp_path):
     (scripts / "locator_fail_120801.json").write_text("{}", encoding="utf-8")
     (scripts / "locator_fail_120847.json").write_text("{}", encoding="utf-8")
     (scripts / "keep_me.json").write_text("{}", encoding="utf-8")
+    # 早先版本把产物写在 run 目录本身，也要清
+    (tmp_path / "run" / "locator_fail_080000.json").write_text("{}", encoding="utf-8")
     with open(os.path.join(run_dir, "result.json"), "w", encoding="utf-8") as f:
         json.dump({"script": str(scripts / "test_01.py")}, f)
 
-    assert run_report._cleanup_locator_fail(run_dir) == 2
+    assert run_report._cleanup_locator_fail(run_dir) == 3
     left = sorted(os.listdir(scripts))
     assert left == ["keep_me.json", "test_01.py"]
