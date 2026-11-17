@@ -487,3 +487,9 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
   ②`docs/使用说明.md`（从零到交付全模块用法、失败处理、文件口径、UI恢复开关位置）；README 文档索引前置；提交 `e43c42c`、`8086b62`。
   ③待澄清取证页（用户选「只加过滤+分页」）：`web/forensics_views.py` 加 `?cat=` 分组筛选（全部/interactive/snapshot/design_gap/manual）+ `?page=` 分页（PER_PAGE=20，全部视图每组只出第一页）；台账数据一字未动；提交 `7af3d15`；`tests/test_forensics_paging.py` 1 passed。
 - 全量测试 2508 passed / 2 failed（两个失败在 `core/ui/nav_prelude.py` 的业务词账本 26>25、`core/*` 目录合计 332>331，**非本次改动引入**，我本轮只动 web/ 与 docs/），2 skipped。
+
+## 二十二、测试环境按项目隔离（2026-11-18）
+- 用户 m01031：「确认，选择了什么项目就显示什么项目的配置」。根因：`web/app2.py:_load_ui_env()` 读全局 `data/ui_env.json`（存冷链 zsl-dev 地址），所有项目共用 → 商用大数据取证页串了冷链地址。
+- 修：`_load_ui_env(project=None)` 传项目时只读 `data/projects/<项目>/config/env_profile.json`（经 `core.generator.env_profile.load`），取 `login.url`/`base_url` + `accounts[0].user(或 role)/password`；项目没配就显示空，不掺全局；没传项目才用全局兜底（保留 `_save_ui_env` 空值保留语义）。全部调用点传 project：首页环境卡片、`view_ui`、`view_ui_extract`、`view_ui_exec`、`view_cases_env`、`view_forensics`、`view_ui_fill`、`view_ui_recon`。
+- 真机验证：`/forensics?project=商用大数据` 显示 `http://172.16.41.212:8086/`，冷链显示 zsl-dev（之前两页都显示冷链）。测试 `tests/test_ui_env_per_project.py`（新）2 passed；把 `tests/test_cases_env_entry.py` 5 处零参 stub 改 `lambda *a,**k`。全量 2510 passed / 2 failed（历史词表账本 26>25、332>331，非本轮）。
+- 提交 `ca9bf39`/`87bcbe9`/`3b34c7b`（提交闸门每批≤2 文件）。两条商用大数据 xlsx 删除态未碰、未 stage。
