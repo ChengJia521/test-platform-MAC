@@ -59,7 +59,7 @@ def view_forensics(q) -> str:
         snapshot = selectors.summary(project)
     except Exception:                      # noqa: BLE001  快照坏了不影响本页
         snapshot = None
-    env = app._load_ui_env()
+    env = app._load_ui_env(project)
     plan = fplan.build_plan(items, snapshot)
     has_env = bool(env.get("url"))
 

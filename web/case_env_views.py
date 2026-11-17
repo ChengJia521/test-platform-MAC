@@ -118,8 +118,8 @@ def _pages_html(res: dict) -> str:
 def view_cases_env(form) -> str:
     """POST /cases/env：采一次快照并回到生成页。"""
     app = _app()
-    env = app._load_ui_env()
     project = (form.getfirst("project") or "").strip()
+    env = app._load_ui_env(project)
     url = (form.getfirst("url") or "").strip() or env["url"]
     user = (form.getfirst("user") or "").strip() or env["user"]
     pwd = (form.getfirst("pwd") or "").strip() or env["pass"]
