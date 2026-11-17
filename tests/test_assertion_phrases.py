@@ -130,3 +130,24 @@ def test_not_blocked_by_case_is_not_validation_block():
     code, kind = _k("取值被正常受理，未因大小写形式被拦截，查询正常执行。")
     assert kind == "weak" and "_expect_query_ok" in code
 
+
+# ---------------------------------------------------------------- 近 N 个月窗口
+
+def test_recent_window_sentences_become_date_assertion():
+    """「近 3 个月内的记录 / 生成日期落在时间窗 / 超过 3 个月不再展示」同一判据：
+    表内每行日期都不早于今天−N 个月。数字从句子取，中文月份也认。"""
+    for src, n in (("列表成功打开，展示近 3 个月内的下载记录。", 3),
+                   ("每条记录的生成日期都落在近 3 个月时间窗内。", 3),
+                   ("超过 3 个月的存量记录不再展示。", 3),
+                   ("近三个月的记录都要展示。", 3),
+                   ("超过 6 个月的数据不再展示。", 6)):
+        code, kind = _k(src)
+        assert kind == "det" and f"_expect_recent_rows(page, {n})" in code, (src, code)
+
+
+def test_window_rule_does_not_steal_single_field_time_check():
+    """「开始时间在 6 个月之前」是单字段取值校验，不是列表时间窗，不许被抢走。"""
+    code, kind = _k("开始时间在 6 个月之前，页面提示校验不通过。")
+    assert "_expect_recent_rows" not in code
+
+
