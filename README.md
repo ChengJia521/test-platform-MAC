@@ -36,7 +36,8 @@ report_tool.html 报告（五章 + Excel 统计）
 |---|---|---|
 | 用例生成 Agent（双文档解析/跨章检索/质量门/xlsx 导出） | `core/agents/case_agent/` | ✅ |
 | 功能用例生成定论（18/18 全量验收/平均84.2/req_id 溯源/覆盖可审计） | `docs/功能用例生成_可用性定论_20261030.md` | ✅ |
-| UI 自动化（翻译层 17 模块、全量 80/98、0 次登录） | `core/ui/` | ✅ |
+| UI 自动化（翻译层 17 模块；V3.2 冷链真机 449 条脚本，首轮 21 通过 / 397 失败，失败已归因三类：断言口径、下拉选值、元素定位） | `core/ui/` | ⚠️ 暂停对外，入口开关待实现 |
+| PRD 资料库检索（章节级入索引、标题带模块路径、上传即懒重建） | `core/rag.py` | ✅ |
 | 缺陷推送（三红线：默认 dry-run/只推产品缺陷/指纹幂等） | `core/defect_push.py` | ✅ |
 | 意图路由（长词加权/置信度门/三层词表） | `core/intent_router.py` | ✅ |
 | 模型配置（单文件热加载，改完即生效、不用改代码） | `config/models.json` + `core/model_config.py` | ✅ |
@@ -47,8 +48,10 @@ report_tool.html 报告（五章 + Excel 统计）
 ## 快速开始
 
 ```bash
-# 0. 环境
-python -m venv .venv && .venv\Scripts\python -m pip install -r requirements.txt
+# 0. 环境（macOS / Linux）
+python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-platform.txt
+#    Windows 把路径换成 .venv\Scripts\python
+#    依赖分三份：requirements-platform.txt（平台本体）/ -test.txt（自测）/ -lock.txt（锁定版本）
 
 # 1. 一键建项目（目录 + config 模板 + 默认词表 + README）
 python scripts/platform_cli.py init 我的项目
@@ -164,6 +167,16 @@ data/kb/<类别>/_shared.json      跟项目无关的通用内容（评审维度
   env -u PYTHONPATH .venv/Scripts/python.exe scripts/platform_cli.py eval-clean
   ```
 
+## 文件卫生（自动，不需要你记）
+
+- **同类文件只留最新一份**：`core/store.py:save_case_file` 撞名直接覆盖，不再长出
+  `...-2.xlsx`、`...-3.xlsx`。手工定版要用自定义名（如 `...-定版.xlsx`），否则会被自动名覆盖。
+- **调试产物用完即删**：定位全链失败会在脚本目录写 `locator_fail_*.json`，跑批收尾
+  （`core/ui/run_report.py:post_analysis`）已把它们读进 `failure_analysis.json`，读完即删。
+- **要留但要腾地方的，进归档**：`data/_archive/<用途>-<日期>/`。归档不是删除，确认没用了再 `rm -rf`。
+- 缓存与日志（`__pycache__` / `.pytest_cache` / `logs/` / `screenshots/` / `data/exports/`）
+  都在 `.gitignore` 里，随手可清。
+
 ## 开发约定
 
 - 单文件 **≤300 行**，超出必拆（UI 翻译层看 `tests/test_ui_stage9.py`，
@@ -191,7 +204,9 @@ data/kb/<类别>/_shared.json      跟项目无关的通用内容（评审维度
 
 ## 文档索引
 
-- 交付总结（真机数字口径）：`docs/平台UI自动化交付总结_20261029.md`
+- 当前进展与取舍（**最该先看**）：`SESSION_STATE.md`
+- 知识库/RAG 资产说明：`KB_GUIDE.md`
+- 交付总结（真机数字口径，2026-10-29，历史）：`docs/平台UI自动化交付总结_20261029.md`
 - 注册表/配置 schema：`docs/schemas/registry_schema.md`
 - 开源合规声明：`docs/开源合规说明.md`
 - 早期调研与方案（存档）：`docs/调研与方案_原始README_20261017.md`

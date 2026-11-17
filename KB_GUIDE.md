@@ -25,10 +25,29 @@
 - **用途**：生成时做**硬约束**（如「优先级只能取 高/中/低」），保证导入 Excel 合法
 - **注意**：enriched 模式下 `standard_values` 含颜色与中英文映射
 
-### 3. PRD 章节库 `data/kb/prd_chapters.json`（当前上传的主需求缓存）
-   槽A（完整需求）的章节另存 `data/kb/prd_baseline_chapters/<项目>.json`
-- **内容**：21 个章节（含 29 张表格转 Markdown）
-- **用途**：避免重复解析 docx；支撑"按测试范围分 sheet 生成"
+### 3. PRD 章节库 `data/kb/prd_baseline_chapters/<项目>.json`（槽A 上传的完整需求）
+- **内容**：叶子章节，每条 `{number, title, text, table_count, body_len, path}`；
+  `text` 含表格 Markdown（冷链 PRD 实测 425 章 / 287 张表，表不丢）；
+  `path` 是被 `min_depth` 滤掉的祖先标题（如 `4. 功能需求详述 > FR-UCA-001 基础信息`），
+  叶子章标题本身不带模块名，检索靠它。
+- **用途**：避免重复解析 docx；按章节召回；支撑"按测试范围分 sheet 生成"。
+- **谁写**：`web/app2.py:view_cases_upload` 上传槽A 文档时调 `load_chapters` + `kb_store.save_kb`，
+  不需要手工重建。
+
+### 3.1 RAG 检索层（`core/rag.py`）——章节怎么被检索到
+- **索引文件**：`data/kb/rag_index/<项目>.json`，`{: .version, .docs[]}`；`version` 对不上
+  当前 `_INDEX_VERSION` 就整份重建（**改了切片/标题逻辑必须把 `_INDEX_VERSION` +1**，
+  否则旧索引继续用）。
+- **什么时候重建**：`ensure()` 比 `data/kb/` 下所有 json 的 max mtime，上传新 PRD/新变更即失效，
+  下次检索懒重建；也可删掉索引文件强制重建。
+- **切片规则**（2026-11-18 起）：PRD 类 doc 不按 700 字截断（cap 20000），标题拼上 `path`，
+  正文只放章节内容；召回打分 = 关键词命中率 + 2.0 × 标题 bigram 重叠，模糊召回阈值 0.5；
+  片段取关键词最密的 240 字窗口，不再只看开头。
+- **槽B（变更文档）**：docx 正文解析后存 `prd_docs/<项目>.json` 的 `change_file_text` 键，
+  同样进索引；粘贴的 `change_text` 也进。两者都不读进提示词正文（`_slot_b_text` 自己读原文件，
+  避免同一份 docx 在需求里出现两遍）。
+- **验证入口**：`tests/test_rag_index.py`（8 条，含「整句自然语言查询命中本模块章节」）、
+  `tests/test_prd_chapter_path.py`、`tests/test_change_file_text.py`。
 
 ### 4. 环境侦察映射表 `data/kb/selectors/<项目>/<页面>.json`
 - **内容**：真实页面上每个可见控件的 role / 可访问名 / placeholder / id / 同名个数
