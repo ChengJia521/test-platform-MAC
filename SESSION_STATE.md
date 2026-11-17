@@ -12,7 +12,14 @@
 
 ## 0、最新状态
 
-### 2026-11-17 第 4 步转化：断言转义 bug 已修（提交 35e031a）+ 真机跑进行中
+### 2026-11-17 第 5 步真机：断言转义 + 导航 + radio 三处阻塞已修（提交 35e031a、81ba87f）
+
+- **跑批状态**：`/tmp/coldchain_ui/run_full.log` 后台跑 449 条中（detached pytest，进度用 `wc -c` 看，一个字符一条）；失败分类未出，出完按四类分流。
+- **修 1 断言转义（35e031a）**：`core/ui/assertion_tokens.py::_lit` 把 `"`→`'`（不用反斜杠，`assertion_map._sanitize` 的 `[^"]` 正则会断），12 处插值点全替；探针 449 条/1733 断言 bad 4→0。
+- **修 2 导航（81ba87f）**：真机采到「个人中心」**不是**一级菜单，在头像下拉 `.u-dropdown.avatar-menu` 里（hover 才渲染），`bsk_menu_tree.json` 记错了；`bsk_routes.json`（55 条）可靠 → 新增 `menu_tree.route_path()`，`nav_prelude.page_lines(case, project)` 命中即发 `_goto_href('/userbase/basicInfo')`；另 `_nav_menu` 候选按 `- > ＞ → / ／` 逐级取尾段（步骤里「个人中心 > 基础信息」整条路径曾被当叶子名）。
+- **修 3 radio（81ba87f）**：`_field(..., kind="select")` 曾返回 `.u-overlay-dialog`（`[aria-label*="仓库所属"]` 命中「选择仓库所属」弹窗，点它=点遮罩，弹窗被关）→ 属性匹配统一排除 overlay/dialog/modal/mask + `get_by_label(exact=True)`；「仓库所属」实为 `u-radio-group`，`_select_plain` 加文案兜底（**不能用 `_loc_left_ms`**：本步预算已被 5s 弹层等待吃干→返回 1ms→兜底秒败）。
+- **第 6 步已有一条确定结论（用例缺陷类）**：点「租赁」后 `租赁库容`=0，再点「下一步」才=2 → 用例「选完立即出现租赁字段集」是**预期时机写错**，不是脚本问题。
+
 
 - **环境最终定案**：用户 (m00834)「https://zsl-dev.e6gpshk.com/login?redirect=/index 测试环境是这个」；`coldchain.uat.unidatachina.com` 全 DNS NXDOMAIN（本机/8.8.8.8/223.5.5.5 都查不到），环境取 zsl-dev，`env_profile.json` 已是该地址无需改。规划文档 §2 仍写 uat，待回填。
 - **第 4 步阻点已解**：449 条生成时炸 `ScriptSyntaxError: script.py 第 6512 行 … invalid character '（' (U+FF08)`。根因不是用例问题，是断言模板把整句预期裸插进双引号字面量（12 处插值点跨 9 个模块）。修法：`core/ui/assertion_tokens.py` 新增 `_lit(s)`（`"`→`'`、`\\`→`／`、换行→空格，沿用 `assertion_types._q` 口径），12 处全套；**不用反斜杠转义**，因为 `assertion_map._sanitize` 的 `[^"]` 类正则会被打断。
