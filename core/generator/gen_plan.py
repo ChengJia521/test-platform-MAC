@@ -32,7 +32,12 @@ __all__ = ["build", "render", "unit_keys", "func_of", "hint_of", "page_of_entry"
 # 正文里的入口名：「左侧菜单"用户个人中心-基础信息"进入页面」。
 # 只认「菜单/入口/页面/页签」紧邻引号这个结构标记，不依赖任何业务词；不这么限
 # 定就会把提示文案（「XX 暂无法被绑定」这类）当成功能名——真机实测踩过。
-_ENTRY = re.compile(r"(?:菜单|入口|页面|页签|标签)[^\n]{0,10}[\"“]([^\"”\n]{2,30})[\"”]")
+# 两种语序都要认（2026-11-17 实测：不认反向语序导致 15/43 单元名退化成章节号）：
+#   关键词在前 —— 菜单"X" / 入口"X"
+#   关键词在后 —— 「X」菜单 / 「X」入口（PRD 写导航时更常用这种）
+# 引号含中文书名号「」——PRD 里最常用的那对方括号，原先整个漏掉。
+_ENTRY = re.compile(r"(?:菜单|入口|页面|页签|标签)[^\n]{0,10}[\"“「]([^\"”」\n]{2,30})[\"”」]"
+                    r"|[\"“「]([^\"”」\n]{2,30})[\"”」]\s*(?:菜单|入口)")
 
 
 def _depth(key: str) -> int:
@@ -97,8 +102,8 @@ def _name_ok(s: str) -> bool:
 def _entry_names(text: str, limit: int = 8) -> list[str]:
     """正文里的入口名候选（「菜单"X-Y"」里的整串 X-Y），按出现顺序去重。"""
     out: list[str] = []
-    for raw in _ENTRY.findall(str(text or ""))[:limit]:
-        s = raw.strip()
+    for m in list(_ENTRY.finditer(str(text or "")))[:limit]:
+        s = (m.group(1) or m.group(2) or "").strip()
         if _name_ok(s) and s not in out:
             out.append(s)
     return out
@@ -183,12 +188,36 @@ def _unit_name(prefix: str, chapters: dict, keys: list[str], path: str) -> str:
         if name:
             return name
     blob = "\n".join(str((chapters.get(k) or {}).get("text") or "") for k in keys)
-    for cand in _entry_names(blob):
-        if _name_ok(cand):
-            return cand
+    cands = [c for c in _entry_names(blob) if _name_ok(c)]
+    # 有菜单出处时，优先挑和菜单末段对得上的候选——一页里常先提导航父项
+    # （「资源可视化」）再提本页（「线路画像」），盲取第一个会拿到父项，
+    # 与交付稿的模块名对不上（2026-11-17 实测对齐率 63%→72% 就靠这一步）。
+    for cand in _by_menu_tail(cands, path):
+        return cand
+    if cands:
+        return cands[0]
     # 正文里没有可用入口名：用真机菜单末段当名（有出处），仍无则退回章节号
     tail = path.split(">")[-1].strip() if path else ""
     return tail if _name_ok(tail) else str(prefix)
+
+
+def _norm(text: str) -> str:
+    """比较用归一：去空白/分隔符/箭头（与 gate_sections._module_norm 同口径）。"""
+    return re.sub(r"[\s>＞\-—–_·/]+", "", str(text or ""))
+
+
+def _by_menu_tail(cands: list[str], path: str) -> list[str]:
+    """候选按「与菜单路径末段的贴合度」重排：同名 → 末段含它 → 它含末段。"""
+    if not path:
+        return []
+    segs = [_norm(s) for s in re.split(r"[>＞]", path) if s.strip()]
+    tail = segs[-1] if segs else ""
+    if not tail:
+        return []
+    same = [c for c in cands if _norm(c) == tail]
+    inside = [c for c in cands if _norm(c) and _norm(c) in tail and c not in same]
+    outside = [c for c in cands if tail in _norm(c) and c not in same and c not in inside]
+    return same + inside + outside
 
 
 _HINT: dict[tuple[int, str], str] = {}

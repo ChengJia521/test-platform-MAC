@@ -31,3 +31,55 @@ def test_text_token_still_substring_on_name():
 
 def test_unknown_token_selects_nothing():
     assert gen_plan.pick_units(UNITS, ["9.9"]) == []
+
+
+# ---- 入口名抽取：两种语序 + 中文书名号（2026-11-17）------------------------
+# 旧正则只认「菜单"X"」这一种语序，也只认 ASCII/弯引号；PRD 里更常见的
+# 「门户导航「X」→ 「Y」入口」整句漏掉，43 个单元里 15 个名字退化成章节号，
+# 交付稿模块对齐率卡在 63%。下面锁住两种语序都能取到名字。
+
+
+def test_entry_names_keyword_first_with_cjk_quotes():
+    assert gen_plan._entry_names('经左侧菜单「冷链企业」进入列表页') == ["冷链企业"]
+
+
+def test_entry_names_keyword_last():
+    """反语序：引号在前、菜单/入口在后——原先整个漏掉的那一半。"""
+    assert gen_plan._entry_names('底部看板导航「冷库资源」入口，点击进入') == ["冷库资源"]
+
+
+def test_entry_names_ascii_quotes_still_work():
+    assert gen_plan._entry_names('左侧菜单"用户个人中心-基础信息"进入页面') == [
+        "用户个人中心-基础信息"]
+
+
+def test_entry_names_ignores_prose_without_marker():
+    """没有「菜单/入口/页面/页签」结构标记的引号内容不算入口名。"""
+    assert gen_plan._entry_names('提示「暂无字典数据」，请稍后再试') == []
+
+
+# ---- 单元名：候选优先贴合真机菜单末段 --------------------------------------
+# 一页里常先提导航父项再提本页，盲取第一个候选会拿到父项，模块名与交付稿
+# 对不上（4.29 曾取「资源可视化」，而菜单末段是「装卸点热度」）。
+
+
+def _chapters(body):
+    # 标题用结构节名：`sections.short_title` 对它返回空，才会走到入口名分支
+    # （真实数据里功能组的标题就是结构节，页面名只在正文入口路径里）。
+    return {"4.1": {"title": "字段与业务规则", "text": body}}
+
+
+def test_unit_name_prefers_menu_tail_match():
+    chapters = _chapters('页面「资源可视化」→ 入口「装卸点热度」')
+    assert gen_plan._unit_name("4.1", chapters, ["4.1"], "冷链一张图 > 装卸点热度") == "装卸点热度"
+
+
+def test_unit_name_without_menu_keeps_first_candidate():
+    chapters = _chapters('页面「资源可视化」→ 入口「装卸点热度」')
+    assert gen_plan._unit_name("4.1", chapters, ["4.1"], "") == "资源可视化"
+
+
+def test_unit_name_falls_back_to_chapter_number():
+    """正文没入口名、也没有菜单出处 → 仍是章节号（不许编名字）。"""
+    chapters = _chapters("本页只描述权限点，不给导航。")
+    assert gen_plan._unit_name("4.1", chapters, ["4.1"], "") == "4.1"
