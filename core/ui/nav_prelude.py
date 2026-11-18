@@ -183,7 +183,7 @@ def page_lines(case: dict, project: str = "") -> list[str]:
     # 2026-11-17 冷认真机：「个人中心 > 基础信息」的「个人中心」是右上角头像
     # 下拉项、「基础信息」是进页后才渲染的子菜单，_nav_menu 真实点击与事件派发
     # 全落空（整批首步失败）。而 bsk_routes.json 记着 `/userbase/basicInfo`，
-    # 侦察本就是 goto 进去采的——深链可达是一手事实。菜单项（如「车辆管理」）
+    # 侦察本就是 goto 进去采的——深链可达是一手事实。普通菜单项
     # 在路由表里查不到，仍走 _nav_menu，行为不变。
     from core.ui import menu_tree as _mt   # 延迟导入：与本模块无环，但省启动开销
     route, tab = _mt.nav_route(project, top, leaf) if project else ("", "")
