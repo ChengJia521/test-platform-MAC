@@ -510,3 +510,9 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - **冷链静态快照已移走**：`data/projects/冷链物流综合平台/config/flows.json`（93KB、gitignored）备份到 `/tmp/flows_coldchain_snapshot_bak.json`——留着会按 key 静默屏蔽后续 PRD 变更。恢复 = `python scripts/gen_flows_from_prd.py --project 冷链物流综合平台 --force`。移走后实测无静态配置仍自动产 44 流程 / 44 用例 / 0 丢弃。
 - 验证：`tests/test_flow_matrix.py + test_gen_flows_from_prd.py` 13 passed（新增「无配置仅章节库也产出 / PRD 改动下次跟上 / 静态同名覆盖」）；`verify_generality.py` 双域 OK；`v32/sheet` 子集全过；core 词表合计仍 332（历史遗留，未新增）。全量仍 2 failed（历史词表账本，非本轮）。
 - 口径提示：`docs/collab/layer-audit.md`、`docs/collab/win-side.md` 里「flows.json 项目配置」是**历史轮次记录**，不是当前用法；当前用法 = PRD 章节库自动抽取，静态 flows.json 仅人工覆盖。
+
+## 二十五、槽B 变更段接入核心流程抽取（2026-11-18）
+- 用户 m01535「要」——授权把变更说明槽（槽B 粘贴/上传的增量文档）里新写的主流程也接进自动抽取，补上「只覆盖基线 PRD」的边界。
+- **改动（core）`core/generator/flow_matrix.py`**：把 `extract()` 里重复的表格解析抽成公共 `_flows(text, module, op_col, expect_col)`，新增 `extract_change(text, op_col, expect_col)`（纯文本逐行扫，markdown 表前一行短标题当模块名，`XX流程：` 标签跳过不当模块，只认「操作/系统响应」表结构，不写死项目词）；`load(project)` 增加读 `data/kb/prd_docs/<项目>.json` 合并 `change_text` + `change_file_text` 抽变更流程；合并优先级 = **人工静态 flows.json > 变更段 > 基线章节**（变更覆盖同模块旧流程，人工再覆盖变更）。
+- 验证：`tests/test_flow_matrix.py` 新增 4 测试（仅变更文本也产出 / change_file_text 同样扫 / 变更覆盖同模块基线 / 静态仍最高），连同 flow/gen/change 子集 **21 passed**；踩坑一次=测试输入把「甲页面新增主流程：」整行当流程标签致模块空，改测试输入为「甲页面\n新增流程：\n表」修正（非改机制）。`verify_generality.py` 双域 OK（电商 6/6、支付 5/5）；冷链无变更段无回归：`load('冷链物流综合平台')`=43 模块/44 流程（与上轮一致）。
+- 提交 `0755863`（flow_matrix.py + test_flow_matrix.py）。词表账本历史 332>331 未新增（结构词不触发）。
