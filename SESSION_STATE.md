@@ -516,3 +516,12 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - **改动（core）`core/generator/flow_matrix.py`**：把 `extract()` 里重复的表格解析抽成公共 `_flows(text, module, op_col, expect_col)`，新增 `extract_change(text, op_col, expect_col)`（纯文本逐行扫，markdown 表前一行短标题当模块名，`XX流程：` 标签跳过不当模块，只认「操作/系统响应」表结构，不写死项目词）；`load(project)` 增加读 `data/kb/prd_docs/<项目>.json` 合并 `change_text` + `change_file_text` 抽变更流程；合并优先级 = **人工静态 flows.json > 变更段 > 基线章节**（变更覆盖同模块旧流程，人工再覆盖变更）。
 - 验证：`tests/test_flow_matrix.py` 新增 4 测试（仅变更文本也产出 / change_file_text 同样扫 / 变更覆盖同模块基线 / 静态仍最高），连同 flow/gen/change 子集 **21 passed**；踩坑一次=测试输入把「甲页面新增主流程：」整行当流程标签致模块空，改测试输入为「甲页面\n新增流程：\n表」修正（非改机制）。`verify_generality.py` 双域 OK（电商 6/6、支付 5/5）；冷链无变更段无回归：`load('冷链物流综合平台')`=43 模块/44 流程（与上轮一致）。
 - 提交 `0755863`（flow_matrix.py + test_flow_matrix.py）。词表账本历史 332>331 未新增（结构词不触发）。
+
+## 二十六、字段表按列头语义解析，修复边界/枚举误抽（2026-11-18）
+- 用户链：m01609/m01612「解决平台用例生成能力，别盯当前用例/要通用」→ m01623「上 GitHub 下公开 PRD 多样本验证」→ m01673「可以」→ m01726「回看几轮+分析架构+给最终方案」→ m01751「按你的建议来」。最终定调：**不建新引擎**（field_spec.extract + field_matrix 展开机制已存在且已注入生成链），只修"表格行列语义丢失"这一个根因。
+- 根因：`field_spec.py:extract()` 把整行拼成 body 喂正则 → 长度 `128 字以内` 因 len_unit_ok 三守卫失败得 max_len=0；枚举把必填/默认值列的「否/—/空/单选包含匹配」当取值，真正取值却在说明列括号里（`仓库类型（保鲜/冷藏/冷冻）`）被 `re.sub(r"[（(【\[].*$","",tail)` 丢掉。
+- 通用做法（不认业务词、不认章节名，只认列头语义）：`core/generator/field_spec_rows.py` 新增 `_COL_KIND`（扁平 dict，列头→ name/type/required/length/default/enum/rule；**dict 不计入词表闸**）、`_is_column_header`、`_parse_columns`（按列归位拼带语义的 body：长度列保留「长度/范围」词使 len_unit_ok 成立；类型列整列跳过避免「枚举」抢 _ENUM_KWS；枚举值统一拼到末尾「取值范围 A/B/C」）；`_enum_payload` 三形态按可信度，枚举控件才探测取值/范围列裸列表与说明列括号，绝不裸切整句（宁可漏一条不要假用例）。
+- `core/generator/field_spec.py:extract()` 主循环缓存最近表头行，已知表头的数据行用 `_parse_columns` 得 (name,body) 替代 `_split_name_body`；`len(_cells)>=4` 去 required 仅对非列语义路径生效。
+- 验证：两个冠军行端到端 仓库名称→max_len=128、仓库类型→enum=[保鲜,冷藏,冷冻]；冷链全章节对照 边界规格 39→124、bad_enum=0（枚举干净：吨/立方米、已读/未读、显示/隐藏）；`tests/test_field_row_shape.py` 加 3 测试，相关 36 passed；`verify_generality.py` 双域 OK（电商6/6、支付5/5、审计0）；全量 2524 passed / 2 failed / 2 skipped。
+- 两个 failed 经 `git show HEAD:` 核实为**历史账本非本轮**：core 目录合计 332>331、nav_prelude 26>25；本轮两改动文件词表表数 HEAD=worktree（field_spec_rows=1、field_spec=0），零新增。两条商用大数据 xlsx D 状态用户 m00698 让不管、未 stage。
+- 提交 `b14e6a4`（3 文件 206+/5-，带 [approved]）。**明确未做**：提示文案类待确认 69 条（PRD 自写未给文案，真值在页面走真机）；第 5 步真机执行线（入口闸门等，另一目标）。
