@@ -525,3 +525,11 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - 验证：两个冠军行端到端 仓库名称→max_len=128、仓库类型→enum=[保鲜,冷藏,冷冻]；冷链全章节对照 边界规格 39→124、bad_enum=0（枚举干净：吨/立方米、已读/未读、显示/隐藏）；`tests/test_field_row_shape.py` 加 3 测试，相关 36 passed；`verify_generality.py` 双域 OK（电商6/6、支付5/5、审计0）；全量 2524 passed / 2 failed / 2 skipped。
 - 两个 failed 经 `git show HEAD:` 核实为**历史账本非本轮**：core 目录合计 332>331、nav_prelude 26>25；本轮两改动文件词表表数 HEAD=worktree（field_spec_rows=1、field_spec=0），零新增。两条商用大数据 xlsx D 状态用户 m00698 让不管、未 stage。
 - 提交 `b14e6a4`（3 文件 206+/5-，带 [approved]）。**明确未做**：提示文案类待确认 69 条（PRD 自写未给文案，真值在页面走真机）；第 5 步真机执行线（入口闸门等，另一目标）。
+
+## 二十七、待确认提示文案：平台通用「采集+回填」闭环（2026-11-18）
+- 用户批评「69 条文案逐条真机修=人工活，换项目又没用」→ 授权把文案真值做成平台环节（采集复用已有机制、回填进生成链、项目数据全在 data/）。勘查定论：采集端（state_probe 只读试探+state_facts 真值库）早已存在，缺两层：①回填匹配太窄（实测 72 条待确认 0 条被现有 fact_fill.apply 补上：53 场景词对不上/11 变体标记/8 取不出字段名）；②采集面不够（弹窗表单因只读纪律没探、整页 diff 噪声大）。
+- **A 回填通用化** `ebcc8f2`：`core/generator/fact_fill.py` apply 重写——变体标记（pending_mark.has_mark）、场景词扩（晚于/跨度→time_reverse、超长/\d+字→overlong…）、对齐三通道（场景↔探针前缀 + 模块名→menu_tree.route_path 页面桥 + 步骤「控件名」↔探针动作）、新增**证据闸 _EVIDENCE**（文案必须像该场景产物：倒序场景必含 晚于|早于，挡住同页「请选择××」被安到跨度用例）；回填成功备注标「文案来源=真机采集·页面|探针」；宁缺毋假不变。词表全走 `_ws()` 单串拆词（core 表数零新增，词表合计闸 332>331 由此**转绿**）。tests/test_fact_fill.py +3。
+- **B 探针定向抓载体文案** `ab77b10`：`state_probe.py` 每轮提交后从校验反馈载体（与断言运行时块同一份 `_ERROR_REGION_SELS` 选择器，经 ASSERT_TYPE_HELPERS 字符串解析，防两端口径漂移）抓 `msgs`；`state_facts.catalog` 透传；`page_texts._rows` 优先用 msgs（旧库无键自动回落 added+noise）。
+- **C 弹窗必填探针** `0fb9639`：`recon_dialog._dialog_required_probe`——侦察点开**新增类**弹窗后，空表单直接点【确定/保存/提交】采必填文案。三道安全闸缺一不点：触发词限新增|新建|添加（**编辑弹窗提交=改真数据**）、弹窗内必须有必填标记（无标记可能真创建记录）、确认按钮词命中；若提交后弹窗关闭（可能造了数据）→ error 如实记「请人工检查」入库。落库探针名 `dialog_required_<页>`，fact_fill empty 场景前缀接上。测试 +4（三闸各一 + 正常路径 + 关闭记账）。
+- 验证：全量 2532 passed / 1 failed（仅历史 nav_prelude 26>25，非本轮）；`verify_generality.py` 双域 OK（电商6/6、支付5/5、审计0）；ci_gate 单测 FAIL=同账本、全量通过率 FAIL=runs/ 无 result.json（UI 自动化暂停中，非代码问题）。
+- **诚实边界**：真实冷链数据实测回填 1/72——机制已对，但冷链真值库是 B/C 上线**之前**采的（无 msgs、无 dialog_required）。**下一步 = 对冷链重跑一轮侦察**（采集器升级后覆盖弹窗），再跑一次生成对照回填率；新文案能不能采到取决于页面必填标记，采不到的仍留待确认。本轮不碰真机（UI 出口暂停、需登录态）。
