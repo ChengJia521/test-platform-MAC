@@ -626,5 +626,15 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - **跑模型验收（放开真机，真实跑通）**：`scripts/run_cases_page.py` 走平台 Web 同款链路（upload→勾21章节→/cases/run→轮询），baseline=`物流车船轨迹可视化查询-需求规格说明书.docx`(172KB) / change=`1022发版优化调整部分.docx`(4.6MB)，job `j1795010642047`，136s 完成 25 条。新稿另存 `data/projects/商用大数据/cases/ui/【商用大数据】-UI测试用例-20261118.xlsx`，**两份原稿 md5 未变（6e6107…/bcf271…，未覆盖）**。**证据链**：模型第1轮自主调用 `nav_entries({})` 拿到入口名 `车辆查询/实时位置/历史轨迹/铁路查询/…`；产出用例写法从基线稿的「车辆查询」控件断言切换为导航动作——新稿含车辆查询 20 条里「进入/点击菜单『车辆查询』页面」导航式 18 条、「『车辆查询』+列表/输入框控件名词」断言 **0 条**；新稿 case_baseline 未命中 **1/25（4.0%，仅页面构件名『历史轨迹结果列表』）**，verify `miss=1、path=0、dynamic=0、hit=18`——导航名类假 miss 归零。
 - **诚实边界**：根治只治「导航名当控件名」一类；商用 menu_tree 仅 3 顶级菜单 + 少量 tab，事实源贫瘠，采不到的名字仍走"照原文写 / 待确认"；PRD 字段名与实测对不上的部分仍按 §37 定性为「待人工裁决的差异提示」，非本层能治。换项目不再犯由 cross_project 单测 + 商用真跑双证。
 - **本轮未做（下轮）**：#1 `nav_prelude.py 26>25` 历史错账（清词降账本或纠正到 26）；#4 ci_gate 项目/站点错配（config project=商用大数据 但 env base_url 是冷链地址，需先定跑哪个项目 + 补 runs/base_url）。
-- **给新会话的第一句话**（最新，可直接复制）：`读 test-platform/SESSION_STATE.md §三十八，继续开发。生成侧根治已落地并跑模型验证（commit 367baaa）：写「」控件断言前先用 nav_entries 辨名字类型，导航名写成进入页面动作；商用大数据真跑新稿导航名假 miss 归零、原稿未覆盖。§34 路径、§35/§36 动态占位、§37 真缺证据定性、§38 生成侧根治均已闭环提交，别重做。下一步可选：#1 nav_prelude 26>25 历史错账、#4 ci_gate 项目/站点错配。验收=换项目不再犯。`
+- **给新会话的第一句话**（§38 时的历史版本，已被 §39 取代）：`读 test-platform/SESSION_STATE.md §三十八，继续开发。生成侧根治已落地并跑模型验证（commit 367baaa）：写「」控件断言前先用 nav_entries 辨名字类型，导航名写成进入页面动作；商用大数据真跑新稿导航名假 miss 归零、原稿未覆盖。§34 路径、§35/§36 动态占位、§37 真缺证据定性、§38 生成侧根治均已闭环提交，别重做。下一步可选：#1 nav_prelude 26>25 历史错账、#4 ci_gate 项目/站点错配。验收=换项目不再犯。`
+
+## 三十九、清掉 #1 nav_prelude 26>25 历史错账（2026-11-18，已提交，零真机）
+- **触发与授权**：m00001 让读 §38 继续开发，给出两个候选 #1/#4；m00039 用户选「先做 #1（推荐）」。目标守恒（用户原话口径）：验收=换项目不再犯。
+- **根因（git 坐实，非猜）**：`core/ui/nav_prelude.py` 业务词命中 26 超账本 25（`test_no_file_exceeds_its_baseline` 报 `{'core/ui/nav_prelude.py': '26 > 25'}`，全量唯一失败）。逐提交比对：2b18257 命中 25 → 81ba87f 命中 26——该提交加注释举例写了真实业务词「车辆管理」（"车辆"第 2 次命中，见 nav_prelude.py:186），没同步账本。26 命中构成：轨迹17/实时位置5/车辆2/车牌号1/停留点1。
+- **修复（1 文件 1 行）**：`core/ui/nav_prelude.py:186` 注释「菜单项（如「车辆管理」）」改「普通菜单项」——命中 26→25，账本不动（只许减不许增）。符合 generic-code-guard「注释举例用抽象描述、别用真实业务词」；纯删字、零行为变化。选清词而非改账本到 26：后者等于认账新增业务词、违背账本纪律。
+- **验证（本轮实跑，证据）**：命中数 25=账本；`pytest tests/test_generic_business_words.py -q -p no:randomly` 6 passed；`pytest tests/test_ui_login_nav_prelude.py -q -p no:randomly` 17 passed；全量 `.venv/bin/python -m pytest tests/ -q -p no:randomly` **2552 passed / 2 skipped / 0 failed**（历史 2551 passed + 1 failed → 成功那条唯一失败归零）。
+- **踩坑（一次定位即解）**：全量首次用系统 `python3` 跑，缺 openpyxl/langchain_core 报 73 collection errors——非改动回归，环境用错；仓库有 `.venv`，历史全量都是 `.venv/bin/python` 跑的，换回即绿。以后 Mac 全量一律 `.venv/bin/python`。
+- **提交**：`0ded5d8`（1 file changed，1+/1-）。commit hook 因"只改 core 无 tests 改动"要求 `[approved]`，理由：纯注释删业务词、无逻辑变更无需新测试，已跑闸 + 直接测试验证。
+- **Open objectives**：#4 ci_gate 项目/站点错配仍未做（config/ci_gate.json project=商用大数据、base_url 留空走项目 env_profile= http://172.16.41.212:8086/；§38 记的是冷链地址，状态需现场核）——用户本轮只授权先做 #1，#4 是否继续下轮先确认；涉及先定跑哪个项目、补 runs/base_url，可能真机。
+- **给新会话的第一句话**（最新，可直接复制）：`读 test-platform/SESSION_STATE.md §三十九，继续开发。#1 nav_prelude 26>25 历史错账已清（commit 0ded5d8）：删注释里的「车辆管理」业务词，命中 26→25、账本不动，全量 2552 passed/0 failed；§34/§35/§36/§37/§38 均已闭环，别重做。唯一剩下 #4 ci_gate 项目/站点错配（config project=商用大数据 但 env base_url 指向另一站点；需先定跑哪个项目 + 补 runs/base_url，可能真机）——先与用户确认是否做、跑哪个项目，再动手；验收=换项目不再犯。`
 
