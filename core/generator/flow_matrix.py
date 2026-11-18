@@ -8,9 +8,13 @@ V3.2 的生成顺序是 **核心流程优先，再补详细功能点**：一条�
 平台此前的补全层全是**字段级**（字段矩阵/特例/维度追问），一条端到端主流程都
 没有——一份需求的主路径断在第 3 步，用例表再厚也发现不了。这一层就是补它。
 
-流程本身是**项目知识**（哪个菜单、点什么按钮、用哪条测试数据），不是通用语言
-模式，所以放在 `data/projects/<项目>/config/flows.json`，与测试数据池、环境账号同级。
-本模块只做「读配置 → 按项目已有的模块名归位 → 套 10 列模板」，不含任何业务词。
+流程来源是项目 PRD 章节库的「主流程」表，**每次生成时自动抽取**：需求改了下次
+生成自动跟上，不靠人记得跑脚本、也不会留一份过期的快照配置。人工可在
+`data/projects/<项目>/config/flows.json` 里覆盖同名模块、或增补自动抽不到的流程
+（静态配置只是人工覆盖层，不是主数据源）。
+
+本模块只放机制：章节表 → 流程 → 按项目已有模块名归位 → 套 10 列模板。
+列名是 V3.2 主流程表的结构词，可由参数覆盖；模块名/业务词一律来自项目章节正文。
 """
 
 from __future__ import annotations
@@ -18,25 +22,130 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 
-__all__ = ["load", "supplement", "summary"]
+__all__ = ["extract", "load", "supplement", "summary"]
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _CFG = os.path.join("config", "flows.json")
+_CHAPTERS = os.path.join("data", "kb", "prd_baseline_chapters")
+OP_HEADER = "操作"
+EXPECT_HEADER = "系统响应"
+_FLOW_TITLE = "主流程"
+_CODE = re.compile(r"^[A-Za-z]{2,}[-_][A-Za-z0-9]+[-_]\d+\s+")
+_LABEL = re.compile(r"流程[：:]?$")
+
+
+def _rows(text: str) -> list[list[str]]:
+    out = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s.startswith("|"):
+            continue
+        cells = [c.strip() for c in s.strip("|").split("|")]
+        if all(set(c) <= set("-: ") for c in cells):
+            continue
+        out.append(cells)
+    return out
+
+
+def _module_of(chapter: dict) -> str:
+    path = str(chapter.get("path") or "")
+    last = path.split(">")[-1].strip() if path else ""
+    if not last:
+        last = str(chapter.get("number") or "")
+    return _CODE.sub("", last).strip() or last
+
+
+def _labels(text: str) -> list[str]:
+    out = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith(("|", "【")) or len(s) > 30:
+            continue
+        if _LABEL.search(s):
+            out.append(s)
+    return out
+
+
+def extract(chapters: dict, op_col: str = OP_HEADER,
+            expect_col: str = EXPECT_HEADER) -> dict:
+    """章节库 → {"modules": [{match, module, flows:[{title,steps}]}]}。
+
+    无「主流程」表、列名对不上的章节跳过；只认平台表结构，不认任何项目名。
+    """
+    modules = []
+    for number, ch in (chapters or {}).items():
+        if not isinstance(ch, dict) or _FLOW_TITLE not in str(ch.get("title") or ""):
+            continue
+        text = str(ch.get("text") or "")
+        tables, block = [], []
+        for line in text.splitlines() + [""]:
+            if line.strip().startswith("|"):
+                block.append(line)
+            elif block:
+                tables.append("\n".join(block))
+                block = []
+        module = _module_of(ch)
+        match = [str(number).rsplit(".", 1)[0], module]
+        labels = _labels(text)
+        flows = []
+        for idx, table in enumerate(tables):
+            rows = _rows(table)
+            if len(rows) < 2:
+                continue
+            hdr = rows[0]
+
+            def col_idx(col: str):
+                # 精确列名优先：否则「操作」会先命中「操作者」列。
+                if col in hdr:
+                    return hdr.index(col)
+                return next((i for i, h in enumerate(hdr) if col in h), None)
+
+            i_op, i_ex = col_idx(op_col), col_idx(expect_col)
+            if i_op is None or i_ex is None:
+                continue
+            steps = [{"do": r[i_op], "expect": r[i_ex]} for r in rows[1:]
+                     if len(r) > max(i_op, i_ex) and r[i_op] and r[i_ex]]
+            if not steps:
+                continue
+            label = labels[idx].rstrip("：:") if idx < len(labels) else ""
+            title = f"【正向】{module}-{label}" if label else f"【正向】{module}主流程"
+            flows.append({"title": title[:60], "priority": "P0", "steps": steps})
+        if flows:
+            modules.append({"match": match, "module": module, "flows": flows})
+    return {"modules": modules}
 
 
 def load(project: str) -> dict:
-    """读项目流程配置；没有就返回空（没配流程的项目不多造一条）。"""
+    """自动抽章节库的主流程，静态 flows.json 同名覆盖/增补；两者都无则空。"""
     if not project:
         return {}
-    path = os.path.join(_ROOT, "data", "projects", project, _CFG)
-    if not os.path.exists(path):
-        return {}
-    try:
-        with io.open(path, encoding="utf-8") as f:
-            return json.load(f) or {}
-    except (ValueError, OSError):
-        return {}
+    from core.generator import field_matrix as _fm
+
+    auto = []
+    chapters_path = os.path.join(_ROOT, _CHAPTERS, project + ".json")
+    if os.path.exists(chapters_path):
+        try:
+            with io.open(chapters_path, encoding="utf-8") as f:
+                auto = extract(json.load(f) or {}).get("modules") or []
+        except (ValueError, OSError):
+            auto = []
+    manual = []
+    cfg_path = os.path.join(_ROOT, "data", "projects", project, _CFG)
+    if os.path.exists(cfg_path):
+        try:
+            with io.open(cfg_path, encoding="utf-8") as f:
+                manual = (json.load(f) or {}).get("modules") or []
+        except (ValueError, OSError):
+            manual = []
+
+    def key(m: dict) -> str:
+        return _fm._core(str(m.get("module") or (m.get("match") or [""])[-1] or ""))
+
+    manual_keys = {key(m) for m in manual}
+    merged = list(manual) + [m for m in auto if key(m) not in manual_keys]
+    return {"modules": merged} if merged else {}
 
 
 def _case(flow: dict, module: str, menu: str) -> dict | None:
@@ -105,7 +214,7 @@ def supplement(project: str, cases: list[dict]) -> tuple[list[dict], dict]:
 
 def summary(stat: dict) -> str:
     if not stat or not stat.get("flows"):
-        return "核心流程：本项目未配置 flows.json，未产出流程用例"
+        return "核心流程：未从 PRD 抽到主流程，未产出流程用例"
     return (f"核心流程：{stat['flows']} 条流程，产出 {stat['added']} 条用例"
             f"（{('、'.join(stat['modules']))[:120]}）"
             + (f"；{stat['skipped']} 条因步骤与预期数不等被丢弃"

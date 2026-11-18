@@ -33,11 +33,58 @@ def _cfg(steps: list[dict]) -> dict:
                                     "steps": steps}]}]}
 
 
+def _chapters(tmp_path, project, table):
+    """在临时目录造项目章节库（含一张主流程表），无静态 flows.json。"""
+    d = tmp_path / "data" / "kb" / "prd_baseline_chapters"
+    d.mkdir(parents=True, exist_ok=True)
+    ch = {"9.5.3": {"number": "9.5.3", "title": "（3）主流程",
+                    "path": "需求 > FR-X-001 甲页面",
+                    "text": "主数据维护流程：\n" + table}}
+    (d / f"{project}.json").write_text(json.dumps(ch, ensure_ascii=False),
+                                       encoding="utf-8")
+
+
+_TABLE = ("| 步骤 | 操作者 | 操作 | 系统响应 |\n|---|---|---|---|\n"
+          "| 1 | 运营 | 进入甲页面 | 加载列表 |\n"
+          "| 2 | 运营 | 点击新增 | 打开弹窗 |")
+
+
 def test_no_config_means_no_flow(tmp_path, monkeypatch):
-    """项目没配流程就一条都不产——没有配置就没有业务路径可推。"""
+    """项目既没配流程、也没有章节库就一条都不产——没有来源就没有业务路径可推。"""
     monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
     rows, stat = fx.supplement("P_none", BASE)
     assert rows == [] and stat["flows"] == 0
+
+
+def test_chapters_alone_produce_flow(tmp_path, monkeypatch):
+    """核心机制：无静态 flows.json，章节库有主流程表也要自动产出（一类问题）。"""
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    _chapters(tmp_path, "P1", _TABLE)
+    rows, stat = fx.supplement("P1", BASE)
+    assert stat["added"] == 1 and stat["flows"] == 1
+    assert rows[0]["模块"] == "甲页面"
+    assert rows[0]["测试步骤"].count("\n") == 1
+
+
+def test_prd_update_is_picked_up_next_generation(tmp_path, monkeypatch):
+    """需求改了下次生成自动跟上——不靠人记得重跑导出脚本。"""
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    _chapters(tmp_path, "P1", _TABLE)
+    fx.supplement("P1", BASE)
+    updated = _TABLE + "\n| 3 | 运营 | 点击保存 | 提示成功 |"
+    _chapters(tmp_path, "P1", updated)
+    rows, _stat = fx.supplement("P1", BASE)
+    assert rows[0]["测试步骤"].count("\n") == 2
+
+
+def test_manual_flow_overrides_auto_same_module(tmp_path, monkeypatch):
+    """静态 flows.json 是人工覆盖层：同名模块只出人工那一条，不重复。"""
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    _chapters(tmp_path, "P1", _TABLE)
+    name = _project(tmp_path, _cfg([{"do": "手工步骤", "expect": "手工预期"}]))
+    rows, stat = fx.supplement(name, BASE)
+    assert stat["added"] == 1
+    assert "手工步骤" in rows[0]["测试步骤"]
 
 
 def test_flow_becomes_one_case_with_matched_module(tmp_path, monkeypatch):
