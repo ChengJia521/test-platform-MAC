@@ -146,6 +146,53 @@ def test_unmatched_chapter_falls_back_to_its_own_name(tmp_path, monkeypatch):
     assert rows[0]["模块"] == "乙页面"
 
 
+def _prd_docs(tmp_path, project, docs):
+    d = tmp_path / "data" / "kb" / "prd_docs"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{project}.json").write_text(json.dumps(docs, ensure_ascii=False),
+                                       encoding="utf-8")
+
+
+def test_change_text_alone_produces_flow(tmp_path, monkeypatch):
+    """槽B 粘贴文本里的主流程表（无章节库）也能抽出用例——变更段不再是盲区。"""
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    change = "甲页面\n新增流程：\n" + _TABLE
+    _prd_docs(tmp_path, "P1", {"change_text": change})
+    rows, stat = fx.supplement("P1", BASE)
+    assert stat["added"] == 1 and stat["flows"] == 1
+    assert "甲页面" in rows[0]["模块"]
+    assert rows[0]["测试步骤"].count("\n") == 1
+
+
+def test_change_file_text_is_also_scanned(tmp_path, monkeypatch):
+    """上传 docx 存的 change_file_text 同样要能抽（合并两个变更键）。"""
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    _prd_docs(tmp_path, "P1", {"change_file_text": "甲页面：\n" + _TABLE})
+    rows, _stat = fx.supplement("P1", BASE)
+    assert rows and "进入甲页面" in rows[0]["测试步骤"]
+
+
+def test_change_overrides_baseline_same_module(tmp_path, monkeypatch):
+    """变更段与基线同模块时只出变更那一条：需求改了不能再按老流程测。"""
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    baseline = _TABLE + "\n| 3 | 运营 | 旧步骤 | 旧响应 |"
+    _chapters(tmp_path, "P1", baseline)
+    _prd_docs(tmp_path, "P1", {"change_text": "甲页面：\n" + _TABLE})
+    rows, stat = fx.supplement("P1", BASE)
+    assert stat["added"] == 1 and stat["flows"] == 1
+    assert "旧步骤" not in rows[0]["测试步骤"]
+
+
+def test_manual_config_still_overrides_change(tmp_path, monkeypatch):
+    """人工静态 flows.json 优先级最高：同名模块只出人工那一条。"""
+    monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
+    _prd_docs(tmp_path, "P1", {"change_text": "甲页面：\n" + _TABLE})
+    name = _project(tmp_path, _cfg([{"do": "手工步骤", "expect": "手工预期"}]))
+    rows, stat = fx.supplement(name, BASE)
+    assert stat["added"] == 1
+    assert "手工步骤" in rows[0]["测试步骤"]
+
+
 def test_real_project_config_is_wellformed():
     """本项目的 flows.json：每条流程步骤与预期都齐全（配置坏了要当场发现）。"""
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

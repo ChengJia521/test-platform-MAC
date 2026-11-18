@@ -24,7 +24,7 @@ import json
 import os
 import re
 
-__all__ = ["extract", "load", "supplement", "summary"]
+__all__ = ["extract", "extract_change", "load", "supplement", "summary"]
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _CFG = os.path.join("config", "flows.json")
@@ -68,6 +68,43 @@ def _labels(text: str) -> list[str]:
     return out
 
 
+def _flows(text: str, module: str, op_col: str = OP_HEADER,
+           expect_col: str = EXPECT_HEADER) -> list[dict]:
+    """一段正文里的全部主流程表 → flows；列名由参数给，不认任何项目词。"""
+    tables, block = [], []
+    for line in text.splitlines() + [""]:
+        if line.strip().startswith("|"):
+            block.append(line)
+        elif block:
+            tables.append("\n".join(block))
+            block = []
+    labels = _labels(text)
+    flows = []
+    for idx, table in enumerate(tables):
+        rows = _rows(table)
+        if len(rows) < 2:
+            continue
+        hdr = rows[0]
+
+        def col_idx(col: str):
+            # 精确列名优先：否则「操作」会先命中「操作者」列。
+            if col in hdr:
+                return hdr.index(col)
+            return next((i for i, h in enumerate(hdr) if col in h), None)
+
+        i_op, i_ex = col_idx(op_col), col_idx(expect_col)
+        if i_op is None or i_ex is None:
+            continue
+        steps = [{"do": r[i_op], "expect": r[i_ex]} for r in rows[1:]
+                 if len(r) > max(i_op, i_ex) and r[i_op] and r[i_ex]]
+        if not steps:
+            continue
+        label = labels[idx].rstrip("：:") if idx < len(labels) else ""
+        title = f"【正向】{module}-{label}" if label else f"【正向】{module}主流程"
+        flows.append({"title": title[:60], "priority": "P0", "steps": steps})
+    return flows
+
+
 def extract(chapters: dict, op_col: str = OP_HEADER,
             expect_col: str = EXPECT_HEADER) -> dict:
     """章节库 → {"modules": [{match, module, flows:[{title,steps}]}]}。
@@ -78,42 +115,40 @@ def extract(chapters: dict, op_col: str = OP_HEADER,
     for number, ch in (chapters or {}).items():
         if not isinstance(ch, dict) or _FLOW_TITLE not in str(ch.get("title") or ""):
             continue
-        text = str(ch.get("text") or "")
-        tables, block = [], []
-        for line in text.splitlines() + [""]:
-            if line.strip().startswith("|"):
-                block.append(line)
-            elif block:
-                tables.append("\n".join(block))
-                block = []
         module = _module_of(ch)
-        match = [str(number).rsplit(".", 1)[0], module]
-        labels = _labels(text)
-        flows = []
-        for idx, table in enumerate(tables):
-            rows = _rows(table)
-            if len(rows) < 2:
-                continue
-            hdr = rows[0]
-
-            def col_idx(col: str):
-                # 精确列名优先：否则「操作」会先命中「操作者」列。
-                if col in hdr:
-                    return hdr.index(col)
-                return next((i for i, h in enumerate(hdr) if col in h), None)
-
-            i_op, i_ex = col_idx(op_col), col_idx(expect_col)
-            if i_op is None or i_ex is None:
-                continue
-            steps = [{"do": r[i_op], "expect": r[i_ex]} for r in rows[1:]
-                     if len(r) > max(i_op, i_ex) and r[i_op] and r[i_ex]]
-            if not steps:
-                continue
-            label = labels[idx].rstrip("：:") if idx < len(labels) else ""
-            title = f"【正向】{module}-{label}" if label else f"【正向】{module}主流程"
-            flows.append({"title": title[:60], "priority": "P0", "steps": steps})
+        flows = _flows(str(ch.get("text") or ""), module, op_col, expect_col)
         if flows:
-            modules.append({"match": match, "module": module, "flows": flows})
+            modules.append({"match": [str(number).rsplit(".", 1)[0], module],
+                            "module": module, "flows": flows})
+    return {"modules": modules}
+
+
+def extract_change(text: str, op_col: str = OP_HEADER,
+                   expect_col: str = EXPECT_HEADER) -> dict:
+    """变更段正文 → 同形状；表格前一行短标题当模块名，不依赖章节标题/编号。
+
+    槽B 的粘贴文本与上传 docx 正文都存成这种带 markdown 表的纯文本；这里只认
+    「操作/系统响应」两张表结构，抽不到就空，绝不猜模块、不造业务词。
+    """
+    if not text or not isinstance(text, str):
+        return {"modules": []}
+    modules, block, last_text = [], [], ""
+    for line in text.splitlines() + [""]:
+        s = line.strip()
+        if s.startswith("|"):
+            if not block:
+                module = _CODE.sub("", last_text).strip(" ：:") or last_text.strip()
+            block.append(line)
+        else:
+            if block:
+                flows = _flows("\n".join(block), module, op_col, expect_col) if module else []
+                if flows:
+                    modules.append({"match": [module], "module": module,
+                                    "flows": flows})
+                block = []
+            # 「主数据维护流程：」这类标签是流程名不是模块名，跳过它往上找模块标题。
+            if s and len(s) <= 30 and not _LABEL.search(s):
+                last_text = s
     return {"modules": modules}
 
 
@@ -131,6 +166,18 @@ def load(project: str) -> dict:
                 auto = extract(json.load(f) or {}).get("modules") or []
         except (ValueError, OSError):
             auto = []
+    # 变更段（槽B 粘贴文本 / 上传 docx 正文）也要抽，同名覆盖基线流程。
+    changed = []
+    docs_path = os.path.join(_ROOT, "data", "kb", "prd_docs", project + ".json")
+    if os.path.exists(docs_path):
+        try:
+            with io.open(docs_path, encoding="utf-8") as f:
+                docs = json.load(f) or {}
+            text = "\n\n".join(str(docs.get(k) or "") for k in
+                               ("change_text", "change_file_text"))
+            changed = extract_change(text).get("modules") or []
+        except (ValueError, OSError):
+            changed = []
     manual = []
     cfg_path = os.path.join(_ROOT, "data", "projects", project, _CFG)
     if os.path.exists(cfg_path):
@@ -144,7 +191,15 @@ def load(project: str) -> dict:
         return _fm._core(str(m.get("module") or (m.get("match") or [""])[-1] or ""))
 
     manual_keys = {key(m) for m in manual}
-    merged = list(manual) + [m for m in auto if key(m) not in manual_keys]
+    # 优先级：人工静态 > 变更段 > 基线章节（变更覆盖同模块基线，人工再覆盖变更）。
+    merged = list(manual)
+    taken = set(manual_keys)
+    for source in (changed, auto):
+        for m in source:
+            k = key(m)
+            if k not in taken:
+                merged.append(m)
+                taken.add(k)
     return {"modules": merged} if merged else {}
 
 
