@@ -74,3 +74,53 @@ def test_feature_matrix_row_is_not_a_field():
     assert _names("| 车牌号 | 输入框 | √ | 陕A12345 |") == ["车牌号"]
     # 两列的「| 字段 | 说明 |」不是清单表，交给原判据。
     assert _names("| 备注 | 必填，长度 5~20 |") == ["备注"]
+
+
+# ---------------------------------------------------------------------------
+# 列语义解析：表头之后的数据行按「列头 → 语义」归位，而不是整行拼成一串喂正则。
+# 两类真实病灶（冷链 FR-RES-004 字段与业务规则表，2026-11-18 实测）：
+#   ① 长度列「128 字以内」整行拼串后没有「长度/字数」语义词 → 抽不出 max_len；
+#   ② 必填/默认值列的「否 / — / 空」被当枚举值，说明列括号里的真取值反被丢弃。
+_HEADER = "| 字段名 | 类型 | 必填 | 长度/范围 | 默认值 | 校验规则 | 说明 |"
+
+
+def test_column_length_is_parsed_by_semantic_header():
+    """长度列的值即使写成「128 字以内」（无 ≤、无「长度」字样）也能抽到。"""
+    text = "\n".join([
+        _HEADER,
+        "|---|---|---|---|---|---|---|",
+        "| 仓库名称 | 文本 | 否 | 128 字以内 | 空 | 模糊匹配 | 仓库名称 |",
+    ])
+    specs = field_spec.extract(text)
+    assert len(specs) == 1, specs
+    assert specs[0]["name"] == "仓库名称"
+    assert specs[0]["max_len"] == 128
+    assert "max_len" in specs[0]["cats"]
+
+
+def test_column_enum_is_parsed_from_description_not_required_garbage():
+    """枚举值从说明列括号里取；必填/默认值的「否/—/空」不能混进来。"""
+    text = "\n".join([
+        _HEADER,
+        "|---|---|---|---|---|---|---|",
+        "| 仓库类型 | 枚举 | 否 | — | 空 | 单选包含匹配（多选值合并存储）"
+        " | 仓库类型（保鲜/冷藏/冷冻） |",
+    ])
+    specs = field_spec.extract(text)
+    assert len(specs) == 1, specs
+    assert specs[0]["name"] == "仓库类型"
+    assert specs[0]["enum"] == ["保鲜", "冷藏", "冷冻"]
+    assert "enum" in specs[0]["cats"]
+
+
+def test_column_required_is_still_honored():
+    """列语义路径里，必填列写「是」仍要产出 required 类目。"""
+    text = "\n".join([
+        _HEADER,
+        "|---|---|---|---|---|---|---|",
+        "| 仓库编码 | 文本 | 是 | ≤32 字符 | 空 | 精确匹配 | 仓库编码 |",
+    ])
+    specs = field_spec.extract(text)
+    assert len(specs) == 1, specs
+    assert "required" in specs[0]["cats"]
+    assert specs[0]["max_len"] == 32

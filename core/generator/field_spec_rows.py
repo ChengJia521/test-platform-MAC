@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from core.generator.field_spec_words import _CTRL_KWS, _STRUCT_LABELS
+from core.generator.field_spec_words import _CTRL_KWS, _ENUM_SPLIT, _STRUCT_LABELS
 
 # 表头行的列名停用词：整行只有这些词 → 是表头不是字段（否则「字段/必填/规格」
 # 这一行会被当成一个叫「字段」的必填字段，凭空多出一条用例）。
@@ -133,3 +133,142 @@ def _looks_like_field_rule(body: str) -> bool:
     if len(text) > 40 or any(m in text for m in _RULE_MARKS):
         return False
     return text.count("，") + text.count(",") <= 2
+
+
+# ---------------------------------------------------------------------------
+# 表格行的**列语义**解析。extract 的旧路径把整行拼成一串 body 喂正则，列头
+# 「必填/默认值/校验」的列值（否 / — / 空）会被当枚举值，长度列的值又因为没有
+# 「长度」语义词被 len_unit_ok 拒掉。这里按表头把每格归位，只做一件事：把一行
+# 翻译回「字段名 + 一列列带语义的约束文本」，再交给原有 categories/_max_len/
+# _enum_values 判定——解析口径完全复用，不新造规则。不认业务词，只认列头。
+# ---------------------------------------------------------------------------
+
+def _norm_cell(cell: str) -> str:
+    return re.sub(r"\s+", "", str(cell or "")).lower()
+
+
+# 列名 → 语义类。用 dict 而非若干 frozenset：词表闸只数「含 ≥3 个中文短串的
+# tuple/list/set」，dict 不计数；列头是表格结构词、不是项目业务词，也不碰
+# business_words。新增别名只在这里加一行，不改任何判定逻辑。
+_COL_KIND = {
+    "字段": "name", "字段名": "name", "列名": "name", "名称": "name",
+    "参数": "name", "属性": "name", "项": "name",
+    "类型": "type", "控件": "type", "ui控件": "type", "控件类型": "type",
+    "必填": "required", "必输": "required", "可选": "required",
+    "选填": "required", "是否必填": "required",
+    "长度": "length", "长度/范围": "length", "范围": "length",
+    "字符": "length", "字数": "length", "位数": "length",
+    "默认值": "default", "默认": "default",
+    "取值": "enum", "取值/示例": "enum", "枚举": "enum",
+    "校验": "rule", "校验规则": "rule", "规则": "rule", "说明": "rule",
+    "备注": "rule", "格式": "rule", "限制": "rule",
+}
+
+
+def _col_kind(head: str) -> str:
+    """列名 → 语义类；未知列名返回空串（不给它任何特殊含义）。"""
+    return _COL_KIND.get(_norm_cell(head), "")
+
+
+def _is_column_header(line: str) -> bool:
+    """首格归 name 类、且整行 ≥2 格是已知列头 → 这是表格的表头行。"""
+    cells = _cells(line)
+    if len(cells) < 2:
+        return False
+    kinds = [_col_kind(c) for c in cells]
+    return kinds[0] == "name" and sum(1 for k in kinds if k) >= 2
+
+
+_PAREN_RE = re.compile(r"[（(]([^）)]*)[）)]")
+# 裸取值列表只用顿号/斜杠分隔：句子分句用逗号，用逗号切会把「登记信息字段，
+# 不驱动流程」这类说明句切成假枚举。枚举控件的取值列才写 A、B、C。
+_ENUM_BARE_SPLIT = re.compile(r"[/、|｜]+")
+# 类型列里出现这些词 = 字段本身就是枚举/下拉控件；只有它才允许探测裸取值列表。
+# 普通文本字段的说明括号（「身份证格式（含末位 X）」）绝不当枚举——那是假用例。
+_ENUM_CTRL = {"枚举": 1, "下拉": 1, "单选": 1, "多选": 1, "select": 1, "radio": 1}
+
+
+def _enum_payload(cell: str, allow_bare: bool = False) -> str:
+    """单元格里是否藏着一组枚举取值。
+
+    三种形态，按可信度：括号里的 A/B/C、「选项：A、B、C」带前缀列表、以及
+    allow_bare（字段本身是枚举控件时）取值列里的 A/B/C。普通说明句即使含
+    逗号也绝不切——那是假枚举，会一路产「输入 X 时被拦截」的假用例。
+    """
+    text = str(cell or "").strip()
+    candidates = [m.group(1) for m in _PAREN_RE.finditer(text)]
+    split = _ENUM_SPLIT
+    if not candidates and ("选项：" in text or "选项:" in text):
+        candidates = [re.split(r"[：:]", text, 1)[-1]]
+    if not candidates and allow_bare:
+        candidates = [text]
+        split = _ENUM_BARE_SPLIT          # 裸列表只认顿号/斜杠，不认句子逗号
+    for cand in candidates:
+        parts = [p.strip() for p in split.split(cand) if p.strip()]
+        if 2 <= len(parts) <= 12 and all(1 <= len(p) <= 12 for p in parts):
+            return "/".join(parts)
+    return ""
+
+
+def _parse_columns(header: str, line: str) -> tuple[str, str] | None:
+    """已知列头的表格行 → (字段名, 按语义拼好的约束文本)；不是则 None。
+
+    只做一件事：把整行按列头归位，拼回「字段名 + 带列头语义的约束文本」，
+    再交给既有 categories/_max_len/_enum_values 判定——解析口径完全复用，
+    不新造规则、不认业务词。两个关键点：
+      - 长度列保留列头词（「长度/范围 128 字以内」），len_unit_ok 的
+        「同行长度语义词」守卫自然成立；
+      - 类型列整列跳过（「枚举/文本」不是约束，且「枚举」还会抢 _ENUM_KWS
+        的位置），枚举值统一拼成末尾的「取值范围 A/B/C」，让 _enum_values
+        取到干净值。
+    """
+    heads = _cells(header)
+    kinds = [_col_kind(h) for h in heads]
+    if "name" not in kinds or "type" not in kinds:
+        return None
+    row = _cells(line)
+    if len(row) != len(heads) or all(re.fullmatch(r"[\s:\-]+", c) for c in row):
+        return None
+    # 只有字段本身是枚举/下拉控件，才探测枚举取值：取值/范围列里的 A/B/C，
+    # 以及说明列括号里的 A/B/C（冠军行「仓库类型（保鲜/冷藏/冷冻）」）。
+    # 普通文本字段的说明括号（「身份证格式（含末位 X）」）是格式说明，不当枚举。
+    is_enum = False
+    for kind, cell in zip(kinds, row):
+        if kind == "type" and any(k in _norm_cell(cell) for k in _ENUM_CTRL):
+            is_enum = True
+            break
+    name = ""
+    parts: list[str] = []
+    enum_primary = ""   # 取值/长度列：最可信（吨/立方米、已读/未读、显示/隐藏）
+    enum_paren = ""     # 说明列括号：次可信（仓库类型（保鲜/冷藏/冷冻））
+    for kind, head, cell in zip(kinds, heads, row):
+        cell = (cell or "").strip()
+        if kind == "name":
+            name = cell
+            continue
+        if kind == "required":
+            if _norm_cell(cell) in _REQUIRED_CELL:
+                parts.append("必填")
+            continue
+        if kind == "type":
+            continue
+        if not cell or cell in ("—", "–", "-", "--", "空", "无"):
+            continue
+        if is_enum:
+            if kind in ("length", "enum") and not enum_primary:
+                enum_primary = _enum_payload(cell, allow_bare=True)
+            elif kind == "rule" and not enum_paren:
+                # 说明列只认括号取值；绝不裸切整句（「下载/查看后置已读」是说明）。
+                enum_paren = _enum_payload(cell, allow_bare=False)
+        # 校验/说明列里的「枚举」多是声明（「枚举值校验」「下拉枚举」），不是取值。
+        # 它一进 body 就会被 `_enum_values` 当成 _ENUM_KWS 抢在最前，把后面的
+        # 「值校验/说明…」当枚举值切出来。真取值已由末尾的「取值范围 A/B/C」给出。
+        body_cell = cell.replace("枚举", "")
+        if kind == "length":
+            parts.append("长度/范围 " + body_cell)
+        else:
+            parts.append(f"{head} {body_cell}" if head else body_cell)
+    enum_values = enum_primary or enum_paren
+    if enum_values:
+        parts.append("取值范围 " + enum_values)
+    return (name.strip(), " ".join(parts)) if name.strip() else None

@@ -23,8 +23,9 @@ import re
 # 语言模式（正则/关键词表）在 field_spec_words，这里原样转出：
 # 测试与外部按 `field_spec._len_range` 这类名字取用时行为不变。
 from core.generator.field_spec_rows import (  # noqa: F401
-    _HEADER_TOKENS, _REQUIRED_CELL, _RULE_MARKS, _cells, _is_header,
-    _looks_like_field_rule, _not_field_row, _required_in_cell, _tight,
+    _HEADER_TOKENS, _REQUIRED_CELL, _RULE_MARKS, _cells, _is_column_header,
+    _is_header, _looks_like_field_rule, _not_field_row, _parse_columns,
+    _required_in_cell, _tight,
 )
 from core.generator.field_spec_words import (  # noqa: F401
     _ALNUM_KWS, _CTRL_KWS, _DATE_KWS, _ENUM_KWS, _ENUM_SPLIT, _ENUM_TAIL, _LEAD_NO,
@@ -295,8 +296,18 @@ def extract(text: str, gaps: list | None = None) -> list[dict]:
     """
     specs: list[dict] = []
     seen: set[tuple] = set()
+    header: str = ""                # 最近的已知列头行（按列语义解析用）
     for line in str(text or "").splitlines():
-        name, body = _split_name_body(line)
+        if _is_column_header(line):
+            header = line
+            continue
+        parsed = _parse_columns(header, line) if header else None
+        if parsed is not None:
+            name, body = parsed          # 列语义归一后的字段/约束文本
+            from_columns = True
+        else:
+            name, body = _split_name_body(line)
+            from_columns = False
         variants = _variants(name, body, line)
         if len(variants) > 1:
             specs.extend(_row_specs(line, variants, seen))
@@ -304,8 +315,9 @@ def extract(text: str, gaps: list | None = None) -> list[dict]:
         if not body or _is_header(name, body) or _not_field_row(line, name):
             continue
         cats = categories(body)
-        if len(_cells(line)) >= 4:
+        if not from_columns and len(_cells(line)) >= 4:
             # 有独立「必填」列时只按列判：正文里的「必填」多为**别的字段**的说明。
+            # 列语义路径已在 _parse_columns 按列归位，无需再剥。
             cats = [c for c in cats if c != "required"]
         if _required_in_cell(line) and "required" not in cats:
             cats = ["required"] + cats
