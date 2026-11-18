@@ -129,14 +129,16 @@ def _split_mark(name: str) -> tuple[str, bool]:
 # 页面快照里当然找不到（快照里是「个人中心」「基础信息」两处），但它指向的页面
 # 真实存在。判 miss 前按段核对，任一段命中即视为真名——否则每份稿子都会冒出一批
 # 「假字段」告警（2026-11-16 实测 -257 稿：34 处此类，占未命中三成）。
-_SEG = re.compile(r"\s*(?:>|›|»|→|->|/)\s*")
+# 路径分隔符复用 core.ui.nav_prelude._MENU_SEP（见 _path_parts 内延迟导入），
+# 与菜单解析共用一套口径，避免两处正则漂移漏放行「-」分层的路径表达式。
 
 
 def _path_parts(name: str) -> list[str]:
     """路径表达式拆段；不足两段（普通名字）返回空。"""
     if not name:
         return []
-    parts = [p.strip() for p in _SEG.split(str(name)) if p.strip()]
+    from core.ui.nav_prelude import _MENU_SEP  # 延迟导入：与菜单解析共用分隔符口径
+    parts = [p.strip() for p in _MENU_SEP.split(str(name)) if p.strip()]
     return parts if len(parts) > 1 else []
 
 

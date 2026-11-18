@@ -71,3 +71,15 @@ def test_miss_names_are_classified_by_shape():
     assert set(buckets["自造数据"]) == {"测试角色A", "TEST_ROLE_A_COPY", "异常-1"}
     assert buckets["区域名"] == ["筛选区"]
     assert buckets["真缺证据"] == ["详细地址"]
+
+
+def test_path_parts_shares_menu_separator():
+    """路径拆段复用菜单解析口径：'-' 分层必须能拆段（防两处正则漂移）。"""
+    from core.generator import fact_observed as fo
+    from core.ui.nav_prelude import _MENU_SEP
+
+    for name in ("甲中心-乙页面", "甲中心 > 乙页面", "甲中心／乙页面"):
+        assert fo._path_parts(name) == [
+            p.strip() for p in _MENU_SEP.split(name) if p.strip()]
+    assert len(fo._path_parts("甲中心-乙页面")) == 2   # 旧 _SEG 不认 '-'，此行会挂
+    assert fo._path_parts("单名字") == []
