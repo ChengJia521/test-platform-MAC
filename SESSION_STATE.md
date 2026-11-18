@@ -493,3 +493,11 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - 修：`_load_ui_env(project=None)` 传项目时只读 `data/projects/<项目>/config/env_profile.json`（经 `core.generator.env_profile.load`），取 `login.url`/`base_url` + `accounts[0].user(或 role)/password`；项目没配就显示空，不掺全局；没传项目才用全局兜底（保留 `_save_ui_env` 空值保留语义）。全部调用点传 project：首页环境卡片、`view_ui`、`view_ui_extract`、`view_ui_exec`、`view_cases_env`、`view_forensics`、`view_ui_fill`、`view_ui_recon`。
 - 真机验证：`/forensics?project=商用大数据` 显示 `http://172.16.41.212:8086/`，冷链显示 zsl-dev（之前两页都显示冷链）。测试 `tests/test_ui_env_per_project.py`（新）2 passed；把 `tests/test_cases_env_entry.py` 5 处零参 stub 改 `lambda *a,**k`。全量 2510 passed / 2 failed（历史词表账本 26>25、332>331，非本轮）。
 - 提交 `ca9bf39`/`87bcbe9`/`3b34c7b`（提交闸门每批≤2 文件）。两条商用大数据 xlsx 删除态未碰、未 stage。
+
+## 二十三、跨章主干用例：PRD 主流程表 → flows.json（2026-11-18）
+- 用户 m01278「做」授权补 B3 跨章主干用例（V3.2 Step 2「核心流程优先」）。勘查发现**机制已存在且接通**（`core/generator/flow_matrix.py` 读 `data/projects/<项目>/config/flows.json` → `web/case_supplement.py:42` 注入 cases；1061 条终版「核心流程」sheet 只有提示行，因**从没项目配过 flows.json**，`find data -name flows.json` 为空）。
+- 方案：写通用抽取脚本 `scripts/gen_flows_from_prd.py`，只读 `data/kb/prd_baseline_chapters/<项目>.json` 的「（3）主流程」章节表格（markdown 表格完整在正文里），列名 `--op-col`（默认`操作`）/`--expect-col`（默认`系统响应`）可覆盖，不写死项目名/模块名/业务词；产出 `{match:[父章节号,模块名],module,flows:[{title,priority:P0,steps:[{do,expect}]}]}`；已存在不覆盖除非 `--force`。提交 `7ca75c2`（脚本 + `tests/test_gen_flows_from_prd.py`）。
+- 踩坑：表头「操作」曾 substring 误命中「操作者」列，测试当场抓出 → 改「精确列名优先、substring 兜底」。测试 3 个（表→流程 / 无正确列跳过 / 端到端喂 flow_matrix），连 `test_flow_matrix.py` 共 10 passed。
+- 冷链实跑：43 模块 / 44 条流程 → `data/projects/冷链物流综合平台/config/flows.json`（93KB，gitignore 不入库）。`flow_matrix.supplement` 对 1061 条模块表 **44 条全产出、0 丢弃**，步骤数 8~14；覆盖此前 11 个零用例模块里的大部分（车辆画像/行政区划/装卸热度/主体同步/效期变化/消息短信/外部对接/批量导出/全量位置更新/运营访问统计）。
+- 匹配口径：43 个 PRD 模块中 13 个模块名与 xlsx 完全一致、30 个走 `flow_matrix` fallback 用 PRD 自带模块名新建（**不丢流程、不硬塞相似页**，符合防串台设计）；命名统一是后续人工复核项，非阻塞。
+- 验证：`scripts/verify_generality.py` 双域 OK（电商 6/6、支付 5/5）；全量仍 2 failed（`core/ui/nav_prelude.py` 26>25、`core/*` 332>331 历史词表账本，本轮只动 scripts/tests/data，非引入）。
