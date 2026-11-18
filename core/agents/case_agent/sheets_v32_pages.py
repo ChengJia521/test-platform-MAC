@@ -33,7 +33,7 @@ def sheet_flow(wb, meta: dict, cases: list[dict]) -> list[dict]:
             tree = (tree + "\n" if tree else "") + "（本流程未认领到同名检查点，需补用例）"
         rows.append([fid, f.get("title") or "", f.get("module") or "", tree])
     if not rows:
-        rows = [["—", "本项目未配置 flows.json，未产出核心流程", "—", "—"]]
+        rows = [["—", "本项目 PRD 未抽到主流程表，未产出核心流程", "—", "—"]]
     ws = wb.create_sheet("核心流程")
     cols = ("流程编号", "名称", "所属模块", "步骤树（操作 → 预期）")
     for r, row in enumerate(rows, 2):

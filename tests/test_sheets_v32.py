@@ -87,6 +87,18 @@ def test_menu_hierarchy_includes_empty_menu():
     assert any("待澄清" in b or "待确认" in b for b in bodies)
 
 
+def test_core_flow_fallback_wording_without_prd(monkeypatch):
+    """无 PRD/无流程时核心流程页说「PRD 未抽到主流程」，不再提过时的 flows.json 配置。"""
+    from core.agents.case_agent import sheets_v32_delivery as _dv
+
+    monkeypatch.setattr(_dv, "flow_list", lambda project: [])
+    wb = _run([], {"project": "P", "requirement": "x", "module_ids": {}})
+    fl = wb["核心流程"]
+    text = str(fl.cell(2, 2).value)
+    assert "PRD 未抽到主流程" in text
+    assert "flows.json" not in text
+
+
 def test_trace_without_requirement_no_crash():
     """追溯表改为按功能单元建行后，不再依赖需求原文；上下文齐不了就给提示行。"""
     cases = [_case("UI-001", "a", "M", "")]
