@@ -29,6 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.agents.case_agent import spec_io          # noqa: E402
 from core.generator import fact_observed, gate      # noqa: E402
+from core.ui.page_evidence import _PAGE_NOUN        # noqa: E402  通用 UI 构件名词表，复用不另写
 
 # 交付前 write_workbook 会把【待确认】剥成「待确认：」（见 spec_io.strip_marks 接入），
 # 只认带括号的形式，交付稿上会一律算成 0——那是口径瞎了，不是真没有问题。
@@ -42,24 +43,62 @@ _SELF_MADE_CODE = re.compile(r"^(?:[A-Z][A-Z0-9]{2,}[_-]|异常[-_]?\d)", re.I)
 _MARKED = re.compile(r"「([^」\n]{2,60}?)（待确认：实测口径）」")
 _TEXT_COLS = ("用例标题", "测试步骤", "预期结果", "备注")
 
+# 以下分类判据全是通用形态（连接符 / 数字括号 / 通用语气词），无项目名或业务词，
+# 换任何项目照常工作。core 的构件名词表(_PAGE_NOUN)、区域名、路径拆段都直接复用。
+_PATH_SEP = re.compile(r"\s*(?:-|—|–|>|›|»|→|/|／)\s*")
+_DYNAMIC = re.compile(r"[（(][^）)]*[）)]|\d+\s*$")
+_SENTENCE = re.compile(r"^(?:我|请|未|非|该|无|当|若|如|经|系)|[，。！？；：]")
+# 分类优先级：越靠前越该先看（真缺证据才值得真机补采，其余是假缺口/异类）。
+_CLASSES = ("真缺证据", "路径式", "动态文案", "长句文案", "页面构件名", "区域名", "自造数据")
+
+
+def _is_path(name: str) -> bool:
+    # core 的 _path_parts 只认 >/→//，本地补 - 连接符（判据仍是「无 ASCII 字母数字」）。
+    return bool(fact_observed._path_parts(name)) or (
+        bool(_PATH_SEP.search(name)) and not re.search(r"[A-Za-z0-9]", name))
+
 
 def _classify(names: list[str]) -> dict:
-    """把未命中的名字分四类：路径式 / 自造数据 / 区域名 / 真缺证据。
+    """把未命中的名字按通用形态分七类（判据全项目无关，换项目照常工作）。
 
-    分类给决策用，不是给免责用：只有「真缺证据」值得去真机补采，前两类是
-    生成侧该改的写法，区域名是硬错误（G17 已拦）。
+    分类给决策用，不是给免责用：只有「真缺证据」值得真机补采；路径式/动态
+    文案/长句文案/构件名都是生成侧该改的写法（假缺口），自造数据是数据占位，
+    区域名是硬错误（G17 已拦）。core 的构件名词表/区域名/路径拆段都直接复用。
     """
-    buckets = {"路径式": [], "自造数据": [], "区域名": [], "真缺证据": []}
+    buckets = {k: [] for k in _CLASSES}
     for n in names:
-        if fact_observed._path_parts(n):
-            buckets["路径式"].append(n)
-        elif _SELF_MADE.search(n) or _SELF_MADE_CODE.search(n):
+        name = str(n or "").strip()
+        if not name:
+            continue
+        if _SELF_MADE.search(name) or _SELF_MADE_CODE.search(name):
             buckets["自造数据"].append(n)
-        elif gate.is_region_name(n):
+        elif gate.is_region_name(name):
             buckets["区域名"].append(n)
+        elif _is_path(name):
+            buckets["路径式"].append(n)
+        elif _DYNAMIC.search(name):
+            buckets["动态文案"].append(n)
+        elif _PAGE_NOUN.search(name):
+            buckets["页面构件名"].append(n)
+        elif _SENTENCE.search(name):
+            buckets["长句文案"].append(n)
         else:
             buckets["真缺证据"].append(n)
     return buckets
+
+
+def _case_classes(cases: list[dict], fixed: list[dict], name_cls: dict) -> list[str]:
+    """每条未命中用例取一个主类（名字里优先级最高的那个），和 = 未命中条数。"""
+    out = []
+    for a, b in zip(cases, fixed):
+        if not any(str(a.get(col) or "") != str(b.get(col) or "")
+                   for col in _TEXT_COLS):
+            continue
+        ns = [n for n in dict.fromkeys(_MARKED.findall(
+            " ".join(str(b.get(col) or "") for col in _TEXT_COLS))) if n in name_cls]
+        out.append(next((k for k in _CLASSES if any(name_cls[n] == k for n in ns)),
+                        "未分类"))
+    return out
 
 
 def _lines(text: str) -> list[str]:
@@ -81,7 +120,11 @@ def metrics(cases: list[dict], project: str = "") -> dict:
     marked = [n for b in fixed
               for n in _MARKED.findall(" ".join(str(b.get(col) or "")
                                                for col in _TEXT_COLS))]
-    buckets = _classify(list(dict.fromkeys(marked)))
+    # 两套口径：名字级（去重，看有几种不同缺口）+ 用例级（每条未命中一个主类，
+    # 和 = 未命中条数）。此前只报名字级 59 个，才被读成「189 条没分类」。
+    name_buckets = _classify(list(dict.fromkeys(marked)))
+    name_cls = {n: k for k, v in name_buckets.items() for n in v}
+    case_cls = _case_classes(cases, fixed, name_cls)
 
     exp_lines = [ln for c in cases for ln in _lines(c.get("预期结果"))]
     min_lines = [ln for ln in exp_lines if _MIN_LINE.search(ln)]
@@ -97,8 +140,9 @@ def metrics(cases: list[dict], project: str = "") -> dict:
         "实测未命中": {"cases": len(missed), "refs": ob.get("miss", 0),
                        "pct": _pct(len(missed), total),
                        "hint": "名字与页面实测对不上：假字段/旧叫法/自造数据",
-                       "分类": {k: len(v) for k, v in buckets.items()},
-                       "待补采": buckets["真缺证据"][:12]},
+                       "分类": {k: len(v) for k, v in name_buckets.items()},
+                       "用例分类": {k: case_cls.count(k) for k in (*_CLASSES, "未分类")},
+                       "待补采": name_buckets["真缺证据"][:12]},
         "待确认": {"cases": len(pending), "pct": _pct(len(pending), total),
                    "hint": "模型缺规格时铺的占位符，交付前该被追问清单接走"},
         "兜底预期": {"lines": len(min_lines), "lines_total": len(exp_lines),
@@ -125,8 +169,12 @@ def render(res: dict) -> str:
             den = row.get("total") or res["cases"]
             lines.append(f"  {key}: {row['pct']}%  ({num}/{den})")
         if key == "实测未命中" and row.get("分类"):
-            lines.append("    分类：" + "，".join(f"{k} {v}"
-                                                for k, v in row["分类"].items() if v))
+            by_case = row.get("用例分类") or {}
+            if by_case:
+                lines.append("    用例分类：" + "，".join(
+                    f"{k} {v}" for k, v in by_case.items() if v))
+            lines.append("    名字分类：" + "，".join(
+                f"{k} {v}" for k, v in row["分类"].items() if v))
     return "\n".join(lines)
 
 
@@ -181,6 +229,28 @@ def demo() -> int:
     assert res["兜底预期"]["lines"] == 2, res["兜底预期"]
     assert res["模块对齐"]["plan"] is False        # 没项目就不判对齐
     assert res["实测未命中"]["cases"] == 0          # 没项目就不做实测核对
+
+    # 分类口径自检：每类有样本、每名必落一类（未分类=0）。样本全用通用结构词。
+    probes = {
+        "真缺证据": "车宽",
+        "路径式": "甲中心-乙页面",
+        "动态文案": "查询结果（N 个）",
+        "长句文案": "非必须项请勿填写",
+        "页面构件名": "轨迹详情",
+        "区域名": "筛选区",
+        "自造数据": "测试角色A",
+    }
+    got = _classify(list(probes.values()))
+    for cls, sample in probes.items():
+        assert got[cls] == [sample], (cls, got)
+    assert sum(len(v) for v in got.values()) == len(probes)  # 未分类=0
+
+    # 用例级：一个名字对一类；名字缺失才落「未分类」（自检必须为 0）。
+    fake_cases = [{"用例标题": "x"}]
+    fake_fixed = [{"用例标题": "「车宽（待确认：实测口径）」"}]
+    assert _case_classes(fake_cases, fake_fixed, {"车宽": "真缺证据"}) == ["真缺证据"]
+    assert _case_classes(fake_cases, fake_fixed, {}) == ["未分类"]
+    assert res["实测未命中"]["用例分类"]["未分类"] == 0
     print("case_baseline ok")
     print(render(res))
     return 0
