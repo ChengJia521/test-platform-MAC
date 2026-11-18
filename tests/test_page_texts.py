@@ -195,3 +195,25 @@ def test_prompt_carries_facts_so_fallback_path_sees_them():
     text = P.build_system_prompt(_REAL, "查询页支持按条件检索")
     assert "本页实测文案" in text
     assert len(text) - len(P.SYSTEM_PROMPT) <= P.MAX_FACTS + 120
+
+
+def test_load_raw_prefers_fresher_page_copy(kbroot, tmp_path):
+    """每份文件都带全量快照：字母序靠后的旧副本不得盖掉新采的探针（2026-11-18 真机）。
+
+    复现：先存 a → 再存 b（b 文件里带 a 的旧副本）→ 重存 a 加 dialog_required。
+    旧实现 `dict.update` 按文件名序合并，b.json 的 a 旧副本胜出，新探针不可见。
+    """
+    sf.save("甲项目", "/a", [{"name": "empty_submit", "action": "清空表单后提交",
+                             "added": ["甲提示"], "shot": "", "error": ""}])
+    sf.save("甲项目", "/b", [{"name": "illegal_chars", "action": "填非法字符提交",
+                             "added": ["乙提示"], "shot": "", "error": ""}])
+    import time
+    time.sleep(1.1)                             # at 精度到秒，必须跨秒
+    sf.save("甲项目", "/a", [{"name": "dialog_required_a", "action": "空表单点确定",
+                             "added": ["甲名称不能为空"], "shot": "", "error": ""}])
+    sf.reset_cache()
+    raw = sf.load_raw("甲项目")
+    probes = {p.get("name") for p in (raw.get("a") or {}).get("probes") or []}
+    assert "dialog_required_a" in probes, probes
+    texts = sf.texts("甲项目")
+    assert "甲名称不能为空" in texts

@@ -110,6 +110,11 @@ def load_raw(project: str) -> dict:
     """本项目全部页的原始内容（坏文件跳过，绝不让一个脏 json 毁掉生成）。
 
     `_` 前缀文件是台账（`_stale.json`），不是页面事实，不参与合并。
+
+    **按页取新者**（2026-11-18 真机实证）：每份文件都带全量页快照（`save`
+    写回整个 whole），简单 `update` 会让字母序靠后的**旧副本**覆盖刚采到的
+    新探针——`dialog_required_*` 明明落盘，catalog 却看不见。`at` 是
+    `YYYY-MM-DD HH:MM:SS`，字典序即时间序；缺 `at` 视作最旧。
     """
     out: dict = {}
     for path in sorted(glob.glob(os.path.join(dir_of(project), "*.json"))):
@@ -120,8 +125,15 @@ def load_raw(project: str) -> dict:
                 data = json.load(fh)
         except Exception:                       # noqa: BLE001
             continue
-        if isinstance(data, dict):
-            out.update({k: v for k, v in data.items() if not k.startswith("_")})
+        if not isinstance(data, dict):
+            continue
+        for k, v in data.items():
+            if k.startswith("_"):
+                continue
+            old = out.get(k)
+            if old is not None and str(old.get("at") or "") > str((v or {}).get("at") or ""):
+                continue
+            out[k] = v
     return out
 
 
