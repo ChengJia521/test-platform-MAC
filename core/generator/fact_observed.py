@@ -142,27 +142,16 @@ def _path_parts(name: str) -> list[str]:
     return parts if len(parts) > 1 else []
 
 
-# 动态占位文案（「查询结果（N 个）」「已失效 1」「搜索半径（KM）」）：PRD 用
-# 占位符/示例值写字段名，页面实测是骨架（查询结果）或带真值（查询结果（32家）），
-# 整串核对必然 miss（2026-11-18 实测 11 条动态文案整串全 miss，9 条骨架 hit）。
-# 判据只认两种**纯符号形态**，无业务词、无兜底：括号注解 + 空白分隔的结尾计数。
-# ponytail: 去括号后的骨架可能偏泛（「全部 13」→「全部」）；骨架 hit 即放行是
-# 「页面上有这个东西」的合理近似，与路径式同口径。若某项目出现泛骨架误放行，
-# 升级路径是在 data/projects/<项目>/config/observed_names.json 加骨架最小长度，
-# 不往共享层加词表。
-_DYNAMIC_BRACKET = re.compile(r"[（(][^）)]*[）)]")
-_DYNAMIC_COUNT = re.compile(r"(?<=\s)\d+\s*$")
+# 动态占位文案：PRD 用占位符写字段名，页面实测是骨架或带真值，整串必 miss。
+# 判据只认两种纯符号形态（括号注解、空白分隔结尾计数），无业务词、无兜底。
+# ponytail: 骨架偏泛可能误放行（同路径式口径）；升级=项目 config 配骨架最小长度。
+_DYNAMIC = re.compile(r"[（(][^）)]*[）)]|(?<=\s)\d+\s*$")
 
 
 def _dynamic_skeleton(name: str) -> str:
-    """带括号注解或结尾计数的引用 → 去掉动态部分后的骨架。
-
-    没有动态形态（无括号、无「空格+数字」结尾）返回空串，表示不适用这层放行：
-    真缺证据（「下载中心」「注册资本最小值」）不会被误放行。
-    """
+    """带动态形态的引用 → 骨架；无动态形态返回空串（不适用放行）。"""
     raw = str(name).strip()
-    sk = _DYNAMIC_BRACKET.sub("", raw)
-    sk = _DYNAMIC_COUNT.sub("", sk).strip()
+    sk = _DYNAMIC.sub("", raw).strip()
     return sk if sk and sk != raw else ""
 
 
@@ -310,23 +299,13 @@ def verify(cases: list[dict], project: str = "",
                 # 零快照：没有事实就没有资格判别人错，原样放行。
                 stats["none"] += 1
                 continue
-            # 路径表达式（「甲 > 乙」）：整串不在快照里是正常的，按段核对。
-            if any(_probe(p) == "hit" for p in _path_parts(bare)):
-                stats["path"] = stats.get("path", 0) + 1
-                if had_mark:
-                    for col in cols:
-                        text = str(patched.get(col) or "")
-                        if f"「{name}」" in text:
-                            patched[col] = text.replace(f"「{name}」", f"「{bare}」")
-                            changed = True
-                    healed_names.append(bare)
-                continue
-            # 动态占位文案（「查询结果（N 个）」「已失效 1」）：整串带运行时
-            # 占位/计数，快照里是骨架或带真值的形态，整串必 miss。骨架命中即
-            # 放行（同路径式口径：页面上有这个东西）；骨架没命中按真缺证据照报。
+            # 路径表达式 / 动态占位：整串不在快照里是正常的，按段或按骨架核对。
             skel = _dynamic_skeleton(bare)
-            if skel and _probe(skel) == "hit":
-                stats["dynamic"] += 1
+            path_hit = any(_probe(p) == "hit" for p in _path_parts(bare))
+            dyn_hit = bool(skel) and _probe(skel) == "hit"
+            if path_hit or dyn_hit:
+                kind = "path" if path_hit else "dynamic"
+                stats[kind] = stats.get(kind, 0) + 1
                 if had_mark:
                     for col in cols:
                         text = str(patched.get(col) or "")
@@ -369,8 +348,7 @@ def verify(cases: list[dict], project: str = "",
 
 def summary(stat: dict) -> str:
     return (f"核对 {stat.get('checked', 0)} 条（命中 {stat.get('hit', 0)} / "
-            f"实测未命中 {stat.get('miss', 0)}（路径式放行 {stat.get('path', 0)} / "
-            f"动态占位放行 {stat.get('dynamic', 0)}） / "
+            f"实测未命中 {stat.get('miss', 0)}（放行 路径 {stat.get('path', 0)}/动态 {stat.get('dynamic', 0)}） / "
             f"无快照 {stat.get('none', 0)} / "
             f"不涉及 {stat.get('skipped', 0)}）")
 
