@@ -501,3 +501,12 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - 冷链实跑：43 模块 / 44 条流程 → `data/projects/冷链物流综合平台/config/flows.json`（93KB，gitignore 不入库）。`flow_matrix.supplement` 对 1061 条模块表 **44 条全产出、0 丢弃**，步骤数 8~14；覆盖此前 11 个零用例模块里的大部分（车辆画像/行政区划/装卸热度/主体同步/效期变化/消息短信/外部对接/批量导出/全量位置更新/运营访问统计）。
 - 匹配口径：43 个 PRD 模块中 13 个模块名与 xlsx 完全一致、30 个走 `flow_matrix` fallback 用 PRD 自带模块名新建（**不丢流程、不硬塞相似页**，符合防串台设计）；命名统一是后续人工复核项，非阻塞。
 - 验证：`scripts/verify_generality.py` 双域 OK（电商 6/6、支付 5/5）；全量仍 2 failed（`core/ui/nav_prelude.py` 26>25、`core/*` 332>331 历史词表账本，本轮只动 scripts/tests/data，非引入）。
+
+## 二十四、核心流程改为 PRD 自动抽取，静态配置退为覆盖层（2026-11-18）
+- 用户 m01399/m01403：「要解决一类问题，而不是针对我当前有的用例」「确认」——否定「手工补一份 flows.json」，要求任何项目/任何 PRD 更新生成时自动带主干用例。
+- **机制（core 第 1 处）`core/generator/flow_matrix.py`**：新增 `extract(chapters, op_col, expect_col)`（从 PRD 章节库「（3）主流程」表抽 `{modules:[...]}`，列名可配、不写死项目词，精确列名优先修过「操作/操作者」撞列）；`load(project)` 改为自动读 `data/kb/prd_baseline_chapters/<项目>.json` 抽流程，静态 `data/projects/<项目>/config/flows.json` 退为**同名覆盖/增补层**，两者都无才空。提交 `42f3e53`。
+- `scripts/gen_flows_from_prd.py` 退成薄封装（复用 `fm.extract`），仅供人工复核/离线导出 `--force`；提交 `13235fc`。
+- `core/agents/case_agent/sheets_v32_pages.py:36` 兜底文案「未配置 flows.json」→「PRD 未抽到主流程」；提交 `7af63c6`。
+- **冷链静态快照已移走**：`data/projects/冷链物流综合平台/config/flows.json`（93KB、gitignored）备份到 `/tmp/flows_coldchain_snapshot_bak.json`——留着会按 key 静默屏蔽后续 PRD 变更。恢复 = `python scripts/gen_flows_from_prd.py --project 冷链物流综合平台 --force`。移走后实测无静态配置仍自动产 44 流程 / 44 用例 / 0 丢弃。
+- 验证：`tests/test_flow_matrix.py + test_gen_flows_from_prd.py` 13 passed（新增「无配置仅章节库也产出 / PRD 改动下次跟上 / 静态同名覆盖」）；`verify_generality.py` 双域 OK；`v32/sheet` 子集全过；core 词表合计仍 332（历史遗留，未新增）。全量仍 2 failed（历史词表账本，非本轮）。
+- 口径提示：`docs/collab/layer-audit.md`、`docs/collab/win-side.md` 里「flows.json 项目配置」是**历史轮次记录**，不是当前用法；当前用法 = PRD 章节库自动抽取，静态 flows.json 仅人工覆盖。
