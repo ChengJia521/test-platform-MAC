@@ -116,6 +116,57 @@ def test_demote_pending_text_out_of_expect():
     assert "随后展示结果" in out[1]["预期结果"]
 
 
+# ---------------------------------------------------------------- 2026-11-18 通用化
+# 1061 交付稿实测：72 条【待确认】里现有判据一条都没补上——53 条场景词对不上、
+# 11 条写成变体【待确认：××】、8 条标题取不出字段名。放宽到「页面桥 + 控件名」
+# 双通道对齐，同时加**证据闸**挡住同页探针顺带采到的别的场景文案。
+
+
+def test_variant_mark_is_recognized(kb, monkeypatch):
+    """【待确认：××】变体也要能补——旧代码只认精确写法。"""
+    monkeypatch.setattr(ff.menu_tree, "route_path", lambda p, n: "/demo")
+    sf.reset_cache()
+    sf.save(kb, "/demo", [{"name": "time_reverse",
+                           "action": "把【报警开始时间】填成晚于结束时间后提交查询",
+                           "added": ["结束时间不能早于开始时间"], "shot": "", "error": ""}])
+    sf.reset_cache()
+    cases = [{"用例标题": "【异常】报警开始时间跨度超限时拦截查询", "模块名": "演示模块",
+              "操作步骤": "", "备注": "",
+              "预期结果": "1、列表不发起查询，页面提示时间跨度不得超过 31 天【待确认：跨度超限提示原文】"}]
+    out, stat = ff.apply(cases, kb)
+    assert stat["filled"] == 1, stat
+    assert "结束时间不能早于开始时间" in out[0]["预期结果"]
+    assert "待确认" not in out[0]["预期结果"]
+    assert "文案来源=真机采集" in out[0]["备注"]
+
+
+def test_evidence_gate_blocks_other_scene_text(kb):
+    """同页倒序探针只采到「请选择××」（空必填提示）→ 不许安到跨度超限用例上。"""
+    sf.reset_cache()
+    sf.save(kb, "/demo", [{"name": "time_reverse",
+                           "action": "把【开始时间】填成晚于【结束时间】后提交查询",
+                           "added": ["请选择开始时间"], "shot": "", "error": ""}])
+    sf.reset_cache()
+    cases = [_case("【异常】报警开始时间跨度超31天时拦截", "1、页面提示跨度超限【待确认】")]
+    out, stat = ff.apply(cases, kb)
+    assert stat["filled"] == 0 and "待确认" in out[0]["预期结果"]
+
+
+def test_control_from_steps_matches_probe_action(kb):
+    """标题取不出字段名时，步骤里的控件名对上探针动作也允许填。"""
+    sf.reset_cache()
+    sf.save(kb, "/demo", [{"name": "overlong",
+                           "action": "在【规则名称】填入超长内容后提交查询",
+                           "added": ["规则名称长度不能超过100个字符"], "shot": "", "error": ""}])
+    sf.reset_cache()
+    cases = [{"用例标题": "【边界】规则名称30字与备注100字上限校验", "模块名": "", "备注": "",
+              "操作步骤": "1、弹出新增规则表单\n2、在「规则名称」输入框输入超长内容",
+              "预期结果": "5、表单不提交，提示【待确认】"}]
+    out, stat = ff.apply(cases, kb)
+    assert stat["filled"] == 1, stat
+    assert "规则名称长度不能超过100个字符" in out[0]["预期结果"]
+
+
 def test_demote_leaves_clean_expect_alone():
     from core.generator import fact_fill
 
