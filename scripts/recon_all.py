@@ -29,6 +29,7 @@ os.chdir(ROOT)
 from core.ui import recon as R                  # noqa: E402
 from core.ui import recon_routes as rr          # noqa: E402
 from core.ui import recon_scan as scan          # noqa: E402
+from core.ui import recon_dialog             # noqa: E402
 from core.ui import selectors                   # noqa: E402
 
 
@@ -38,6 +39,8 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=0, help="本轮最多采几页（0=全部）")
     ap.add_argument("--paths", default="", help="只采这些路由（逗号分隔，调试用）")
     ap.add_argument("--headed", action="store_true", help="可见浏览器（人工接管登录）")
+    ap.add_argument("--reprobe", action="store_true",
+                    help="已有映射表的页也照常重采（新探针上线后全量重扫用）")
     ap.add_argument("--fulltext", action="store_true",
                     help="补采整页 HTML（不经映射表，已映射页也重采）：把 page.content() "
                          "落 kb/selectors/<项目>/<路由>.html，给字面核对用")
@@ -112,12 +115,18 @@ def main() -> int:
                                                          str(e)[:100]))
                         fail += 1
                     continue
-                if os.path.isfile(selectors.map_file(args.project, path)):
+                if os.path.isfile(selectors.map_file(args.project, path)) and not args.reprobe:
                     print("[%d/%d] %s %s 已有映射表，跳过" % (i, len(todo), path, r["title"]))
                     continue
                 try:
                     ns["_goto"](page, R.rc.abs_url(base, path))
                     res = scan.scan_page(page, args.project, path, base)
+                    # 弹窗探针不在 scan_page 里（在 recon.py:_scan_path），这里补上：
+                    # 否则本脚本全量重扫采不到新增/编辑弹窗的必填校验文案。
+                    try:
+                        res["dialogs"] = recon_dialog._capture_dialogs(page, args.project, path)
+                    except Exception:                # noqa: BLE001 单页弹窗失败不拖整轮
+                        res["dialogs"] = 0
                     f = selectors.save_page(args.project, path, res.get("table") or {},
                                             url=res.get("url") or "",
                                             groups=res.get("groups"))
