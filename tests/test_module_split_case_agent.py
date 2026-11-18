@@ -45,7 +45,7 @@ def test_graph_public_entrypoints_preserved():
     # 工具名与顺序决定 prompt 与页面（勿动）
     assert [t.name for t in graph.TOOLS] == [
         "parse_prd_chapters", "read_chapter", "search_prd", "kb_search",
-        "page_fields", "page_texts", "write_cases", "quality_gate", "export_cases"]
+        "page_fields", "page_texts", "nav_entries", "write_cases", "quality_gate", "export_cases"]
 
 
 def test_graph_run_signature_matches_wrapper():

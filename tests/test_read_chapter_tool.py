@@ -123,7 +123,7 @@ def test_import_type_chain_anchors_complete(kb):
 def test_read_chapter_registered_and_graph_intact():
     names = [t.name for t in graph.TOOLS]
     assert names == ["parse_prd_chapters", "read_chapter", "search_prd",
-                     "kb_search", "page_fields", "page_texts", "write_cases",
+                     "kb_search", "page_fields", "page_texts", "nav_entries", "write_cases",
                      "quality_gate", "export_cases"]
     # build_agent 能编译 = ToolNode 接受新工具、图结构没坏（不调模型）
     graph.build_agent(max_iterations=1)

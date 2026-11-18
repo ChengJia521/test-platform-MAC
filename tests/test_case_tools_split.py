@@ -45,7 +45,7 @@ def test_tool_module_under_300_lines(mod):
 def test_graph_tools_order_unchanged():
     assert [t.name for t in graph.TOOLS] == [
         "parse_prd_chapters", "read_chapter", "search_prd", "kb_search",
-        "page_fields", "page_texts", "write_cases", "quality_gate", "export_cases"]
+        "page_fields", "page_texts", "nav_entries", "write_cases", "quality_gate", "export_cases"]
 
 
 def test_reexport_is_same_object():

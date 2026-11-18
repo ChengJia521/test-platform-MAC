@@ -5,8 +5,7 @@
 - 本文件只留「读」类工具。三块拆出去（都是纯搬移，行为未变，各自 ≤300 行）：
   · `tools_io.py`：上下文（本轮落库结果、本次生成的项目名与来源文档；并发分批
     时每线程一份）+ 写盘（write_cases / export_cases / 归档）；
-  · `tools_gate.py`：质量门 quality_gate。
-  下面 import 回来再暴露，所以 `graph.TOOLS` 与页面、单测的既有引用路径都不变。
+  · `tools_gate.py`：质量门；`tools_nav.py`：导航名查询。都 import 回来，`graph.TOOLS` 引用路径不变。
 - 标准 9 列、样式、规范校验、三种格式写出都在 spec.py，这里只做转调。
 """
 
@@ -22,6 +21,7 @@ import core.store as store
 from core import kb_store
 from core.agents.case_agent.tools_fields import page_fields  # noqa: F401  re-export
 from core.agents.case_agent.tools_pagefacts import page_texts  # noqa: F401  re-export
+from core.agents.case_agent.tools_nav import nav_entries  # noqa: F401  re-export
 from core.agents.case_agent.tools_gate import quality_gate
 from core.agents.case_agent.tools_io import (  # noqa: F401  re-export，保既有引用
     DEFAULT_PROJECT, _SNIPPET, _dump, _short, current_cases, export_cases,

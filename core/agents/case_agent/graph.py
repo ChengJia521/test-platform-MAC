@@ -53,6 +53,7 @@ TOOLS = [
     agent_tools.kb_search,
     agent_tools.page_fields,
     agent_tools.page_texts,
+    agent_tools.nav_entries,
     agent_tools.write_cases,
     agent_tools.quality_gate,
     agent_tools.export_cases,
