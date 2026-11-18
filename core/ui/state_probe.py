@@ -198,6 +198,30 @@ def _shot(page, project: str, path: str, probe: str) -> str:
         return ""
 
 
+def _error_msgs(page, root=None) -> list[str]:
+    """提交后页面校验反馈载体里的可见文案（toast / 字段级红字）。
+
+    与生成脚本运行时块（`assertion_types.ASSERT_TYPE_HELPERS` 里的
+    `_ERROR_REGION_SELS`）同一份选择器：断言层在哪找错误提示，采集层就在哪采
+    ——两边口径必须一致，否则采到的东西断言用不上。
+    """
+    from core.ui.assertion_types import ASSERT_TYPE_HELPERS
+    m = re.search(r"_ERROR_REGION_SELS = \((.*?)\)", ASSERT_TYPE_HELPERS, re.S)
+    sels = re.findall(r'"([^"]+)"', m.group(1)) if m else []
+    out: list[str] = []
+    for css in sels:
+        try:
+            locs = (root or page).locator(css)
+            n = min(locs.count(), 8)
+            for i in range(n):
+                t = re.sub(r"\s+", " ", str(locs.nth(i).text_content() or "")).strip()
+                if t and t not in out:
+                    out.append(t)
+        except Exception:                        # noqa: BLE001  载体不在就下一个
+            continue
+    return out
+
+
 def probe_page(page, project: str, path: str, table: dict, url: str = "",
                ns: dict | None = None, max_probes: int = 9,
                context: str = "", root=None) -> dict:
@@ -274,9 +298,14 @@ def probe_page(page, project: str, path: str, table: dict, url: str = "",
             settle(page)
             added = [t for t in (_stable_texts(page, root=root) - before)
                      if state_facts.keep(t)]
+            # 定向抓「校验反馈载体」（toast/字段红字，`assertion_types` 同一份通用
+            # 选择器）：整页 diff 噪声大（字典页一次 60+ 条），载体里的才是那句提示。
+            # `msgs` 按 name 合并进证据库（`state_facts.save` 透传未知键），
+            # 消费侧优先用它。抓不到不报错——载体是各组件库自己的类名。
+            msgs = _error_msgs(page, root)
             out.append({"name": plan["name"] + tag,
                         "action": "%s（%s 提交）" % (plan["desc"], how),
-                        "added": added,
+                        "added": added, "msgs": msgs,
                         "shot": _shot(page, project, path, plan["name"] + tag), "error": ""})
             if plan["name"] == "valid_query" and added:
                 # 结果区这一刻才进 DOM：静态快照抓不到，`added` 只有 diff 出的几行。

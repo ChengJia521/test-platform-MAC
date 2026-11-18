@@ -187,11 +187,12 @@ def catalog(project: str = "") -> list[dict]:
     for key, page in load_raw(proj).items():
         for p in (page or {}).get("probes") or []:
             added = [t for t in (p.get("added") or []) if keep(t)]
-            if not added:
+            msgs = [t for t in (p.get("msgs") or []) if keep(t)]
+            if not added and not msgs:
                 continue
             out.append({"page": page.get("path") or key, "url": page.get("url") or "",
                         "probe": p.get("name") or "", "action": p.get("action") or "",
-                        "added": added, "shot": p.get("shot") or "",
+                        "added": added, "msgs": msgs, "shot": p.get("shot") or "",
                         "error": p.get("error") or ""})
     return out
 

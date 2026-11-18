@@ -71,8 +71,12 @@ def _rows(project: str, keyword: str) -> list[dict]:
     for e in sf.catalog(project):
         if not _hit(e, keyword):
             continue
-        texts = [_clip(t) for t in e.get("added") or []
-                 if sf.keep(t) and t not in noise]
+        # `msgs` = 探针在「校验反馈载体」（toast/字段红字）里定向采到的文案，
+        # 优先于整页 diff 的 `added`（噪声大）。旧证据库没有 msgs 键 → 照旧用 added。
+        src = [t for t in (e.get("msgs") or []) if sf.keep(t)]
+        if not src:
+            src = [t for t in (e.get("added") or []) if sf.keep(t) and t not in noise]
+        texts = [_clip(t) for t in src]
         if not texts:
             continue
         out.append({"page": e.get("page") or "", "action": e.get("action") or "",
