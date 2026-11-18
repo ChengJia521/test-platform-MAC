@@ -294,3 +294,45 @@ def test_dynamic_skeleton_heals_old_mark(monkeypatch):
     assert st["dynamic"] == 1 and st["healed"] == 1
     assert "待确认" not in out[0]["预期结果"]
 
+
+# -------- 换项目形态族：证「不再犯」靠形态覆盖 + 无骨架兜底，不靠零业务词替代 --------
+def test_dynamic_shape_family_passes_on_other_project(monkeypatch):
+    """另一项目的方括号/花括号/无空格计数占位：骨架命中即放行，零项目词。"""
+    _patch(monkeypatch, {
+        "视图[n]": "miss", "视图": "hit",
+        "条目{q}": "miss", "条目": "hit",
+        "全部13": "miss", "全部": "hit",
+    })
+    cases = [
+        _case("展示「视图[n]」列表"),
+        _case("展示「条目{q}」列表"),
+        _case("统计「全部13」列表"),
+    ]
+    out, st = fo.verify(cases, "X-OTHER")
+    assert st["dynamic"] == 3 and st["miss"] == 0
+    assert all("待确认" not in str(c) for c in out)
+
+
+def test_dynamic_shape_family_skeleton_miss_keeps_gap(monkeypatch):
+    """换项目 + 快照只有带真值形态（骨架 miss）：照报真缺证据，绝不误放行。"""
+    _patch(monkeypatch, {
+        "视图[n]": "miss", "视图": "miss",
+        "条目{q}": "miss", "条目": "miss",
+        "全部13": "miss", "全部": "miss",
+    })
+    cases = [
+        _case("展示「视图[n]」列表"),
+        _case("展示「条目{q}」列表"),
+        _case("统计「全部13」列表"),
+    ]
+    out, st = fo.verify(cases, "X-OTHER")
+    assert st["miss"] == 3 and st["dynamic"] == 0
+    assert all("待确认" in str(c) for c in out)
+
+
+def test_version_name_is_not_dynamic_placeholder(monkeypatch):
+    """版本号后缀（「接口V2」）不认成占位——骨架「接口V」故意设 hit，误认即放行、测试即失败。"""
+    _patch(monkeypatch, {"接口V2": "miss", "接口V": "hit"})
+    out, st = fo.verify([_case("调用「接口V2」页面")], "X-OTHER")
+    assert st["miss"] == 1 and st["dynamic"] == 0
+
