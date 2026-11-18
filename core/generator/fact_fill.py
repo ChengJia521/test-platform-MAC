@@ -37,7 +37,7 @@ def _ws(words: str) -> tuple[str, ...]:
 # 场景 → (标题词, 探针名前缀, 探针动作词)。触发条件对得上，才谈得上同一类反馈。
 _SCENES = (
     ("empty", _ws("为空 空值 为空时 必填 留空 不填"),
-     ("empty_submit", "empty_one_"), _ws("清空 空")),
+     ("empty_submit", "empty_one_", "dialog_required"), _ws("清空 空")),
     ("illegal", _ws("非法 特殊字符 格式不 非数字"),
      ("illegal_chars",), _ws("非法 字符")),
     ("number", _ws("负数 数值 越界 上限 下限 低于 高于 超出"),

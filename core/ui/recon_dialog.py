@@ -54,6 +54,77 @@ def _safe_count(locator) -> int:
         return 0
 
 
+def _trigger_text(locator, i: int) -> str:
+    try:
+        return str(locator.nth(i).text_content(timeout=1000) or "").strip()
+    except Exception:                            # noqa: BLE001
+        return ""
+
+
+# 必填标记：表单库都在必填字段上打星号类 class 或 aria-required，跨框架通用。
+_REQUIRED_SEL = '[class*="required"], [aria-required="true"], [required]'
+# 弹窗里的提交按钮词（与 `_FORBIDDEN` 无关：这里不点页面按钮，只点弹窗内确认）。
+_DLG_OK = re.compile(r"确\s*定|保\s*存|提\s*交|确\s*认")
+# 只探「新增/新建/添加」类触发词：**编辑弹窗带着已有数据，点确认可能真的改库**。
+_DLG_CREATE = re.compile(r"新增|新建|添加")
+
+
+def _dialog_required_probe(page, dlg, trigger: str, project: str, path: str,
+                          tag: str = "") -> bool:
+    """在**新增类**弹窗里不填任何东西直接点确认，采必填校验文案。
+
+    为什么单开：69 条待确认的大头是「弹窗表单的必填/格式提示」，而页面探针
+    （`state_probe.probe_page`）被只读纪律拦着——它 `page.reload` 取干净起点、
+    只点白名单查询按钮，弹窗里的表单它根本看不见。这里补的正是那一块。
+
+    三道安全闸（缺一不点，**绝不在环境里留下数据**）：
+    1. 触发词是 新增/新建/添加（编辑弹窗带默认值，提交=改真数据）；
+    2. 弹窗内存在必填标记 —— 有标记才有前端拦截，空提交必被拒；没有标记的
+       弹窗可能真的创建一条记录，不碰；
+    3. 提交按钮文案是 确定/保存/提交/确认 之一（点了它才可能弹校验）。
+    万一还是提交成功（弹窗关闭）→ 如实记 error 让人工核查，不假装什么都没发生。
+    """
+    if not _DLG_CREATE.search(str(trigger or "")):
+        return False
+    try:
+        if _safe_count(dlg.locator(_REQUIRED_SEL)) == 0:
+            return False
+        ok_btn = dlg.locator("button").filter(has_text=_DLG_OK).first
+        btn_name = re.sub(r"\s+", "", str(ok_btn.text_content(timeout=1500) or ""))
+    except Exception:                            # noqa: BLE001
+        return False
+    from core.ui import state_facts, state_probe
+    try:
+        before = set(str(dlg.inner_text(timeout=2000) or "").splitlines())
+    except Exception:                            # noqa: BLE001
+        return False
+    error = ""
+    try:
+        ok_btn.click(timeout=4000)
+    except Exception:                            # noqa: BLE001
+        return False
+    try:
+        page.wait_for_timeout(1200)              # 校验是同步渲染，1.2s 够
+        after = set(str(dlg.inner_text(timeout=2000) or "").splitlines())
+        still_open = True
+    except Exception:                            # noqa: BLE001  取不到文本=弹窗已关
+        after, still_open = set(), False
+    added = [t.strip() for t in (after - before) if state_facts.keep(t.strip())]
+    msgs = state_probe._error_msgs(page, root=dlg) if still_open else []
+    if not still_open:
+        error = "弹窗提交后关闭（可能创建了数据，请人工检查）"
+    if not added and not msgs and not error:
+        return False
+    try:
+        state_facts.save(project, path, [{
+            "name": "dialog_required_%s" % tag,
+            "action": "在「%s」弹窗里不填写直接点【%s】（必填校验探针）" % (trigger, btn_name),
+            "added": added, "msgs": msgs, "shot": "", "error": error}])
+    except Exception:                            # noqa: BLE001  落盘失败不拦侦察
+        return False
+    return True
+
+
 def _capture_dialogs(page, project: str, path: str) -> int:
     """打开页内可开对话框，把字段标签 HTML 采进证据库；返回采到的份数。"""
     try:
@@ -111,6 +182,12 @@ def _capture_dialogs(page, project: str, path: str) -> int:
                 fh.write(html)
             captured += 1
         except OSError:                          # noqa: BLE001
+            pass
+        # 顺手采一次「空表单直接确认」的必填校验文案（三道安全闸见函数注释）。
+        try:
+            _dialog_required_probe(page, dlg, _trigger_text(triggers, i),
+                                   project, path, fname)
+        except Exception:                        # noqa: BLE001  探针失败不影响字段捕获
             pass
         # 关弹窗恢复页面，避免影响后续菜单发现
         try:
