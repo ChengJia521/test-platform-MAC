@@ -142,6 +142,30 @@ def _path_parts(name: str) -> list[str]:
     return parts if len(parts) > 1 else []
 
 
+# 动态占位文案（「查询结果（N 个）」「已失效 1」「搜索半径（KM）」）：PRD 用
+# 占位符/示例值写字段名，页面实测是骨架（查询结果）或带真值（查询结果（32家）），
+# 整串核对必然 miss（2026-11-18 实测 11 条动态文案整串全 miss，9 条骨架 hit）。
+# 判据只认两种**纯符号形态**，无业务词、无兜底：括号注解 + 空白分隔的结尾计数。
+# ponytail: 去括号后的骨架可能偏泛（「全部 13」→「全部」）；骨架 hit 即放行是
+# 「页面上有这个东西」的合理近似，与路径式同口径。若某项目出现泛骨架误放行，
+# 升级路径是在 data/projects/<项目>/config/observed_names.json 加骨架最小长度，
+# 不往共享层加词表。
+_DYNAMIC_BRACKET = re.compile(r"[（(][^）)]*[）)]")
+_DYNAMIC_COUNT = re.compile(r"(?<=\s)\d+\s*$")
+
+
+def _dynamic_skeleton(name: str) -> str:
+    """带括号注解或结尾计数的引用 → 去掉动态部分后的骨架。
+
+    没有动态形态（无括号、无「空格+数字」结尾）返回空串，表示不适用这层放行：
+    真缺证据（「下载中心」「注册资本最小值」）不会被误放行。
+    """
+    raw = str(name).strip()
+    sk = _DYNAMIC_BRACKET.sub("", raw)
+    sk = _DYNAMIC_COUNT.sub("", sk).strip()
+    return sk if sk and sk != raw else ""
+
+
 def _drop_notes(remark: str, names: list[str]) -> str:
     """从备注里摘掉指向 names 的核对说明；说明摘空则连同标记段一起去掉。"""
     remark = str(remark or "")
@@ -169,7 +193,7 @@ def verify(cases: list[dict], project: str = "",
 
     suffixes, min_share = _rules(project)
     stats = {"checked": 0, "hit": 0, "miss": 0, "none": 0, "skipped": 0,
-             "healed": 0, "path": 0, "details": []}
+             "healed": 0, "path": 0, "dynamic": 0, "details": []}
     # 同名只查一次：check 是「全项目快照大文本子串匹配」，几千条用例反复查同一批
     # 名字会白扫几十 GB（2026-11-16 实测：不缓存时 3876 条要几分钟）。
     memo: dict[str, str] = {}
@@ -297,6 +321,20 @@ def verify(cases: list[dict], project: str = "",
                             changed = True
                     healed_names.append(bare)
                 continue
+            # 动态占位文案（「查询结果（N 个）」「已失效 1」）：整串带运行时
+            # 占位/计数，快照里是骨架或带真值的形态，整串必 miss。骨架命中即
+            # 放行（同路径式口径：页面上有这个东西）；骨架没命中按真缺证据照报。
+            skel = _dynamic_skeleton(bare)
+            if skel and _probe(skel) == "hit":
+                stats["dynamic"] += 1
+                if had_mark:
+                    for col in cols:
+                        text = str(patched.get(col) or "")
+                        if f"「{name}」" in text:
+                            patched[col] = text.replace(f"「{name}」", f"「{bare}」")
+                            changed = True
+                    healed_names.append(bare)
+                continue
             stats["miss"] += 1
             miss_names.append(bare)
         stats["healed"] += len(healed_names)
@@ -331,7 +369,8 @@ def verify(cases: list[dict], project: str = "",
 
 def summary(stat: dict) -> str:
     return (f"核对 {stat.get('checked', 0)} 条（命中 {stat.get('hit', 0)} / "
-            f"实测未命中 {stat.get('miss', 0)}（路径式放行 {stat.get('path', 0)}） / "
+            f"实测未命中 {stat.get('miss', 0)}（路径式放行 {stat.get('path', 0)} / "
+            f"动态占位放行 {stat.get('dynamic', 0)}） / "
             f"无快照 {stat.get('none', 0)} / "
             f"不涉及 {stat.get('skipped', 0)}）")
 

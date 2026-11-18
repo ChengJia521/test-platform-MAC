@@ -245,3 +245,52 @@ def test_orphan_mark_on_data_value_is_stripped(monkeypatch):
     # 幂等：再跑一遍没有新变化
     again, st2 = fo.verify([out[0]], "P")
     assert st2["miss"] == 0 and "待确认" not in again[0]["测试步骤"]
+
+# --------------------------------------- 动态占位文案骨架放行（2026-11-18）
+def test_dynamic_placeholder_skeleton_passes(monkeypatch):
+    """PRD 里的占位/计数文案：整串 miss 但骨架命中 → 放行，不算假字段。
+
+    括号注解（「查询结果（N 个）」）、结尾计数（「已失效 1」）、单位
+    （「搜索半径（KM）」）三种形态都覆盖；证据层全是虚构名字，零项目词。
+    """
+    _patch(monkeypatch, {
+        "查询结果（N 个）": "miss", "查询结果": "hit",
+        "已失效 1": "miss", "已失效": "hit",
+        "搜索半径（KM）": "miss", "搜索半径": "hit",
+    })
+    cases = [
+        _case("页面展示「查询结果（N 个）」列表"),
+        _case("状态含「已失效 1」列表"),
+        _case("在「搜索半径（KM）」输入框输值"),
+    ]
+    out, st = fo.verify(cases, "P")
+    assert st["dynamic"] == 3 and st["miss"] == 0
+    assert all("待确认" not in str(c) for c in out)
+
+
+def test_dynamic_skeleton_miss_keeps_real_gap(monkeypatch):
+    """骨架也没命中（「注册资本（万）最小值」→「注册资本最小值」）→ 真缺证据照报。"""
+    _patch(monkeypatch, {"注册资本（万）最小值": "miss", "注册资本最小值": "miss"},
+           corpus="另一个字段")
+    case = _case("在「注册资本（万）最小值」输入框输值")
+    out, st = fo.verify([case], "P")
+    assert st["miss"] == 1 and st["dynamic"] == 0
+    assert "注册资本（万）最小值（待确认：实测口径）" in out[0]["预期结果"]
+
+
+def test_plain_name_does_not_use_skeleton_pass(monkeypatch):
+    """无括号、无结尾计数的真缺证据（「下载中心」）不进骨架放行层。"""
+    _patch(monkeypatch, {"下载中心": "miss"}, corpus="下载页")
+    out, st = fo.verify([_case("进入「下载中心」")], "P")
+    assert st["miss"] == 1 and st["dynamic"] == 0
+    assert "待确认" in out[0]["预期结果"]
+
+
+def test_dynamic_skeleton_heals_old_mark(monkeypatch):
+    """上一轮贴的标记在骨架命中后自愈，不留「待确认」到交付稿。"""
+    _patch(monkeypatch, {"查询结果（N 个）": "miss", "查询结果": "hit"})
+    case = _case("页面展示「查询结果（N 个）（待确认：实测口径）」列表")
+    out, st = fo.verify([case], "P")
+    assert st["dynamic"] == 1 and st["healed"] == 1
+    assert "待确认" not in out[0]["预期结果"]
+
