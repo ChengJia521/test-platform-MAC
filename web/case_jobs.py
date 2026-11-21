@@ -25,6 +25,7 @@ from web.ui_agent_jobs import _AGENT_LOCK, _AGENT_WAIT, create_ui_agent  # noqa:
 # 按老名字转出，测试与既有调用 `case_jobs._supplement_matrix` 不变。
 from web.case_supplement import supplement_matrix as _supplement_matrix  # noqa: F401
 from web.delivery_hook import maybe as _maybe_deliver_v32  # 可选交付模式，默认关闭
+from web.chain_hook import maybe as _maybe_chain  # 全链路用例独立 sheet，默认开启
 
 # 分批生成并发度：块之间彼此独立（各自落自己的临时文件），并发跑能把总时长从
 # 「各块之和」压到「最慢那块附近」。默认 3 —— 再高容易触发中转端点限流（实测
@@ -220,6 +221,7 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         # 交付模式是**可选开关**：默认不打开时，上面所有行为一字不变。
         # 打开后只多产一份 V3.2 七页稿，不回写原始用例稿、不改返回结构。
         _maybe_deliver_v32(jid, out, project, requirement, doc, ver, model)
+        _maybe_chain(jid, out, project)  # 增益产物：失败只记日志，不改主用例/返回结构
         _finish(jid, status="done", cases=out.get("cases") or [],
                 count=out.get("count", 0), quality=quality,
                 end_reason=out.get("end_reason", ""),
