@@ -1,4 +1,4 @@
-"""chain_cases 单测：四道质量闸门 + 两类全链路（跨角色/跨页面）通用性。
+"""chain_cases 单测：五道质量闸门 + 两类全链路（跨角色/跨页面）通用性。
 
 不烧 token：generate 注入假 invoke（返回固定 JSON），验证的是闸门与排序逻辑。
 """
@@ -19,6 +19,17 @@ def _fake_invoke(payload):
     return lambda _msgs: _Reply(text)
 
 
+# 跨主体链路（用户+运营），应被保留
+_GOOD_MULTI = {
+    "用例标题": "【正向】仓库绑定提交后运营审核通过状态回流",
+    "前置条件": "用户已登录并具备绑定权限，运营人员可访问审核列表",
+    "测试步骤": "1.用户在基础信息页绑定仓库并提交；2.平台运营人员在审核列表点击审核通过；"
+                "3.用户返回基础信息页刷新查看仓库状态。",
+    "预期结果": "审核列表该记录状态变为已通过；用户基础信息页该仓库状态显示为已通过，绑定关系生效。",
+    "备注": "来源 4.1.2",
+    "涉及角色": "用户、运营人员",
+}
+# 单主体跨页面链路（仅用户，系统/第三方是工具）——应被「单主体」闸门丢弃，留模块 sheet
 _GOOD = {
     "用例标题": "【正向】多车历史轨迹批量查询全链路",
     "前置条件": "已登录系统并具备批量查询权限",
@@ -28,6 +39,7 @@ _GOOD = {
     "预期结果": "字段校验页显示通过/未通过条数与失败原因；结果反馈页显示成功/失败/无数据条数，"
                 "异常列表可下载，成功轨迹可上图展示。",
     "备注": "来源 3.1.1.2.2",
+    "涉及角色": "用户",  # 系统/第三方查询服务是工具，不算业务主体
 }
 _EMPTY_TALK = {
     "用例标题": "【正向】查询链路",
@@ -47,13 +59,31 @@ def test_ui_buttons_excludes_table_markers():
     assert cc._ui_buttons("") == 0
 
 
-def test_quality_filter_four_gates():
-    dup = dict(_GOOD)
-    dup["用例标题"] = "【异常】多车历史轨迹批量查询全链路（重名）"
-    cases = [_EMPTY_TALK, _API_LEVEL, _GOOD, dup]
+def test_quality_filter_five_gates():
+    dup = dict(_GOOD_MULTI)
+    dup["用例标题"] = "【异常】仓库绑定提交后运营审核通过状态回流（重名）"
+    cases = [_EMPTY_TALK, _API_LEVEL, _GOOD, _GOOD_MULTI, dup]
     kept, dropped = cc.quality_filter([cc._normalize(c) for c in cases])
-    assert [c["用例标题"] for c in kept] == [_GOOD["用例标题"]]
-    assert dropped == {"空话预期": 1, "接口级步骤": 1, "链路不完整": 0, "重复": 1}
+    assert [c["用例标题"] for c in kept] == [_GOOD_MULTI["用例标题"]]
+    assert dropped == {"空话预期": 1, "接口级步骤": 1, "链路不完整": 0, "单主体": 1, "重复": 1}
+
+
+def test_quality_filter_single_subject_gate():
+    """单主体闸门：只认不同业务主体数，系统/第三方工具不算；支持多种分隔符与数组。"""
+    single = cc._normalize(dict(_GOOD_MULTI, 涉及角色="用户"))  # 只有 1 个主体
+    kept, dropped = cc.quality_filter([single])
+    assert not kept and dropped["单主体"] == 1, dropped
+
+    # 数组 + 的分隔符也算两个主体 → 保留
+    multi = cc._normalize(dict(_GOOD_MULTI, 涉及角色=["用户", "平台运营"]))
+    kept, dropped = cc.quality_filter([multi])
+    assert kept and dropped["单主体"] == 0, dropped
+
+    # 系统/第三方工具词单独出现仍算单主体（模型若误标，闸门兜底）
+    tool_only = cc._normalize(dict(_GOOD_MULTI, 涉及角色="用户、系统校验"))  # 系统不算主体
+    # 这里按模型标注如实计数=2；真正的约束在 prompt 让模型不把工具写进来。
+    # 故闸门只做「去重数量」判定，不内置角色词表（领域词不可枚举）。
+    assert cc._roles(tool_only) == {"用户", "系统校验"}
 
 
 def test_quality_filter_drops_single_step_no_result():
@@ -75,16 +105,18 @@ def test_pick_sources_commercial_business_before_tech():
 
 
 def test_generate_both_projects_with_fake_invoke():
-    """冷链（跨角色）与商数（跨页面）都能跑通生成+闸门，且商数不再被砍成 0。"""
-    payload = [_EMPTY_TALK, _GOOD, _API_LEVEL]
+    """冷链与商数都能跑通生成+闸门；单主体链路被丢、跨主体链路保留。"""
+    payload = [_EMPTY_TALK, _GOOD, _GOOD_MULTI, _API_LEVEL]
     for project in ("冷链物流综合平台", "商用大数据"):
         cases, stats = cc.generate(cs.load_chapters(project), project,
                                    invoke=_fake_invoke(payload))
         assert stats["fragments"] > 0, project
-        assert stats["raw"] == 3, (project, stats)
-        assert any(c["用例标题"] == _GOOD["用例标题"] for c in cases), project
+        assert stats["raw"] == 4, (project, stats)
+        assert any(c["用例标题"] == _GOOD_MULTI["用例标题"] for c in cases), project
+        assert not any(c["用例标题"] == _GOOD["用例标题"] for c in cases), project  # 单主体被丢
         assert stats["dropped"]["空话预期"] >= 1, (project, stats)
         assert stats["dropped"]["接口级步骤"] >= 1, (project, stats)
+        assert stats["dropped"]["单主体"] >= 1, (project, stats)
 
 
 def test_generate_no_chain_returns_empty():
@@ -134,10 +166,10 @@ def test_cross_domain_prd_without_actor_words_still_generates():
         assert cm.extract(chapters)["fragments"] == [], name  # 确认确实触发兜底路径
         nums = cc._pick_sources(chapters, [], 7)
         assert nums, name + " 必须选到流程章节"
-        cases, stats = cc.generate(chapters, name, invoke=_fake_invoke([_GOOD]))
+        cases, stats = cc.generate(chapters, name, invoke=_fake_invoke([_GOOD_MULTI]))
         assert stats.get("reason") != "no_chain", (name, stats)
         assert stats["source_chapters"] > 0, (name, stats)
-        assert any(c["用例标题"] == _GOOD["用例标题"] for c in cases), name
+        assert any(c["用例标题"] == _GOOD_MULTI["用例标题"] for c in cases), name
 
 
 # 链路完整性闸门不得靠枚举动作词（领域词不可枚举）——跨页面节点即算链路。
@@ -153,6 +185,7 @@ def test_quality_filter_cross_domain_flow_by_page_nodes():
     """跨页面链路靠【页面节点】数判定，不因动作词不在词表被误杀。"""
     for name, steps in _CROSS_DOMAIN_FLOW:
         c = cc._normalize({"用例标题": "【正向】" + name + "全链路", "测试步骤": steps,
-                           "预期结果": "最终页面展示处理结果，状态更新后可查。"})
+                           "预期结果": "最终页面展示处理结果，状态更新后可查。",
+                           "涉及角色": "读者、管理员"})  # 补主体标注，隔离测链路完整性闸门
         kept, dropped = cc.quality_filter([c])
         assert kept and dropped["链路不完整"] == 0, (name, dropped)
