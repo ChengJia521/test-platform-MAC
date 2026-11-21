@@ -6,7 +6,7 @@
 > 📎 **配套文档**（需要更完整上下文时再读）：`docs/PROJECT_PROMPT.md`（架构/铁律/目录）、`docs/HANDOFF_20261018.md`（上上轮决策与踩坑复盘）、`docs/collab/HANDOFF-20261117-PIPELINE.md`（2026-11-17 六条问题清单）。
 >
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
-> 最近更新：2026-11-22（跨角色全链路用例工程化：新增 `core/generator/chain_cases.py` 独立调用+独立sheet生成器，commit `7644716`/`161a994`；12 类跨业务通用性验证通过、闸门改跨页面节点判定；更新见 §0 顶部）
+> 最近更新：2026-11-22（全链路工程化已接线完成：新增 `web/chain_hook.py` 默认开启 hook + 接 `web/case_jobs.py` + `tests/test_chain_hook.py`，commit `c53b7ab`/`3001909`；端到端在交付文件副本上验证写入「全链路用例」sheet 9 条；更新见 §0 顶部）
 
 ---
 
@@ -16,7 +16,9 @@
 - **已提交链**：`860da4e` chain_matrix 抽取器 → `1743005` graph_run 注入 → `7644716` chain_cases 兜底按结构信号选原文 → `161a994` 闸门改跨页面节点判定。通用闸（test_generic_business_words/thinking）29 passed 全绿。
 - **新增 `core/generator/chain_cases.py`**：`cms.extract`+`_pick_sources`（无片段时按 PRD 结构标记【主流程/状态机/前置条件】+UI 按钮密度选原文，靠标题/path 不靠角色词）→短 system→`get_llm().invoke`→`parse_json_array`→四道闸门（空话预期/接口级步骤/**跨页面节点或三段流转词**/去重）。`generate(chapters,project,invoke=)` 可注入假 invoke 不烧 token。无原文返回 no_chain。
 - **关键教训（别重蹈）**：①硬编码角色词表（用户/运营/买家/商家/主管…）不可枚举——购物/支付/请假/医疗等抽出 0 片段，已改结构信号兜底；②动作词表同样不可枚举——图书馆借阅(扫码/选书/归还)、共享充电(计费/结算) START 段词不在表里被误杀，已改判定为"跨页面节点【】≥2 或 三段流转词命中"；③12 类业务合成验证：医疗/保险/图书馆/报销/招聘/行政/充电/换新/选课/酒店/工单/转账，选原文+闸门全过（脚本 /tmp/cross_domain_matrix.py，非真实 PRD）。
-- **仍未做**：①接 web/case_jobs.py 默认开启 hook 写独立sheet「全链路用例」（仿 web/delivery_hook.py 形态，改 web 需 [approved]）；②真实模型跑冷链+商数验证质量（合成用例仅验代码逻辑，未验模型输出质量）；③同一输入跑 3 次看波动稳定性。system prompt 长度问题用户 m01508 明确换对话不碰。
+- **已完成 接线（commit `c53b7ab`/`3001909`）**：新增 `web/chain_hook.py`（仿 delivery_hook，默认开启、`TESTPLATFORM_CHAIN_SHEET=0` 可关、幂等重跑不叠 sheet、失败只记日志不阻断、CH- 前缀编号独立 sheet），`web/case_jobs.py` 在 `_maybe_deliver_v32` 后 `_finish` 前接 `_maybe_chain(jid,out,project)`。`tests/test_chain_hook.py` 6 测试 + chain_cases 全套 14 passed，通用闸 21 passed。
+- **端到端实测（真实模型，交付文件副本 /tmp/chain_hook_e2e.xlsx）**：写入「全链路用例」sheet 9 条，CH-001 正常。**质量诚实结论**：9 条里只有 4 条（CH-001/002/008/009 用户提交→运营审核→回流→再操作）是真跨角色全链路，另 5 条（CH-003~007 轨迹追踪查询/导出）是单角色页面操作被闸门放行——闸门滤掉了空话预期/接口级步骤，但**没保证每条跨角色**。这是下一轮质量优化重点（见下）。
+- **仍未做**：①质量优化——让闸门强制"至少两方主体接力"（现只验三段流转词或页面节点，单角色多页面操作也能过）；②真实跑商数验证（合成用例仅验代码逻辑，商数真实 PRD 模型输出未验）；③同一输入跑 3 次看波动稳定性。system prompt 长度问题用户 m01508 明确换对话不碰。
 - **铁律**：交付文件 `data/projects/冷链物流综合平台/cases/ui/【冷链物流综合平台】-UI测试用例-20261122.xlsx`（53sheet/1074条）小验证前必备份（备份在 `data/_archive/chain_verify/20261122-交付原件-1074条.xlsx`），gen_cases.py 的 --units 小验证会覆盖当天交付文件（已两次事故）。
 
 ---
