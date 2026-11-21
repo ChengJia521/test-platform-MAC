@@ -133,8 +133,13 @@ def test_flow_goes_first_in_its_module(tmp_path, monkeypatch):
     assert merged[0]["用例标题"] == "【正向】甲主流程"
 
 
-def test_unmatched_chapter_falls_back_to_its_own_name(tmp_path, monkeypatch):
-    """模块列表里没有对应页时，用配置里的章节名建模块，不硬塞进别的 sheet。"""
+def test_unmatched_chapter_is_skipped(tmp_path, monkeypatch):
+    """本次没写用例的模块不补骨架：不硬塞进别的 sheet，也不凭空造模块。
+
+    双文档局部生成时基线只做背景、不生成用例；给配置里每个模块都补一条
+    【正向】主流程骨架，会在配额裁剪时挤掉模型写的细粒度用例。只给已有
+    用例的模块补骨架（与 supplement docstring 一致）。
+    """
     monkeypatch.setattr(fx, "_ROOT", str(tmp_path))
     cfg = {"modules": [{"match": ["9.9", "乙页面"], "flows": [
         {"title": "【正向】乙主流程", "steps": [
@@ -143,7 +148,7 @@ def test_unmatched_chapter_falls_back_to_its_own_name(tmp_path, monkeypatch):
     rows, _ = fx.supplement(name, [{"模块": "甲页面", "用例标题": "x",
                                    "页面菜单": "", "测试步骤": "", "预期结果": "",
                                    "备注": ""}])
-    assert rows[0]["模块"] == "乙页面"
+    assert rows == []
 
 
 def _prd_docs(tmp_path, project, docs):

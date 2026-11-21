@@ -251,7 +251,12 @@ def supplement(project: str, cases: list[dict]) -> tuple[list[dict], dict]:
         # 用「去掉标点后完全相等」而不是相似度匹配：配置是人写死的业务事实，
         # 名字对不上就该新建自己的模块，不能借相似度塞进别的页面（那是串台）。
         core = _fm._core(" ".join(keys))
-        module = next((n for n in names if _fm._core(n) == core), "") or keys[-1]
+        # 只给「本次已有用例的模块」补主流程骨架，与 supplement 的语义一致：
+        # 模型没写的模块不在本次生成范围（如只改了局部），凭空补一条骨架会
+        # 挤掉模型写的细粒度用例——配额按模块保底且【正向】优先，骨架正是【正向】。
+        module = next((n for n in names if _fm._core(n) == core), "")
+        if not module:            # 该模块本次没有用例：跳过，不造骨架
+            continue
         made = 0
         for flow in mod.get("flows") or []:
             stat["flows"] += 1
