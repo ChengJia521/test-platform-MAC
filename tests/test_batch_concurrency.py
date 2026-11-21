@@ -172,6 +172,42 @@ def test_run_batches_merges_in_order_and_is_faster(monkeypatch, tmp_path):
         cj._JOBS.pop(jid, None)
 
 
+def test_batch_archive_keeps_merged_file_when_chunks_share_path(monkeypatch, tmp_path):
+    """各块 file 路径相同（分批落库共用自动名）时，合并文件不能被归档移走。
+
+    回归 2026-11-22：234 批全写到「项目-UI测试用例-日期.xlsx」同一路径，
+    files[:-1] 全是 path 本身，archive 第一个 move 就把刚写好的合并文件
+    移进临时归档目录，交付目录空、覆盖对账 FileNotFoundError。
+    """
+    from core.agents.case_agent import spec
+
+    projects = tmp_path / "projects"
+    monkeypatch.setattr(store, "PROJECTS_DIR", str(projects))
+    monkeypatch.setattr(cj, "_BATCH_WORKERS", 2)
+    monkeypatch.delenv("CASE_BATCH_WORKERS", raising=False)
+    shared = str(tmp_path / "【合成项目】-UI测试用例-20261122.xlsx")
+
+    def fake_run(req, project="", kind="ui", doc="", ver="", on_step=None,
+                 chunk=0, **_kw):          # noqa: ARG001
+        rows = [_case(f"【正向】块{chunk}-列表默认加载")]
+        spec.write_workbook(rows, shared, kind)
+        return {"cases": rows, "count": 1, "timings": [], "llm_elapsed": 0.0,
+                "end_reason": "normal", "file": shared}
+
+    monkeypatch.setattr(graph, "run", fake_run)
+    jid = "job_shared_path"
+    cj._JOBS[jid] = {"id": jid, "status": "running", "steps": [], "count": 0,
+                     "error": "", "end_reason": "", "started": time.time()}
+    try:
+        out = cj._run_batches(jid, _units(3),
+                              "合成项目", "ui", "需求.docx", "V1")
+        assert out["count"] == 3
+        assert out["file"] == shared
+        assert os.path.exists(shared), "合并后的文件必须留在交付目录，不能被归档移走"
+    finally:
+        cj._JOBS.pop(jid, None)
+
+
 def test_batch_quality_is_whole_batch_not_last_chunk(monkeypatch, tmp_path):
     """合并后的自查数必须是整批口径，不能只报最后一块。
 

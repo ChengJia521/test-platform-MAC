@@ -339,8 +339,10 @@ def _run_batches(jid: str, chunks: list[dict], project: str, kind: str,
                                   "requirement": fact_source or "\n".join(
                                       c["text"] for c in chunks)})
         # 逐批 os.remove 会触发平台批量删除保护（实测 49 批挂起），改走归档。
+        # 排除 path 本身：各块落库共用自动名时 files 里全是同一路径，
+        # 若把它也归档，第一个 move 就把刚写好的合并文件搬走（2026-11-22）。
         from core.agents.case_agent import batch_archive
-        batch_archive.archive(files[:-1])
+        batch_archive.archive([f for f in files[:-1] if f != path])
     return {"cases": cases, "count": len(cases), "quality": quality,
             "end_reason": "error" if errors == total else end_reason,
             "timings": timings, "llm_elapsed": llm_elapsed, "file": path,
