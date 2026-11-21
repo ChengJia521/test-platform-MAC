@@ -138,3 +138,21 @@ def test_cross_domain_prd_without_actor_words_still_generates():
         assert stats.get("reason") != "no_chain", (name, stats)
         assert stats["source_chapters"] > 0, (name, stats)
         assert any(c["用例标题"] == _GOOD["用例标题"] for c in cases), name
+
+
+# 链路完整性闸门不得靠枚举动作词（领域词不可枚举）——跨页面节点即算链路。
+# 图书馆借阅/共享充电的 START 动作词（扫码/选书/归还）不在任何词表里，必须靠节点结构放行。
+_CROSS_DOMAIN_FLOW = [
+    ("图书馆借阅", "读者在【馆藏检索】页选书点击【借阅申请】；系统校验借阅资格；管理员在【借出登记】页确认借出；结果回流至读者【借阅详情】页展示应还日期。"),
+    ("共享充电", "用户扫码【扫码】启动设备；系统校验押金；使用中系统计费；用户点击【归还】结束；系统结算扣款；结果回流至【账单】页展示费用明细。"),
+    ("医疗挂号", "患者在【预约挂号】页选科室点击【提交预约】；系统校验号源；医生在【接诊】页确认；结果回流至患者【挂号详情】页展示状态。"),
+]
+
+
+def test_quality_filter_cross_domain_flow_by_page_nodes():
+    """跨页面链路靠【页面节点】数判定，不因动作词不在词表被误杀。"""
+    for name, steps in _CROSS_DOMAIN_FLOW:
+        c = cc._normalize({"用例标题": "【正向】" + name + "全链路", "测试步骤": steps,
+                           "预期结果": "最终页面展示处理结果，状态更新后可查。"})
+        kept, dropped = cc.quality_filter([c])
+        assert kept and dropped["链路不完整"] == 0, (name, dropped)

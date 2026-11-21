@@ -144,7 +144,10 @@ def quality_filter(cases: list[dict]) -> tuple[list[dict], dict]:
             continue
         blob = steps + " " + exp + " " + str(c.get("用例标题") or "")
         stages = sum(1 for grp in (_FLOW_START, _FLOW_PROC, _FLOW_BACK) if any(w in blob for w in grp))
-        if stages < 3 or not _PAGE_WORD.search(blob):
+        # 链路完整判定不枚举动作词（领域词不可枚举）：跨页面节点数 ≥2 即为跨页面链路；
+        # 三段流转词全命中作为保底，兼容少用【】写法的文档。两者皆无才判不完整。
+        nodes = _ui_buttons(blob)
+        if (stages < 3 and nodes < 2) or not _PAGE_WORD.search(blob):
             dropped["链路不完整"] += 1
             continue
         key = _dedup_key(c.get("用例标题") or "")
