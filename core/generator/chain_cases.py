@@ -239,7 +239,9 @@ def generate(chapters: dict, project: str, invoke=None,
     )
     if invoke is None:
         from core.agents.case_agent.llm import get_llm
-        invoke = get_llm().invoke
+        # 全链路用例要能稳定复现：局部锁 temperature=0 压住采样随机性。
+        # 用 model_copy 出副本改，绝不改全局 models.json（那会影响主用例生成链路）。
+        invoke = get_llm().model_copy(update={"temperature": 0}).invoke
     reply = invoke([SystemMessage(content=_SYSTEM), HumanMessage(content=human)])
     raw = reply.content if hasattr(reply, "content") else str(reply)
 
