@@ -19,7 +19,7 @@ from core.agents.case_agent.graph import (DEFAULT_MAX_ITERATIONS, build_agent,
 def _instruction(requirement: str, project: str, kind: str,
                  lesson: str = "", facts: str = "", diff: str = "",
                  env_facts: str = "", library: str = "",
-                 align: str = "") -> str:
+                 align: str = "", chain: str = "") -> str:
     """首轮 user 消息：把归档位置一起交给模型，省得它猜。
 
     lesson 是本项目历史打回口径（`core.generator.lesson_inject`）。放这一层而不是
@@ -34,6 +34,9 @@ def _instruction(requirement: str, project: str, kind: str,
     写法参考；库里没有相关条目时是空串。
     align 同理（`core.generator.align`）：生成前人确认过的范围/核心/通过标准，
     没对齐时是空串。
+    chain 同理（`core.generator.chain_matrix`）：从本项目章节库确定性抽出的
+    跨模块/跨角色链路骨架，让模型看到全局接力关系而非只有检索片段；无信号时
+    是空串、提示词逐字不变。
     """
     head = (f"请为下面的需求生成测试用例。归档要求：project=「{project}」，"
             f"kind=「{kind}」。\n\n")
@@ -49,6 +52,8 @@ def _instruction(requirement: str, project: str, kind: str,
         head += diff + "\n"
     if align:
         head += align + "\n"
+    if chain:
+        head += chain + "\n"
     return head + f"需求原文：\n{requirement}"
 
 
@@ -134,10 +139,22 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
     align = _al.facts(project)
     if align:
         log_lines.append(f"[需求对齐] {_al.summary(project)}")
+    # 跨模块/跨角色链路骨架（core.generator.chain_matrix）：从本项目章节库
+    # 确定性抽出的紧凑链路片段，让模型看到全局接力关系而非只有检索片段。
+    # 取不到不该让生成起不来——与 lesson 同为增益不是依赖，空则提示词逐字不变。
+    chain = ""
+    try:
+        from core.generator import chain_matrix as _cm
+        from core.generator import chapter_scope as _cs
+        chain = _cm.build_prompt_block(_cs.load_chapters(project))
+    except Exception:  # noqa: BLE001
+        chain = ""
+    if chain:
+        log_lines.append("[链路骨架] 已注入跨模块/跨角色链路片段")
     state = {
         "messages": [("user", _instruction(
             requirement, project, kind, lesson, facts,
-            _diff_facts(diff_text), env_facts, library, align))],
+            _diff_facts(diff_text), env_facts, library, align, chain))],
         "project": project,
         "requirement": requirement,
         "existing_cases": list(existing_cases or []),

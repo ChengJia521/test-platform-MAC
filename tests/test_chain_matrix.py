@@ -67,6 +67,16 @@ def test_prompt_block_carries_provenance():
     assert "7.1" in block  # 章节号可追溯
 
 
+def test_instruction_injects_chain_by_slot():
+    """首轮指令：chain 非空则注入、空则逐字不变（缓存纪律）。"""
+    from core.agents.case_agent.graph_run import _instruction
+
+    base = _instruction("需求", "P", "ui")
+    with_chain = _instruction("需求", "P", "ui", chain="【链路片段】X → Y")
+    assert "链路片段" not in base
+    assert "【链路片段】X → Y" in with_chain
+
+
 def test_real_libraries_both_yield_fragments():
     """回归：两个真实项目库结构迥异，但都能被同一规则抽出链路片段。"""
     for proj in ("冷链物流综合平台", "商用大数据"):
