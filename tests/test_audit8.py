@@ -319,3 +319,32 @@ def test_dim_J_flags_positive_heavy_batch():
          "测试步骤": "1、输入超长值", "预期结果": "1、被拦截",
          "前置条件": "", "备注": ""} for i in range(4)]
     assert audit8_dims.run_dim("J", mixed)[0] == 2
+
+
+# ---------------------------------------------------------------- 2026-11-22 判据假阳性补漏
+def test_observable_ui_facts_not_flagged_degenerate():
+    """通用 UI 可观测落点（枚举值/置位/分页/文件/数据不变）不该被判退化。
+
+    这些句子来自冷链交付的真实 B/H 假阳性：word「正常」是枚举值或业务术语、
+    句子本身有可观测落点，改用例措辞去迎合判据会破坏业务准确性。
+    """
+    observable = [
+        "下拉只允许选择：正常/停用，无法录入越界值",
+        "确认后置为启用，恢复正常展示",
+        "统计卡（共计条目/正常/停用）",
+        "授权方可查询正常到期/主动解除历史",
+        "浏览器未下载到文件",
+        "列表新增一条任务标识不同的导出任务",
+        "其余合法行不受影响",
+        "分页加载企业列表（按创建时间倒序，默认第一页）",
+        "页面不发起查询请求，列表保持原数据不变",
+        "将全部未读任务标记已读",
+    ]
+    for line in observable:
+        assert not audit8_judge.degenerate(line), f"误判为退化：{line}"
+
+
+def test_real_flat_sentences_still_flagged():
+    """补漏词后真正的模糊结论仍要被判退化（不放松判据、不刷分）。"""
+    for line in ("页面正常展示，可进行查询操作。", "查询正常返回，详情区正常渲染本次结果。"):
+        assert audit8_judge.degenerate(line), f"漏判模糊结论：{line}"
