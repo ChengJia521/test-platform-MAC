@@ -315,6 +315,14 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
             units=_units)
         if q_stat["dropped"]:
             _append_steps(jid, [f"[条数配额] {quota.summary(q_stat)}"])
+        # 确定性质量闭环（quality_close）：补 I 清理说明、J/E 缺的异常与边界。
+        # 放在配额裁剪**之后**——缺口修复用例是覆盖面兜底，不能被配额当普通
+        # 用例裁掉（P0-1 的教训）；close 本身幂等（模块已有该类用例就不再补）。
+        from core.generator import quality_close
+        merged, qc_stat = quality_close.close(merged)
+        if qc_stat["anomaly_added"] or qc_stat["boundary_added"] or qc_stat["cleanup_fixed"]:
+            _append_steps(jid, [f"[质量闭环] 补清理 {qc_stat['cleanup_fixed']}、"
+                                f"异常 {qc_stat['anomaly_added']}、边界 {qc_stat['boundary_added']}"])
         out["cases"], out["count"] = merged, len(merged)
         merged_meta = dict(meta or {})
         merged_meta["pending_items"] = items
