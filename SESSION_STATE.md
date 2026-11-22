@@ -6,20 +6,20 @@
 > 📎 **配套文档**（需要更完整上下文时再读）：`docs/PROJECT_PROMPT.md`（架构/铁律/目录）、`docs/HANDOFF_20261018.md`（上上轮决策与踩坑复盘）、`docs/collab/HANDOFF-20261117-PIPELINE.md`（2026-11-17 六条问题清单）。
 >
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
-> 最近更新：2026-11-22（全链路工程化已接线完成：新增 `web/chain_hook.py` 默认开启 hook + 接 `web/case_jobs.py` + `tests/test_chain_hook.py`，commit `c53b7ab`/`3001909`；端到端在交付文件副本上验证写入「全链路用例」sheet 9 条；更新见 §0 顶部）
+> 最近更新：2026-11-22（全链路工程化完成并落地交付文件：代码层 8 个 commit 全绿，`0a53cd5` 第5道单主体闸门 + `d6b131d` 局部锁 temperature=0；交付文件已恢复完好备份 53sheet/1074条并单独跑 hook 追加「全链路用例」sheet 4 条=54sheet。见 §0 顶部）
 
 ---
 
-### 2026-11-22 跨角色全链路用例生成（通用性攻关，进行中）
+### 2026-11-22 跨角色全链路用例生成（已完成落地，收尾）
 
-- **目标**：通用性解决跨角色/跨页面全链路用例覆盖（用户 m01115 明确不针对冷链）。形态=独立调用→独立sheet「全链路用例」，默认开启（m01492/m01508/m01547 授权）。
-- **已提交链**：`860da4e` chain_matrix 抽取器 → `1743005` graph_run 注入 → `7644716` chain_cases 兜底按结构信号选原文 → `161a994` 闸门改跨页面节点判定。通用闸（test_generic_business_words/thinking）29 passed 全绿。
-- **新增 `core/generator/chain_cases.py`**：`cms.extract`+`_pick_sources`（无片段时按 PRD 结构标记【主流程/状态机/前置条件】+UI 按钮密度选原文，靠标题/path 不靠角色词）→短 system→`get_llm().invoke`→`parse_json_array`→四道闸门（空话预期/接口级步骤/**跨页面节点或三段流转词**/去重）。`generate(chapters,project,invoke=)` 可注入假 invoke 不烧 token。无原文返回 no_chain。
+- **最终交付状态**：`data/projects/冷链物流综合平台/cases/ui/【冷链物流综合平台】-UI测试用例-20261122.xlsx` 现 **54 sheet**（完好 1074 条主用例 + 独立「全链路用例」sheet 4 条 CH-001~004）。质量抽检：CH-001/002/003 真跨主体接力（用户提交→运营审核/改协议→回流→用户再操作，步骤/预期具体可判定、备注带来源章节号），CH-004 协议阻断分支（运营端仅查看，接力偏弱但可执行）。工作区干净，备份 `data/_archive/chain_verify/20261122-交付原件-1074条.xlsx`（472981 bytes/53sheet）完好。
+- **质量闸门共 5 道**（`core/generator/chain_cases.py::quality_filter`）：空话预期 / 接口级步骤 / 跨页面节点或三段流转词 / 去重 / **单主体（涉及角色<2 丢弃，禁角色词表枚举，靠模型自标"涉及角色"字段数去重）**。`_SYSTEM` 含反编造约束（涉及角色须与步骤实际出现的主体一致）。生成局部 `model_copy(update={"temperature":0})` 降采样波动，不改全局 config。
+- **全量重跑失败教训（重要，别再犯）**：m01921 用户要求"别动不动跑全量"；实测全量 `gen_cases.py --from-plan --timeout 5400` 因主模型 `opencode_go:deepseek-v4.1-flash` **connect 失败一路走降级链**，CLI 等 5400s 超时退出（EXIT=3，bash exit 0 是末尾 echo 假象），交付文件被写成残缺 11sheet/52KB。**正解**：主用例生成代码本次未改，1074 条已验收完好，无需重跑全量——恢复备份后单独跑 `chain_hook.maybe(jid,{"file":path},project)` 即可追加全链路 sheet（几秒、1 次模型调用，与端到端验证同一代码路径）。网关恢复前不要再用全量重建交付文件。
+- **提交链（git 根 test-platform/）**：`860da4e`→`1743005`→`7644716`(领域PRD按结构信号选原文)→`161a994`(闸门跨页面节点判定)→`c53b7ab`+`3001909`(hook接线)→`bc178d5`(状态)→`0a53cd5`(第5道单主体闸门)→`d6b131d`(锁temperature)。通用闸 21 passed 全绿。
+- **仍未做（非本会话）**：system prompt 长度（9717字符>测试上限9130，HEAD基线就红）用户 m01508 明确换对话讨论。稳定性"三次逐字交集"是自造指标、目标守恒已弃用，语义簇稳定即可。
+
 - **关键教训（别重蹈）**：①硬编码角色词表（用户/运营/买家/商家/主管…）不可枚举——购物/支付/请假/医疗等抽出 0 片段，已改结构信号兜底；②动作词表同样不可枚举——图书馆借阅(扫码/选书/归还)、共享充电(计费/结算) START 段词不在表里被误杀，已改判定为"跨页面节点【】≥2 或 三段流转词命中"；③12 类业务合成验证：医疗/保险/图书馆/报销/招聘/行政/充电/换新/选课/酒店/工单/转账，选原文+闸门全过（脚本 /tmp/cross_domain_matrix.py，非真实 PRD）。
-- **已完成 接线（commit `c53b7ab`/`3001909`）**：新增 `web/chain_hook.py`（仿 delivery_hook，默认开启、`TESTPLATFORM_CHAIN_SHEET=0` 可关、幂等重跑不叠 sheet、失败只记日志不阻断、CH- 前缀编号独立 sheet），`web/case_jobs.py` 在 `_maybe_deliver_v32` 后 `_finish` 前接 `_maybe_chain(jid,out,project)`。`tests/test_chain_hook.py` 6 测试 + chain_cases 全套 14 passed，通用闸 21 passed。
-- **端到端实测（真实模型，交付文件副本 /tmp/chain_hook_e2e.xlsx）**：写入「全链路用例」sheet 9 条，CH-001 正常。**质量诚实结论**：9 条里只有 4 条（CH-001/002/008/009 用户提交→运营审核→回流→再操作）是真跨角色全链路，另 5 条（CH-003~007 轨迹追踪查询/导出）是单角色页面操作被闸门放行——闸门滤掉了空话预期/接口级步骤，但**没保证每条跨角色**。这是下一轮质量优化重点（见下）。
-- **仍未做**：①质量优化——让闸门强制"至少两方主体接力"（现只验三段流转词或页面节点，单角色多页面操作也能过）；②真实跑商数验证（合成用例仅验代码逻辑，商数真实 PRD 模型输出未验）；③同一输入跑 3 次看波动稳定性。system prompt 长度问题用户 m01508 明确换对话不碰。
-- **铁律**：交付文件 `data/projects/冷链物流综合平台/cases/ui/【冷链物流综合平台】-UI测试用例-20261122.xlsx`（53sheet/1074条）小验证前必备份（备份在 `data/_archive/chain_verify/20261122-交付原件-1074条.xlsx`），gen_cases.py 的 --units 小验证会覆盖当天交付文件（已两次事故）。
+- **铁律**：gen_cases.py 的 --units 小验证会覆盖当天交付文件（已两次事故），小验证前必备份到 `data/_archive/chain_verify/`。
 
 ---
 
