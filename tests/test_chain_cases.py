@@ -93,6 +93,35 @@ def test_quality_filter_drops_single_step_no_result():
     assert not kept and dropped["链路不完整"] == 1
 
 
+# 审计误杀用例（冷链 11 条被「链路不完整」丢的真实场景之一）：
+# 步骤用「审核通过/保存/重新登录」等词，既不在流转词表、也无【】按钮（nodes<2），
+# 但 4 步编号是完整跨主体链路——回归：步骤编号数兜底放行。
+_MENU_PERM = {
+    "用例标题": "【正向】运营调整角色菜单后该角色用户登录可见且删除菜单被拒",
+    "前置条件": "运营人员可访问角色管理，测试角色下有已登录用户",
+    "测试步骤": "1.平台运营人员在角色管理页给测试角色勾选报表中心菜单并保存；\n"
+                 "2.该角色用户重新登录后查看左侧菜单，可见新增的报表中心入口；\n"
+                 "3.平台运营人员尝试删除正在被角色引用的菜单，系统提示删除被拒；\n"
+                 "4.该角色用户刷新页面，报表中心入口仍正常可见。",
+    "预期结果": "角色保存后该角色用户登录可见新菜单；被引用菜单删除被拒并给出提示；用户侧菜单入口稳定生效。",
+    "备注": "来源 4.10 角色管理",
+    "涉及角色": "运营人员、用户",
+}
+
+
+def test_quality_filter_keeps_multistep_no_flow_words():
+    """多步编号的跨主体链路即便无流转词/无【】按钮也不得被「链路不完整」误杀。"""
+    c = cc._normalize(_MENU_PERM)
+    # 确认这条确实不靠动作词和按钮数放行（否则测不到步骤编号兜底）
+    blob = c["测试步骤"] + " " + c["预期结果"] + " " + c["用例标题"]
+    stages = sum(1 for grp in (cc._FLOW_START, cc._FLOW_PROC, cc._FLOW_BACK)
+                 if any(w in blob for w in grp))
+    assert stages < 3 and cc._ui_buttons(blob) < 2, "fixture 必须走步骤编号兜底路径"
+    assert len(cc._STEP_NUM.findall(c["测试步骤"])) >= 3
+    kept, dropped = cc.quality_filter([c])
+    assert kept and dropped["链路不完整"] == 0, dropped
+
+
 def test_pick_sources_commercial_business_before_tech():
     """商数：业务功能章（按钮多）自动排前，纯技术/全局章沉底——不认章节号。"""
     ch = cs.load_chapters("商用大数据")

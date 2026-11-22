@@ -46,6 +46,9 @@ _FLOW_START = ("下载", "上传", "录入", "提交", "新增", "选择", "查�
 _FLOW_PROC = ("校验", "审核", "处理", "回源", "分析", "优化", "落库", "轮询", "解析", "编排", "检索")
 _FLOW_BACK = ("返回", "反馈", "结果", "页面", "列表", "提示", "展示", "查看", "重新上传", "重新提交")
 _PAGE_WORD = re.compile(r"页面|列表|提示|展示|反馈|结果")
+# 步骤编号：跨项目通用的结构信号。真链路 3~6 步，单步伪链路 1 步——
+# 比枚举动作词可靠（领域词/按钮词都枚举不完，见历史 12 类业务误杀）。
+_STEP_NUM = re.compile(r"(?:^|[；;。\n])\s*\d+[.、)]")
 
 # 空话预期：只说"按规则处理/展示"而无具体可判定结果
 _EMPTY_EXPECT = re.compile(
@@ -167,10 +170,11 @@ def quality_filter(cases: list[dict]) -> tuple[list[dict], dict]:
             continue
         blob = steps + " " + exp + " " + str(c.get("用例标题") or "")
         stages = sum(1 for grp in (_FLOW_START, _FLOW_PROC, _FLOW_BACK) if any(w in blob for w in grp))
-        # 链路完整判定不枚举动作词（领域词不可枚举）：跨页面节点数 ≥2 即为跨页面链路；
-        # 三段流转词全命中作为保底，兼容少用【】写法的文档。两者皆无才判不完整。
+        # 链路完整判定不枚举动作词（领域词不可枚举）：命中任一结构信号即算链路——
+        # 三段流转词全命中 / 跨页面节点≥2 / 步骤编号≥3。单步伪链路三者皆无才丢。
         nodes = _ui_buttons(blob)
-        if (stages < 3 and nodes < 2) or not _PAGE_WORD.search(blob):
+        steps_n = len(_STEP_NUM.findall(steps))
+        if (stages < 3 and nodes < 2 and steps_n < 3) or not _PAGE_WORD.search(blob):
             dropped["链路不完整"] += 1
             continue
         if len(_roles(c)) < 2:
