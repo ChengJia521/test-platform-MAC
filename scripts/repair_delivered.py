@@ -15,7 +15,7 @@ from openpyxl import load_workbook
 
 from core.agents.case_agent.sheets import EXTRA_SHEETS
 from core.agents.case_agent.spec_def import ID_COL, STANDARD_COLS
-from core.generator import audit8, quality_close
+from core.generator import audit8, chapter_scope, quality_close
 from core.generator.case_validity_fix import fix_once
 
 
@@ -30,7 +30,13 @@ def _is_case_sheet(ws):
 
 
 def repair(xlsx, project, req_files, apply=False):
-    req = "\n".join(open(f, encoding="utf-8").read() for f in req_files)
+    # 审计基线与 case_finalize.py 落盘口径一致：章节库全文 ∪ 调用方补充的需求文件。
+    # 只喂子集会把章节库里真实存在的控件/文案误报成「需求与快照都没有」（冷链
+    # 「查询图层」即此假象），A 维度分数随喂哪份文本摇摆；取并集后 A 只受真实缺口
+    # 约束。脚本层一处修，对所有项目/所有调用方生效，不改用例、不改判据。
+    req_parts = [chapter_scope.full_requirement(project)]
+    req_parts += [open(f, encoding="utf-8").read() for f in req_files]
+    req = "\n".join(p for p in req_parts if p)
     wb = load_workbook(xlsx)
 
     # 逐 sheet 读，保留编号；模块取 sheet 名（与 read_workbook 口径一致）
