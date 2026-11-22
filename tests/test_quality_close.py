@@ -1,0 +1,145 @@
+# -*- coding: utf-8 -*-
+"""交付质量闭环（quality_close）的离线测试。
+
+锁五件事：① 写型用例补清理说明且幂等；② 缺边界的模块才补通用边界；
+③ 缺异常的模块复用 anomaly_backfill 补异常；④ 步骤数=预期数（C 维红线）；
+⑤ 生成内容零业务词（换项目通用），且不改动入参。
+"""
+
+from __future__ import annotations
+
+from core.generator import quality_close as qc
+
+# 业务词红线：生成内容里出现这些词说明写死了项目名词。
+_BUSINESS_WORDS = ("车辆", "冷链", "仓库", "轨迹", "图书", "读者证", "车牌")
+
+
+def _mk(module, title, steps=("1、默认加载。",), expects=("1、展示数据。",), note="", menu=None):
+    return {
+        "用例标题": title,
+        "前置条件": "1. 已登录。",
+        "测试步骤": "\n".join(steps),
+        "预期结果": "\n".join(expects),
+        "优先级": "P1",
+        "备注": note,
+        "页面菜单": menu or module,
+        "模块": module,
+        "测试结果": "",
+        "截图": "",
+    }
+
+
+def _content(case: dict) -> str:
+    return " ".join(str(case.get(k) or "") for k in
+                    ("用例标题", "测试步骤", "预期结果", "备注"))
+
+
+# -------------------------------------------------------------- fix_cleanup
+def test_write_case_gets_cleanup_note():
+    cases = [_mk("某模块", "【正向】新增一条记录",
+                 steps=("1、填写表单。", "2、点击提交。"),
+                 expects=("1、表单校验通过。", "2、页面提示新增成功。"))]
+    fixed = qc.fix_cleanup(cases)
+    assert fixed == 1
+    assert any(w in cases[0]["备注"] for w in qc._CLEANUP_WORDS)
+
+
+def test_cleanup_is_idempotent():
+    cases = [_mk("某模块", "【正向】新增一条记录", steps=("1、点击提交。",),
+                 expects=("1、提示成功。",))]
+    assert qc.fix_cleanup(cases) == 1
+    note_once = cases[0]["备注"]
+    assert qc.fix_cleanup(cases) == 0
+    assert cases[0]["备注"] == note_once
+
+
+def test_read_only_case_untouched():
+    cases = [_mk("某模块", "【正向】查询默认列表",
+                 steps=("1、进入页面。",), expects=("1、展示列表。",))]
+    assert qc.fix_cleanup(cases) == 0
+    assert cases[0]["备注"] == ""
+
+
+def test_existing_cleanup_word_not_duplicated():
+    cases = [_mk("某模块", "【正向】新增记录", steps=("1、点击提交。",),
+                 expects=("1、提示成功。",), note="测试后清理数据。")]
+    assert qc.fix_cleanup(cases) == 0
+    assert cases[0]["备注"] == "测试后清理数据。"
+
+
+# ------------------------------------------------------------- boundary_cases
+def test_boundary_cases_shape_and_no_business_words():
+    got = qc.boundary_cases("某模块", "某菜单")
+    assert len(got) == 2
+    for c in got:
+        assert c["用例标题"].startswith("【边界】")
+        assert len(c["测试步骤"].splitlines()) == len(c["预期结果"].splitlines())
+        assert c["模块"] == "某模块"
+        assert c["页面菜单"] == "某菜单"
+        assert not any(w in _content(c) for w in _BUSINESS_WORDS)
+
+
+# ---------------------------------------------------------------------- close
+def test_close_backfills_boundary_anomaly_cleanup_and_keeps_input():
+    cases = [
+        _mk("查询模块", "【正向】默认加载"),
+        _mk("写入模块", "【正向】新增记录",
+            steps=("1、点击提交。",), expects=("1、提示成功。",)),
+    ]
+    snapshot = [dict(c) for c in cases]
+    out, rep = qc.close(cases)
+
+    assert cases == snapshot  # 入参不被改动
+    assert rep["boundary_added"] == 4  # 两个模块各补 2 条边界
+    assert rep["anomaly_added"] >= 2  # 两个模块各补通用异常三件套
+    assert rep["cleanup_fixed"] >= 1
+    assert rep["total"] == len(out)
+
+    titles = [c["用例标题"] for c in out]
+    assert rep["boundary_added"] == 4  # 2 模块 × 2 条
+    assert sum(t.startswith("【边界】") for t in titles) == rep["boundary_added"]
+    assert sum(t.startswith("【异常】") for t in titles) == rep["anomaly_added"]
+    # 新增的写型用例（含清理动作）备注也要带清理说明
+    writes = [c for c in out if any(w in c["测试步骤"] for w in qc._WRITE_ACT)]
+    assert all(any(w in c["备注"] or w in c["前置条件"] for w in qc._CLEANUP_WORDS)
+               for c in writes)
+
+
+def test_close_does_not_duplicate_existing_boundary():
+    cases = [
+        _mk("查询模块", "【正向】默认加载"),
+        _mk("查询模块", "【边界】必填项为空被拦截"),
+        _mk("查询模块", "【异常】接口超时"),
+    ]
+    out, rep = qc.close(cases)
+    titles = [c["用例标题"] for c in out]
+    assert sum(t.startswith("【边界】") for t in titles) == 1
+    assert sum(t.startswith("【异常】") for t in titles) == 1
+    assert rep["boundary_added"] == 0
+    assert rep["anomaly_added"] == 0
+
+
+def test_close_output_shape_and_no_business_words():
+    cases = [_mk("某模块", "【正向】默认加载")]
+    out, _ = qc.close(cases)
+    for c in out:
+        assert list(c.keys()) == list(cases[0].keys())
+        assert not any(w in _content(c) for w in _BUSINESS_WORDS)
+
+
+# --------------------------------------------------- 新增用例预期可观测化（B 维度）
+def test_observable_expect_appends_anchor_to_vague_lines():
+    cases = [_mk("某模块", "【正向】默认加载")]
+    out, _ = qc.close(cases)
+    from core.generator.audit8_judge import degenerate
+    bad = []
+    for c in out:
+        for line in str(c.get("预期结果") or "").splitlines():
+            if line.strip() and degenerate(line):
+                bad.append(line)
+    assert bad == [], f"新增用例仍有退化预期：{bad[:5]}"
+
+
+def test_observable_expect_keeps_concrete_lines_untouched():
+    concrete = "1、页面出现必填校验提示，未产生新的提交结果。"
+    assert qc._observable_expect(concrete) == concrete
