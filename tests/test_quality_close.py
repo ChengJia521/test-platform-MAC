@@ -127,19 +127,51 @@ def test_close_output_shape_and_no_business_words():
         assert not any(w in _content(c) for w in _BUSINESS_WORDS)
 
 
-# --------------------------------------------------- 新增用例预期可观测化（B 维度）
-def test_observable_expect_appends_anchor_to_vague_lines():
+# ------------------------------------- 预期可观测化（B/H 维度，与审计同一把尺子）
+def test_observable_expect_appends_anchor_to_entityless_lines():
+    """无实体但无模糊词的句子（旧尺子漏网）也要补锚点。"""
+    entityless = "页面未崩溃，未产生异常的提交结果。"
+    got = qc._observable_expect(entityless)
+    assert "页面无报错提示" in got
+    from core.generator.audit8_judge import _H_ENTITY
+    assert _H_ENTITY.search(got)
+
+
+def test_new_cases_have_no_entityless_expectation():
     cases = [_mk("某模块", "【正向】默认加载")]
     out, _ = qc.close(cases)
-    from core.generator.audit8_judge import degenerate
+    from core.generator.audit8_judge import _H_ENTITY
     bad = []
     for c in out:
         for line in str(c.get("预期结果") or "").splitlines():
-            if line.strip() and degenerate(line):
+            if line.strip() and not _H_ENTITY.search(line):
                 bad.append(line)
-    assert bad == [], f"新增用例仍有退化预期：{bad[:5]}"
+    assert bad == [], f"新增兜底用例仍有无实体预期：{bad[:5]}"
 
 
 def test_observable_expect_keeps_concrete_lines_untouched():
     concrete = "1、页面出现必填校验提示，未产生新的提交结果。"
     assert qc._observable_expect(concrete) == concrete
+
+
+def test_observable_backfill_only_touches_fallback_notes_and_is_idempotent():
+    """只修备注含兜底标记的存量用例；产品原文案不动，且重复跑不再改。"""
+    fallback = _mk("某模块", "【异常】超时", expects=("网络恢复后重试可正常完成。",),
+                   note="通用异常兜底：超时时长以实测为准")
+    product = _mk("某模块", "【正向】查询", expects=("页面加载日志列表。",),
+                  note="产品原始用例")
+    assert qc.observable_backfill([fallback, product]) == 1
+    assert "页面无报错提示" in fallback["预期结果"]
+    assert product["预期结果"] == "页面加载日志列表。"
+    once = fallback["预期结果"]
+    assert qc.observable_backfill([fallback, product]) == 0
+    assert fallback["预期结果"] == once
+
+
+def test_close_fixes_stored_fallback_expectation():
+    """close 对存量兜底用例也补锚点（repair/收尾链共用，一处修复传播两处）。"""
+    stored = _mk("某模块", "【异常】超时", expects=("网络恢复后重试可正常完成。",),
+                 note="通用异常兜底：超时时长以实测为准")
+    out, rep = qc.close([stored])
+    assert rep["observable_fixed"] == 1
+    assert "页面无报错提示" in out[0]["预期结果"]

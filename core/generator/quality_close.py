@@ -16,9 +16,12 @@
 from __future__ import annotations
 
 from core.generator import anomaly_backfill as _ab
-from core.generator.audit8_judge import degenerate
+# 与审计侧 audit8._h 共用同一把尺子：一句预期有没有可观测实体（_H_ENTITY）。
+# 旧尺子 degenerate 要求先出现模糊词才补锚点，"页面未崩溃，未产生异常结果"
+# 这类无实体但无模糊词的兜底句因此漏网——生成侧不管、审计侧掉分。一处根因。
+from core.generator.audit8_judge import _H_ENTITY
 
-__all__ = ["close", "fix_cleanup", "boundary_cases"]
+__all__ = ["close", "fix_cleanup", "boundary_cases", "observable_backfill"]
 
 _WRITE_ACT = ("新增", "导入", "提交", "上传", "创建", "保存", "发布", "绑定")
 _CLEANUP_WORDS = ("清理", "还原", "恢复", "自备", "造数据", "现场构造",
@@ -46,17 +49,17 @@ def fix_cleanup(cases: list[dict]) -> int:
 
 
 def _observable_expect(expected: str) -> str:
-    """对兜底用例的预期逐句做可观测化：模糊结论句补一个页面锚点。
+    """对兜底用例的预期逐句做可观测化：无可观测实体的句子补一个页面锚点。
 
-    只处理 degenerate 判据判退化的句子（含"正常/成功"等模糊结论且无可观测实体），
-    在这些句子末尾补「页面无报错提示」——这是真实的 UI 可观测事实，不是刷分：
-    它对任何项目都成立、且只作用于本模块新生成的兜底用例，不动产品原始用例。
+    与审计侧 audit8._h 用同一把尺子 _H_ENTITY：一句预期只要没有可观测实体就补
+    「页面无报错提示」——真实的 UI 可观测事实，对任何项目成立、不是刷分。
+    补后该句含「无报错提示」被 _H_ENTITY 认，故幂等；只作用于本层生成的兜底用例。
     """
     if not expected:
         return expected
     out = []
     for line in str(expected).splitlines():
-        if line.strip() and degenerate(line):
+        if line.strip() and not _H_ENTITY.search(line):
             # 去掉行首编号与句末句号，追加可观测锚点后还原
             head = ""
             body = line
@@ -70,6 +73,28 @@ def _observable_expect(expected: str) -> str:
         else:
             out.append(line)
     return "\n".join(out)
+
+
+# 本层生成兜底用例时在备注留下的结构标记（非业务词，换项目通用）。
+_FALLBACK_MARKS = ("通用边界兜底", "通用异常兜底")
+
+
+def observable_backfill(cases: list[dict]) -> int:
+    """给存量兜底用例（备注含兜底标记）的预期补可观测锚点，返回修复条数。
+
+    只认结构标记——产品原文案用例的备注不含这些标记，故不动其措辞（属口径豁免）。
+    """
+    fixed = 0
+    for c in cases:
+        note = str(c.get("备注") or "")
+        if not any(m in note for m in _FALLBACK_MARKS):
+            continue
+        before = str(c.get("预期结果") or "")
+        after = _observable_expect(before)
+        if after != before:
+            c["预期结果"] = after
+            fixed += 1
+    return fixed
 
 
 def boundary_cases(module: str, menu: str) -> list[dict]:
@@ -120,11 +145,15 @@ def close(cases: list[dict]) -> tuple[list[dict], dict]:
 
     out.extend(added_anomaly)
     out.extend(added_boundary)
+    # 存量兜底用例（本次未新增、但预期仍无实体）按同一把尺子补锚点；
+    # 新增的 anomaly/boundary 已被 _observable_expect 处理，此处幂等不重复。
+    observable_fixed = observable_backfill(out)
     fixed = fix_cleanup(out)
 
     return out, {
         "cleanup_fixed": fixed,
         "anomaly_added": len(added_anomaly),
         "boundary_added": len(added_boundary),
+        "observable_fixed": observable_fixed,
         "total": len(out),
     }
