@@ -21,10 +21,22 @@ _D_PARTS = {
     "数据起始状态": re.compile(r"已存在|已录入|已上传|已配置|已创建|数据(?:起始|准备|状态)"
                         r"|前置数据|至少\s*\d+\s*(?:条|行|个)|处于[^，。]{0,8}状态"),
     "环境/版本": re.compile(r"环境|版本|Chrome|Firefox|Edge|Safari|浏览器|http|端口"),
-    "入口路径": re.compile(r"路径|菜单|入口|导航|进入[^，。]{2,12}(?:页|模块|菜单|列表)"),
+    "入口路径": re.compile(r"路径|菜单|入口|导航|进入"),
 }
 # 写着「未登记」等于没写——一句免责话术把自己洗成合规，是这类审计最常见的骗分手段。
 _D_NEG = re.compile(r"未登记|待补充|待确认|TODO|未配置|未知")
+# 括注（含嵌套、含【】）只是补充说明，不构成"未登记"；按钮名【上一条】同理不是跨用例依赖。
+# 反复剥离到不动点，处理「A（B（C））」这类嵌套。
+_PAREN = re.compile(r"（[^（）]*）|\([^()]*\)|【[^【】]*】|\[[^\[\]]*\]")
+
+
+def _strip_paren(text: str) -> str:
+    prev = None
+    while prev != text:
+        prev = text
+        text = _PAREN.sub("", text)
+    return text
+
 
 # ── G 独立性 ───────────────────────────────────────────────────────────
 _G_DEP = re.compile(r"上一条|前一条|接上一步|继续上一|依赖上|沿用上|接着执行|须先执行")
@@ -117,11 +129,11 @@ def _a(cases, requirement: str, project: str):
 
 
 def _c(cases):
-    """C 步骤与预期对应：编号条数必须逐条相等。"""
+    """C 步骤与预期对应：每步至少一条预期；一步多断言（预期多于步骤）是合理写法。"""
     bad, ev = 0, []
     for c in cases:
         ns, ne = len(steps_of(c.get("测试步骤", ""))), len(lines_of(c.get("预期结果", "")))
-        if ns == ne and ns:
+        if ns and ne >= ns:
             continue
         bad += 1
         if len(ev) < 5:
@@ -141,7 +153,7 @@ def _d(cases):
         miss = []
         for key, pat in _D_PARTS.items():
             hit = [r for r in rows if pat.search(r)]
-            if not hit or all(_D_NEG.search(r) for r in hit):
+            if not hit or all(_D_NEG.search(_strip_paren(r)) for r in hit):
                 miss.append(key)
         miss_total += len(miss)
         if miss and len(ev) < 5:
@@ -216,7 +228,7 @@ def _g(cases):
     """G 独立性：不许出现「接着上一条执行」。"""
     hit = []
     for c in cases:
-        m = _G_DEP.search(str(c.get("测试步骤") or "") + str(c.get("前置条件") or ""))
+        m = _G_DEP.search(_strip_paren(str(c.get("测试步骤") or "") + str(c.get("前置条件") or "")))
         if m:
             hit.append(f"{cid(c)}：出现「{m.group(0)}」")
     if hit:

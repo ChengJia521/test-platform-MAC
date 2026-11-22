@@ -96,6 +96,51 @@ def test_dependency_between_cases_hits_g():
     assert g["score"] < 2
 
 
+def test_account_role_with_pending_paren_not_false_positive():
+    """账号写全、仅括注含「待确认」，不能整行否掉账号角色（D 假阳性）。"""
+    pre = ("1. 账号与角色：平台运营（实测可见全部菜单；企业侧无账号，相关场景标【待确认】），"
+           "需具备「M」的访问权限。\n"
+           "2. 数据起始状态：环境中已存在记录。\n"
+           "3. 环境与版本：http://127.0.0.1:8080，浏览器 Chrome。\n"
+           "4. 入口路径：登录后经菜单进入「M」页。")
+    d = next(s for s in audit8.audit([_case("【正向】x", pre=pre)], "需求")["scores"]
+             if s["dim"] == "D")
+    assert d["score"] == 2
+
+
+def test_button_named_prev_not_false_positive_g():
+    """【上一条】是页面真实按钮名，不是跨用例顺序依赖（G 假阳性）。"""
+    c = _case("【正向】x", steps="1、点击【上一条】切换记录", pre=_good_pre())
+    g = next(s for s in audit8.audit([c], "需求")["scores"] if s["dim"] == "G")
+    assert g["score"] == 2
+
+
+def test_entry_path_popup_or_long_quoted_name_not_false_positive_d():
+    """入口写「弹窗」「库」或带引号长路径，都算写了入口路径（D 假阳性）。"""
+    for pre in (
+        "1. 账号与角色：平台运营 admin。\n2. 数据起始状态：库中有记录。\n"
+        "3. 环境与版本：Chrome，http://x。\n4. 已进入新增车辆弹窗且未填写任何字段。",
+        "1. 账号与角色：平台运营 admin。\n2. 数据起始状态：库中有记录。\n"
+        "3. 环境与版本：Chrome，http://x。\n4. 已从列表进入「苏EBS3001-测试勿动」的车辆画像页。",
+        "1. 账号与角色：平台运营 admin。\n2. 数据起始状态：库中有记录。\n"
+        "3. 环境与版本：Chrome，http://x。\n4. 企业数据已批量同步进入平台企业档案库。",
+    ):
+        d = next(s for s in audit8.audit([_case("【正向】x", pre=pre)], "需求")["scores"]
+                 if s["dim"] == "D")
+        assert d["score"] == 2, f"误判缺入口路径：{pre.splitlines()[-1]}"
+
+
+def test_step_multi_assert_not_false_positive_c():
+    """一步多断言（3 步 5 预期）是合理写法，不该判步骤预期错位；真少预期仍要挡。"""
+    steps = "1、进入列表\n2、查看失败原因列表\n3、逐行核对"
+    expects = "1、列表展示\n2、成功 10 行\n3、失败 3 行\n4、逐行失败原因\n5、统计卡更新"
+    sc, _ = audit8_dims.run_dim("C", [_case("【异常】x", steps=steps, expects=expects)])
+    assert sc == 2
+    # 预期少于步骤（真错位）仍要扣分，判据没放松
+    sc2, _ = audit8_dims.run_dim("C", [_case("【异常】x", steps=steps, expects="1、列表展示")])
+    assert sc2 < 2
+
+
 def test_strict_mode_rejects_any_zero():
     """严苛模式：任一 0 分项直接打回，不看总分。"""
     c = _case("【正向】x", expects="1、页面正常展示。", pre=_good_pre())
