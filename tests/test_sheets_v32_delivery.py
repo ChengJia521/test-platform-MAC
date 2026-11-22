@@ -104,3 +104,5 @@ def test_default_chain_still_uses_platform_ids(tmp_path):
     assert "待澄清清单" not in wb.sheetnames
     assert meta["pending_out"] is not None
     assert set(sheets.EXTRA_SHEETS) >= {"文档信息", "知识库检索摘要", "待澄清清单"}
+    # 全链路用例是独立交付物（CH- 编号），读取侧不得当成模块主用例统计/审计
+    assert "全链路用例" in sheets.EXTRA_SHEETS
