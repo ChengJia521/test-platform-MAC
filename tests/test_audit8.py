@@ -393,3 +393,25 @@ def test_real_flat_sentences_still_flagged():
     """补漏词后真正的模糊结论仍要被判退化（不放松判据、不刷分）。"""
     for line in ("页面正常展示，可进行查询操作。", "查询正常返回，详情区正常渲染本次结果。"):
         assert audit8_judge.degenerate(line), f"漏判模糊结论：{line}"
+
+
+def test_product_literal_entities_not_flagged():
+    """产品原文案里的具体值（英文引号取值/日期/具体入口）本就是可观测实体，
+    不该因旧正则不认而误判退化——这是 H 维度判据假阳性，改判据而非改用例。"""
+    observable = [
+        '主体类型默认"企业"',
+        "标题区查询时段为2026-05-25 08:00至09:00。",
+        "页面提供模板下载入口与文件上传入口。",
+        "操作成功后页面提示提交成功。",
+    ]
+    for line in observable:
+        assert not audit8_judge.degenerate(line), f"误判为退化：{line}"
+
+
+def test_verb_phrase_flat_sentences_still_flagged():
+    """补实体形态后，带泛动作词的模糊结论仍要被判退化（不放松判据）。
+
+    验证「下载/上传/入口」只收具体形态、没收裸动作词，否则这几句会被误放行。
+    """
+    for line in ("数据下载正常。", "列表上传正常。", "查询入口正常。", "功能运行正常。"):
+        assert audit8_judge.degenerate(line), f"漏判模糊结论：{line}"
