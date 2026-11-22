@@ -97,9 +97,11 @@ def _pick_sources(chapters: dict, fragments: list[dict], max_chapters: int) -> l
         return 1 if any(mk in head for mk in _STRUCT_HINT) else 0
 
     def score(n: str) -> tuple:
-        # 有 fragment 来源优先；否则结构标记 + UI 按钮密度排序
+        # role 链来源真正前置（覆盖模块面广）；其余按结构标记 + UI 按钮密度。
+        # 注意不能用 `any(n in f["sources"] ...)`：nums 全来自 fragment 来源，
+        # 该条件对所有候选恒真，会让 role 优先失效、只剩按钮密度把 role 章挤掉。
         return (
-            1 if n in role_nums or any(n in f["sources"] for f in fragments) else 0,
+            1 if n in role_nums else 0,
             struct_score(n),
             _ui_buttons(str((chapters.get(n) or {}).get("text") or "")),
         )

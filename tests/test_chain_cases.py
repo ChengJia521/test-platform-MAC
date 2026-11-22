@@ -122,6 +122,20 @@ def test_quality_filter_keeps_multistep_no_flow_words():
     assert kept and dropped["链路不完整"] == 0, dropped
 
 
+def test_pick_sources_role_before_button_dense_component():
+    """role 链来源必须排在按钮更多的 component 来源前——覆盖模块面靠 role 链。"""
+    ch = {
+        "4.1.2": {"title": "基础信息主流程", "path": "业务>基础信息", "text": "用户提交审核查看结果"},
+        "4.99.1": {"title": "组件调用", "path": "技术>组件", "text": "【查询】【提交】【导出】【返回】【刷新】按钮"},
+    }
+    frags = [
+        {"kind": "role", "sources": ["4.1.2"], "chain": [], "branches": []},
+        {"kind": "component", "sources": ["4.99.1"], "chain": [], "branches": []},
+    ]
+    nums = cc._pick_sources(ch, frags, 7)
+    assert nums[0] == "4.1.2", ("role 来源须前置", nums)  # 修复前按钮多的 4.99.1 会挤到第一
+
+
 def test_pick_sources_commercial_business_before_tech():
     """商数：业务功能章（按钮多）自动排前，纯技术/全局章沉底——不认章节号。"""
     ch = cs.load_chapters("商用大数据")
