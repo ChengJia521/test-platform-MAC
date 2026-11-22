@@ -72,6 +72,27 @@
 一条命令搞定：`python3 scripts/setup_agent_env.py`；自检 `--check`（八项全 ✓ 才算装好）。
 完整清单、今日真实踩坑记录与验收方法：`docs/collab/AGENT-ONBOARDING-20261113.md`。
 
+## 0.5 改 prompt 的最终标准（2026-11-22 定稿）
+
+凡改 `core/agents/case_agent/prompt*.py` 等进模型上下文的提示词，一律守**双层闸**。
+
+**第一层·质量闸（唯一算质量的证据）**：真机 A/B——同一份需求，改前/改后各生成一次
+（`temperature` 调 0 消波动），用 `scripts/case_audit.py`（audit8 8 维）分别打分对比；
+改完才跑，是闭环最后一步；没提升就回滚。单次 A/B 只作参考，需多需求/多样本才下结论。
+没有 A/B 就不许声称"质量提升"——token、测试、对照数都不是质量证据。
+
+**第二层·形式闸（只防回归，不证明变好）**：
+- `SYSTEM_PROMPT` token ≤ 基线（cl100k 代理口径，2026-11-22 实测 8499）
+- prompt 相关测试全绿（锚点 `test_case_prompt_unify.py` 等），通用闸双域绿、0 业务词
+- 正反对照样例数 ≥ 基线
+
+**形式闸过 ≠ 质量达标。** 汇报必须分开写：形式闸结果 + 质量闸结果（或"未跑 A/B"）。
+
+**已论证不做、别再重提**：
+- 消除 13 节互引改自包含——违背 `prompt_sections.py:10` 瘦身口径（9554→~7000），必增 token
+- 从 prompt 拆"评审尺子"——8 维口径真源在 `core/generator/dimensions.py`，`test_case_prompt_unify.py:50` 钉住"只定义一次"
+- 按长度砍、挪位置省 token——用户目标已从"长度"改为"高质量"（m00100）
+
 ---
 
 # Ponytail, lazy senior dev mode
