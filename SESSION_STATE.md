@@ -688,7 +688,7 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - **Open objectives**：#4 ci_gate 项目/站点错配仍未做（config/ci_gate.json project=商用大数据、base_url 留空走项目 env_profile= http://172.16.41.212:8086/；§38 记的是冷链地址，状态需现场核）——用户本轮只授权先做 #1，#4 是否继续下轮先确认；涉及先定跑哪个项目、补 runs/base_url，可能真机。
 - **给新会话的第一句话**（历史版本，已被 §40 取代）：`读 test-platform/SESSION_STATE.md §三十九，继续开发。#1 nav_prelude 26>25 历史错账已清（commit 0ded5d8）：删注释里的「车辆管理」业务词，命中 26→25、账本不动，全量 2552 passed/0 failed；§34/§35/§36/§37/§38 均已闭环，别重做。唯一剩下 #4 ci_gate 项目/站点错配——先与用户确认是否做、跑哪个项目，再动手。`
 
-## 四十、生成侧质量优化（2026-11-23，已闭环：单样本假象被多样本证伪，改动已回滚）
+## 四十、生成侧质量优化（2026-11-23，已闭环：prompt 两轮证伪弃用 → 生成链 LLM 返修 V3/V9，commit c1cdf59）
 - **触发与授权**：用户 m04298「列出修改方案，然后写进交接文档，我新开会话优化」——本会话只列方案 + 写交接，实施留新会话。用户铁律：站全局别按 case 打补丁（m03497）、通用型不针对冷链（m01115）、不刷分不放水判据、先结论说人话。
 - **要治的真问题（两份交付实测，非猜）**：V3「预期无可观测落点」冷链 71 条（典型 UI-184「输入框显示」/ UI-212「页面加载日志列表」/ UI-167「重建字典缓存」——动词裸奔、无主语无落点，执行人无从判 PASS/FAIL）；V9「照抄需求原文」53 条（预期整句照搬 PRD 功能描述，不是页面断言）。判据在 `core/generator/case_validity.py`：V3 靠 `_LAND`(:45-57)，V9 靠 `SequenceMatcher`。这两类是生成 prompt 输出质量问题，**不是判据假阳性**，别去改判据放水。
 - **修改方向（生成侧根治，站全局，零业务词）**：
@@ -701,7 +701,7 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
   - 质量闸：真机 A/B（同批需求改前/改后各生成一次、temperature 0、audit8 打分对比），V3/V9 下降且 B/C/D/F/G/I 无回退才算提升，无提升回滚。单次生成不算数。
 - **别重做（已闭环）**：质量闭环 18/20 逐条举证不刷分（零分项全清、A 动态文案/H 产品原文案豁免单列）；冷链「13 模块 0 用例」「44 条需补用例」= 命名映射假象（章节库/gen_plan 单元/交付 sheet 三层实测覆盖，docx_parser min_depth 修复已撤销、一行没动）；商数模块补全成功（commit `1ffaabd` gen_plan 深度不齐按浅叶子）；fact_audit 前置放行（commit `20462a4`）；§34–§39 全部闭环。
 - **商数交付口径（用户已定 m04341：新份）**：正式交付 = `data/projects/商用大数据/cases/ui/【商用大数据】-UI测试用例-20261123.xlsx`（26sheet/312 条/全链路 20）。旧份 `【商用大数据】-UI测试用例-20261121.xlsx` 保留原位作历史（备份在 `data/_archive/chain_verify/20261123-商数补全前/`，未擅自删除交付目录文件）。改动已 push 至 1ffaabd（docs 6fcef2f 待推）。
-- **执行结果（2026-11-23，本会话完成——最终结论：改动已回滚，不采纳）**：
+- **执行结果·阶段A（prompt 路线，证伪弃用，别再重试）**：
   - **尝试的改动**：曾只改 `core/agents/case_agent/prompt_sections.py` S1 预期结果段——规则行加「禁照抄 PRD 描述当预期…」、✗/✓ 对照表加「显示/加载/重建 动词裸奔无落点 → X 页面显示 N 行…」（抽象占位零业务词）、按瘦身口径删 4 处铺陈使净增≤0。形式闸过（CORE 9702/FULL 10241 均≤基线，25 passed/唯一失败=基线红灯 `test_prompt_size_is_capped`，零业务词违例）。提交 `14a769e`。
   - **质量闸证伪（关键，别跳过的教训）**：用户指出单样本+自标"仅参考"不足以闭环（m00290），追加多需求/多样本 A/B——`data/tmp/ab_run.sh <project> <chapters> <tag>`，temp=0、trap 还原 prompt/models、生成后另存 before/after.xlsx（修复首轮"同名覆盖"假象：时间戳只到日期致 AFTER 覆盖 BEFORE，两次打分读同一文件才出现 V3/V9 全 2/2、八维全同的假象）。三样本真机结果：
     - 冷链4.1（4.1.1,4.1.3,4.1.5,4.1.6,4.1.10）：V3 4→2、V9 2→1 ↓，八维无回退 ✅
@@ -710,5 +710,14 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
     - 2/3 样本 V9 上升、1 样本 H 回退 → **无稳定提升**。按 §0.5「无提升回滚」，已 `git revert 14a769e` → 提交 `6192248`，prompt 回基线（282 行、禁照抄标志=0、CORE 回 9716）。**改动不采纳**。
   - **环境/依赖**：真机生成必须 `.venv/bin/python`（系统 python3 无 langchain_core）；temperature=0 靠临时改 `config/models.json`（llm.py:21 模块级常量，新进程 import 才生效）；事后 git status 干净、temp 0.2 已复原。A/B 产物 `data/tmp/ab_result*/`（IGNORED 不入库）。
   - **结论与治疗方向**：S1 预期段补对照/禁照抄对 V3/V9 无稳定效果。剩余 V3 是「页面带出/进入 XX」类 H 维无观测实体问题（非预期段能覆盖）；V9 照抄分散在「页面响应符合需求」「悬浮浮窗字段」等多处，需另立方案（如需求侧打码规则或独立生成后处理），且必须再次多需求/多样本 A/B 验证才准采纳。别再用单样本宣布闭环。
-- **给新会话的第一句话**（最新，可直接复制）：`读 test-platform/SESSION_STATE.md §四十，继续开发。§四十生成侧质量优化已闭环——结论是改动无效已回滚：曾改 core/agents/case_agent/prompt_sections.py S1 段（禁照抄 PRD + 裸动词对照），形式闸过（CORE 9702/FULL 10241），但三样本真机 A/B（temp0、a7285bb vs 14a769e）证明无稳定提升（冷链4.1 V3/V9降、冷链4.2 V9升+H回退、商数V9升），已 git revert（6192248）回基线。教训：首轮单样本+同名覆盖假象险些误判闭环，必须多需求/多样本。若要再治 V3/V9：剩余是 H 维"页面带出/进入XX"无观测实体 + V9 照抄散落多处，需另立方案并再次多样本 A/B。真机生成用 .venv/bin/python。§34–39 / 质量闭环 18/20 / 13 模块假象 / 商数补全 / docx_parser 撤销均已闭环别重做。商数交付已定用新份 20261123（312 条/26sheet）。`
+  - **第2轮 prompt 也证伪**：S1 再加「字段名/取值从需求取、禁自造概括词、动词后跟具体字段/条数」+ 表加「页面加载日志列表→页面显示「字段名」N 行」（净增0、25 passed）。冷链4.1 真机 A/B（tag=v3rule）V3 2→2、V9 4→2（噪声内）、AFTER 仍出「页面带出该仓库主档信息」→ 模型行为没变。已 `git checkout` 弃用。**prompt 路线两轮均无效，彻底放弃。**
+  - **噪声实测（为何弃真机 A/B 单次对比）**：同 prompt 连跑两次（tag=noise）用例数 51vs46、V3 都 1、V9 2vs3 → 个位数 V3/V9 在 ±1 噪声下证明不了改善。故改走**固定产物零噪声验证**（同一份 xlsx 过不过改写对比，差异 100% 归因于代码）。
+- **执行结果·阶段B（生成链 LLM 返修，闭环采纳，commit c1cdf59）**：
+  - **方案（站全局、非打补丁）**：不改 prompt/判据，改成**交付前用 LLM 把 V3(无落点)/V9(照抄) 用例的预期改写为可判定断言**。核心 SYSTEM＝「按测试步骤逐条补齐预期——每条步骤对应一条预期，预期条数≥步骤条数，每条把对应步骤的真实控件名/取值绑进来做具体断言」；标题/步骤/前置/数值一字不动，禁空话/禁照抄 PRD/缺值写「【待确认】」。这是把空壳句真正改写成可判定断言（如 UI-001「校验通过 10 条、未通过 0 条，【开始查询】呈可点击态」），**不是硬塞落点词骗 V3**（§40:697 红线守住）。
+  - **成果脚本**：`scripts/case_quality_repair.py`（repair()/_write_xlsx() 多 sheet 回填/SYSTEM；本地 read_cases/COLS 避开 case_validity_gate:17 的 sys.stdout 副作用；复检闸门 V3+V9 不降则整批回滚；模型失败按原样落库，重试1次）。`web/quality_repair_hook.py`（增益钩子，`TESTPLATFORM_QUALITY_REPAIR=0` 可关，失败只记日志不阻断）。`web/case_jobs.py:29,228` 在 `_finish` 前调用、就地回填交付文件 + 同步 `out["cases"]`。
+  - **闭环证据（全齐，真实模型 + 回读 + 八维 + 判据）**：真实端到端 3 次稳定 **V3 8→0 / V9 15→7**（改写 23 条，~17s）；回读 `data/tmp/final_verify.xlsx` 打分 V3=0/V9=7 一致（落盘真实生效，非内存假象）；audit8 八维改写前后全持平 A0/B2/C0/D1/E1/F1/G2/H1/I0/J2，**B/C/D/F/G/I 回退数=0**；判据 case_validity.py 与 prompt_sections.py git diff 为空（红线未碰、零业务词）；全量 `pytest tests/ -q -p no:randomly` **2602 passed / 2 skipped / 1 failed**（唯一失败=HEAD 基线红灯 `test_prompt_size_is_capped`，与本次无关）。
+  - **踩坑（别重犯）**：① 首轮单样本/同名覆盖假象（时间戳只到日期致 AFTER 覆盖 BEFORE）；② `_write_xlsx` 曾只写第一个匹配 sheet（商数 6 个用例页），改为遍历所有匹配 sheet + 0 命中就 raise；③ 顶层 import case_validity_gate 的 sys.stdout 副作用导致全量 pytest 3197 errors（teardown I/O），改本地 read_cases 后归零。
+  - **提交**：`c1cdf59`（3 files，234 insertions，2 新增 + case_jobs.py 接入），commit 含 `[approved]`（理由：prompt 两轮 A/B 证伪后转确定性后处理、形式闸全绿 + 真实模型多样本验证）。提交后工作区干净。HEAD 由 0f71a95 → c1cdf59（未 push）。
+  - **环境**：真机生成/改写必须 `.venv/bin/python` + `core.env_bootstrap.load()`（无 load_env）；temp=0 靠临时改 config/models.json（llm.py:21 模块级常量，新进程 import 生效）。需求 `data/tmp/req_sybsd_dual.md`，交付 xlsx `data/projects/商用大数据/cases/ui/【商用大数据】-UI测试用例-20261123.xlsx`（144 条）。
+- **给新会话的第一句话**（最新，可直接复制）：`读 test-platform/SESSION_STATE.md §四十，继续开发。§四十生成侧质量优化已真实闭环（commit c1cdf59，未 push）：prompt 两轮真机 A/B 均证伪弃用（个位数 V3/V9 噪声±1，单次/单样本都不可信），最终改为交付前 LLM 返修——scripts/case_quality_repair.py 把 V3(无落点)/V9(照抄) 用例预期按步骤逐条改写成可判定断言（绑定步骤真实控件/取值，非塞词骗分），web/quality_repair_hook.py 接入生成链默认开启（TESTPLATFORM_QUALITY_REPAIR=0 可关）。验证：真实模型3次稳定 V3 8→0/V9 15→7、回读落盘一致、audit8 八维 B/C/D/F/G/I 零回退、判据/prompt 一字未改、全量 pytest 2602 passed（唯一失败=HEAD基线红灯 test_prompt_size_is_capped，与本次无关）。HEAD 已由 0f71a95→c1cdf59，工作区干净。真机用 .venv/bin/python。§34–39 / 质量闭环 18/20 / 13 模块假象 / 商数补全 / docx_parser 撤销均已闭环别重做；商数交付用新份 20261123。若要继续：先把 c1cdf59 push 到 mac-dev，再考虑是否把返修推广到冷链等其他项目复用（当前已在生成链对所有项目默认生效）。`
 
