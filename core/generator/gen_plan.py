@@ -57,12 +57,20 @@ def _is_struct(chapters: dict, key: str) -> bool:
 
 
 def _level(chapters: dict) -> int:
-    """功能层深度：优先解析器保留的 title_only 父节点，其次按前缀重建。"""
+    """功能层深度：优先解析器保留的 title_only 父节点，其次按前缀重建。
+
+    叶子深度齐时，功能层是父层（D-1）；深度不齐时，浅叶子本身就是功能层（min）。
+    深度不齐仍取 D-1 会把并列的同级功能并进一个单元，使整类功能永远生成不出来
+    （真机踩过）。纯结构判据：不认业务词，也不认具体章节号。
+    """
     only = [k for k in chapters if (chapters.get(k) or {}).get("title_only")]
     if only:
         return min(_depth(k) for k in only)
     depths = {_depth(k) for k in chapters}
-    return max(1, min(depths) - 1) if depths else 1
+    if not depths:
+        return 1
+    shallowest = min(depths)
+    return max(1, shallowest - 1) if len(depths) == 1 else shallowest
 
 
 def func_of(key: str, chapters: dict, level: int | None = None) -> str:

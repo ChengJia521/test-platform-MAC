@@ -83,3 +83,31 @@ def test_unit_name_falls_back_to_chapter_number():
     """正文没入口名、也没有菜单出处 → 仍是章节号（不许编名字）。"""
     chapters = _chapters("本页只描述权限点，不给导航。")
     assert gen_plan._unit_name("4.1", chapters, ["4.1"], "") == "4.1"
+
+
+# ---- 功能层深度：深度不齐时浅叶子本身即功能层 ------------------------------
+# 商数章节库只存叶子节、深度不齐（3/4/5），旧逻辑 min-1=2 把车辆 3.1.1 与
+# 船舶 3.1.2 并进 3.1 一个单元，船舶/地图组件永远生成不出来（2026-11-23）。
+
+
+def test_level_even_depth_uses_parent():
+    """深度齐（如冷链全 3 段）→ 功能层仍是父层 D-1，行为不变。"""
+    assert gen_plan._level({"4.1.1": {}, "4.2.1": {}, "4.3.1": {}}) == 2
+
+
+def test_level_uneven_depth_uses_shallowest_leaf():
+    """深度不齐（商数 3/4/5）→ 功能层=最浅叶子，车辆/船舶/组件各自成单元。"""
+    chapters = {
+        "3.1.1.1": {}, "3.1.2.1": {},   # 车辆/船舶（4 段）
+        "3.2.1": {}, "3.3.1.1.1": {},   # 地图组件/更深子节（3/5 段）
+    }
+    assert gen_plan._level(chapters) == 3
+
+
+def test_level_empty_chapters():
+    assert gen_plan._level({}) == 1
+
+
+def test_level_title_only_parent_still_wins():
+    """解析器保留了父节点时仍以父节点为准，不受新分支影响。"""
+    assert gen_plan._level({"3.1": {"title_only": True}, "3.1.1.1": {}}) == 2
