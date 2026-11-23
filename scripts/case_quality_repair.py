@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 
@@ -52,7 +53,7 @@ SYSTEM = """你是测试用例预期结果改写器。只输出JSON数组，数�
 规则：
 1. 用例标题与输入完全一致（定位键）。
 2. 只改预期结果；步骤/业务动作/字段/数值一字不动。
-3. 预期按步骤顺序逐条编号 1、2、3…，每条预期主语是对应步骤操作的对象，取值用「」包住步骤里的真实值，状态写清选中/未选中、显示/隐藏、条数。
+3. 预期按步骤顺序逐条编号 1、2、3…，每条预期主语是对应步骤操作的对象，取值用「」包住步骤里的真实值，状态写清选中/未选中、显示/隐藏、条数。需求原文里用弯引号“”引用的文案必须原样保留弯引号，不要转成「」（无出处的文案转直角引号会被判为不可溯源）。
 4. 每一条预期都必须自带至少一个能直接在页面看到的可核落点：阿拉伯数字、「真实取值」、或"显示/展示/加载/回显/保持不变/一致/置灰/可见/提示/不显示"等状态词。
 5. 描述系统内部动作或机制（回到第一页、保持未丢失、地址栏为、下钻、打点、回写、取数、锁定、回填）时，改写成用户在页面上实际看到的结果，例如"分页显示第 1 页""三个区域显示内容保持不变""地址栏显示的值与配置一致""地图显示对应车辆点位""字段回显真实取值""相关字段置灰不可编辑"。落点必须是原文语义的等价表述，不得凭空编造数值或控件名；需求与步骤都没有页面表现的，追加"（页面表现【待确认】）"。
 6. 禁止「页面可见/系统正常/显示XX页面」空话，禁止照抄PRD功能描述句。
@@ -69,9 +70,9 @@ SYSTEM2 = """你是预期结果逐行修订器。输入是若干条"缺少可核
 
 
 def _ask(system: str, items: list[dict], model: str) -> tuple[list[dict], str]:
-    """调模型改写，重试 1 次；返回 (解析后的数组, 错误信息)。"""
+    """调模型改写，最多 3 次；返回 (解析后的数组, 错误信息)。"""
     err = ""
-    for _ in range(2):
+    for _ in range(3):
         try:
             body, _cost = chat(
                 model,
@@ -106,9 +107,39 @@ def _bare(case: dict) -> list[str]:
     return [e for e in _lines(str(case.get(COL_EXPECT) or "")) if not _LAND.search(e)]
 
 
+_NUM_RE = re.compile(r"\d+(?:\.\d+)?")
+
+
+def _semantic_ok(old: str, new: str, step: str) -> bool:
+    """语义闸：挡住「删光业务内容只塞个落点词」和「改数值」两类伪修复。
+
+    判据：① 原行数值必须全部保留（防改数/丢数）；② 新行长度 ≥ 原行的 60%
+    （防删内容塞「显示正常」这种空壳）。规则5 把内部动作改成等价页面可见结果
+    本就会换词，所以不用词级比对。
+    ponytail: 两个粗判据，不做语义向量；挡住明显伪修复即可。
+    """
+    old, new = str(old or ""), str(new or "")
+    if not old or not new:
+        return False
+    for num in set(_NUM_RE.findall(old)):
+        if num not in new:
+            return False
+    return len(new.strip()) >= len(old.strip()) * 0.6
+
+
+def _pending_marked(cases: list[dict]) -> list[dict]:
+    """从用例里抽出带【待确认】标记的预期行——这些是「需外部补信息」，不算真修复，需单列并进台账。"""
+    out = []
+    for c in cases:
+        for line in _lines(str(c.get(COL_EXPECT) or "")):
+            if "待确认" in line:
+                out.append({"用例标题": str(c.get(COL_TITLE) or ""), "行": line})
+    return out
+
+
 def repair(cases: list[dict], req: str, model: str = MODEL) -> dict:
     """返回 {"cases","changed","before","after","note"}。任何失败按原样返回。"""
-    out = {"cases": cases, "changed": 0, "before": {}, "after": {}, "note": ""}
+    out = {"cases": cases, "changed": 0, "before": {}, "after": {}, "note": "", "pending": []}
     if not cases:
         return out
     before, after, t0 = _score(cases, req), None, time.time()
@@ -152,7 +183,8 @@ def repair(cases: list[dict], req: str, model: str = MODEL) -> dict:
             for d in d2:
                 t = str(d.get(COL_TITLE) or "").strip()
                 o, n = str(d.get("原行") or "").strip(), str(d.get("新行") or "").strip()
-                if t and o and n:
+                # 语义闸：改写的行必须保住原行业务实体，挡住「删内容塞状态词」的伪修复
+                if t and o and n and _semantic_ok(o, n, ""):
                     fixes.setdefault(t, {})[o] = n
             if fixes:
                 fixed2 = []
@@ -171,14 +203,22 @@ def repair(cases: list[dict], req: str, model: str = MODEL) -> dict:
     changed = sum(1 for o, n in zip(cases, fixed)
                   if str(o.get(COL_EXPECT)) != str(n.get(COL_EXPECT)))
     out["after"] = {k: after.get(k, 0) for k in ("V3", "V9")}
-    # 复检闸门：V3+V9 总数没下降就把整批回滚——改坏不如不改。
+    # 复检闸门：V3 必须下降且 V9 不许增加——改坏不如不改。
+    # 用总数会被"V3 降1、V9 涨1"抵消蒙混过去（实测：pass1 引入 V9 照抄后 pass2 清了 V3，总数不变被误回滚）。
     btot = before.get("V3", 0) + before.get("V9", 0)
     atot = after.get("V3", 0) + after.get("V9", 0)
-    if atot >= btot:
-        out.update(note=f"改写未使 V3/V9 下降（{btot}→{atot}），整批回滚")
+    v3d = after.get("V3", 0) < before.get("V3", 0)
+    v9d = after.get("V9", 0) < before.get("V9", 0)
+    no_worse = after.get("V3", 0) <= before.get("V3", 0) and after.get("V9", 0) <= before.get("V9", 0)
+    if not ((v3d or v9d) and no_worse):
+        out.update(note=f"改写无有效下降或恶化了指标（V3 {before.get('V3',0)}→{after.get('V3',0)} "
+                        f"V9 {before.get('V9',0)}→{after.get('V9',0)}），整批回滚")
         return out
-    out.update(cases=fixed, changed=changed,
-               note=f"改写 {changed} 条，V3/V9 {btot}→{atot}，耗时 {round(time.time()-t0,1)}s")
+    pending = _pending_marked(fixed)
+    out.update(cases=fixed, changed=changed, pending=pending,
+               note=f"改写 {changed} 条，V3/V9 {btot}→{atot}，"
+                    f"其中带【待确认】标记 {len(pending)} 行（需外部补信息，非真修复），"
+                    f"耗时 {round(time.time()-t0,1)}s")
     return out
 
 

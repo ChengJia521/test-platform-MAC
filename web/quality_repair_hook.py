@@ -13,7 +13,7 @@ import os
 from web.job_store import _append_steps
 
 
-def maybe(jid: str, out: dict, requirement: str) -> None:
+def maybe(jid: str, out: dict, requirement: str, project: str = "") -> None:
     """主交付文件已落盘后调用；就地返修预期结果，失败只记日志。"""
     if str(os.environ.get("TESTPLATFORM_QUALITY_REPAIR") or "").strip() == "0":
         return
@@ -35,8 +35,22 @@ def maybe(jid: str, out: dict, requirement: str) -> None:
         _write_xlsx(path, path, res["cases"])  # 就地回填预期列
         out["cases"] = res["cases"]  # 同步内存，前端展示与交付文件一致
         bf, af = res["before"], res["after"]
+        # 【待确认】标记 = 需外部补信息，不是真修复；同步进追问台账供产品答复，避免石沉大海。
+        pending = res.get("pending") or []
+        n_registered = 0
+        if project and pending:
+            try:
+                from web import question_store
+                question_store.register(project, [
+                    {"question": f"预期结果待确认（用例「{p['用例标题']}」）：{p['行']}",
+                     "ref": p["用例标题"]} for p in pending
+                ], src="预期返修")
+                n_registered = len(pending)
+            except Exception as e:  # noqa: BLE001  登记失败不影响交付
+                _append_steps(jid, [f"[预期返修] 待确认登记台账失败：{type(e).__name__}: {e}"])
         _append_steps(jid, [f"[预期返修] {res['changed']} 条｜"
                             f"V3 {bf.get('V3',0)}→{af.get('V3',0)} "
-                            f"V9 {bf.get('V9',0)}→{af.get('V9',0)}"])
+                            f"V9 {bf.get('V9',0)}→{af.get('V9',0)}"
+                            f"｜带【待确认】{len(pending)}行（需外部补信息，已登记台账 {n_registered}）"])
     except Exception as e:  # noqa: BLE001  增益产物不该拖垮主生成
         _append_steps(jid, [f"[预期返修] 跳过：{type(e).__name__}: {e}"])

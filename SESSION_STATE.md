@@ -726,7 +726,19 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
   - **解法（通用、零业务词、不改判据）**：① SYSTEM（case_quality_repair.py:50-59）加规则4「每条预期必带可核落点：数字/「取值」/显示/保持不变/一致/置灰等状态词」+规则5「内部动作(回到第一页/下钻/打点/回写等)改等价页面可见结果；无页面表现写（页面表现【待确认】）」——`【】` 命中 `_LAND` 是诚实标记缺口非塞词。② **pass2 聚焦改写**：pass1 整用例改写后残留的固定裸行，按 (标题,原行) 只喂裸行+步骤给模型逐行改写（SYSTEM2），`str.replace` 保留原编号前缀，仅当 V3 下降才接受，总复检闸门对最终结果生效。抽 `_ask` helper 复用。
   - **闭环证据（真实模型 + 零噪声 + 八维 + 对照）**：冷链 1112 条（基线 V3=13）pass1 单改不动（3 轮 13→6/6/7 固定 6 条），pass2 集成后 **V3 13→0 / V9 5→5**，八维总分与维度全持平（13 dims=[0,2,2,1,1,1,2,1,1,2] 前后一致）**回退=0**；商数 V3 8→0（pass1 即够、pass2 裸行=0 未触发）。**A 维回退澄清**：商数 A 2→1 经 HEAD 原 SYSTEM 对照实验证实——HEAD 原版与新 SYSTEM 跑商数均 A=1/V9=7（根因=base 弯引号文案「船舶X3…_{文件生成日期时间戳}」无需求出处，pass1 按原有规则3 改直角引号触发 A 维可溯源检查），**非本次改动引入**。全量 `pytest tests/ -q` **2602 passed / 2 skipped / 1 failed**（唯一失败=HEAD 基线红灯 test_prompt_size_is_capped）。判据 case_validity.py 一字未改、零业务词、未塞词刷分。
   - **提交**：`5e70f9f`（1 file，+79/-28，[approved]：prompt 两轮证伪后转返修、阶段 B 已采纳、本轮把残留攻到底经对照验证）。未 push（mac-dev）。
-  - **收尾口径**：平台侧能通用修的已攻到底（冷链 V3 清零、商数 pass1 即清零）；真正需产品/外部补信息的（需求只描述后台机制、页面表现未知）按规则5 写（页面表现【待确认】）诚实标记，不算未优化到底。未触红线。
+  - **收尾口径（阶段C 当时所写，阶段D 已被独立复审推翻，见下）**：平台侧能通用修的已攻到底（冷链 V3 清零、商数 pass1 即清零）；真正需产品/外部补信息的（需求只描述后台机制、页面表现未知）按规则5 写（页面表现【待确认】）诚实标记，不算未优化到底。未触红线。
 
-- **给新会话的第一句话**（最新，可直接复制）：`读 test-platform/SESSION_STATE.md §四十，继续开发。§四十生成侧质量优化已真实闭环（代码 commit c1cdf59 + 5e70f9f，均未 push）：prompt 两轮真机 A/B 证伪弃用；最终改为交付前 LLM 返修——scripts/case_quality_repair.py 把 V3(无落点)/V9(照抄) 预期按步骤逐条改写成可判定断言(非塞词骗分)，web/quality_repair_hook.py 接入生成链默认开启(TESTPLATFORM_QUALITY_REPAIR=0 可关)。阶段C 追加 pass2 聚焦改写顽固裸行：冷链残留 V3 13→0 八维零回退、商数 V3 8→0(pass2 未触发)；A 维 2→1 经 HEAD 原 SYSTEM 对照证实为既有行为非本次引入。判据/prompt 一字未改、零业务词；pytest 2602 passed(唯一失败=基线红灯 test_prompt_size_is_capped)。HEAD=5e70f9f，工作区(本文件外)干净。真机用 .venv/bin/python。§34–39 / 质量闭环18/20 / 13模块假象 / 商数补全 / docx_parser撤销 均闭环别重做；商数交付用新份 20261123。若要继续：先 push 5e70f9f+c1cdf59 到 mac-dev。`
+- **阶段D：独立复审纠偏 → 8 条清单全部执行（m01010 质疑 → m01042 授权"全都做了"）**：用户 `/anti-sycophancy` 追问"到底了吗"，按 skill 闸2 派独立 subagent（只传诉求原文+结论全文、不传历史/评价）复核，判词「能力基本建成但'到底'不成立：目标换成 V3 计数、标记冒充修复、产物未回填、回退未了结、代码未推」——**收回阶段C"已闭环"结论**，列 8 条清单，用户明确授权全做（含 push）。逐条落地：
+  - ①**正式交付文件原地返修落盘**：冷链 1112 条 `V3 71→0`、商数 144 条 `V3 8→0`、多式联运 93 条 `V3 63→0`（第三项目通用性验证），就地写回正式 xlsx（temp=0），回读复测 V3=0/V9=0。备份 `.bak-20261123` 留 data/（gitignore）；config 临时改 0 后已恢复 0.2。
+  - ②**V3=0 拆账**：每条返修 note 明确"带【待确认】N 行（需外部补信息，非真修复）"——冷链 4 行/商数 1 行/多式联运 41 行。多式联运 41 行逐条核证是"提示文案【待确认】"但行内已有真实落点（窗口关闭/列表条数不变/上传被拦截），非纯标记骗 V3；真正只有文案原文未知，属"需产品补信息"。
+  - ③**待确认进台账**：`quality_repair_hook.maybe()` 加 `project` 参数，changed 后把 pending 经 `question_store.register(project,[...],src="预期返修")` 登记追问台账（产品答复后闭环），失败只记日志；`case_jobs.py:228` 传 project。单测验证登记生效。
+  - ④**A 维回退根治**：`scripts/case_quality_repair.py` SYSTEM 规则3 加「需求原文用弯引号""引用的文案须原样保留，不要转「」」（无出处文案转直角引号触发 A 维可溯源）——阶段C 用对照实验开脱为"既有行为"，本轮从根上避免。
+  - ⑤**pass2 语义闸+稳健性**：加 `_semantic_ok(old,new)`（数值全保留+新行≥原行60%）挡"删内容塞状态词/改数"伪修复；`_ask` 重试 1→3 次（实测 1 条偶发两次空返回）；复检闸门从"总数不降"改"任一分项下降且两分项都不恶化"（旧口径会被"V3 降1、V9 涨1"抵消误回滚）。冷链重跑验证 `V3 71→0` 全清。
+  - ⑥**通用性+入口覆盖**：第三项目多式联运 V3 63→0 验证；确认 `case_jobs.py` 是唯一生成管线（app2 三处 `create()` 都汇入），钩子在 `_finish` 前统一拦截，覆盖全部生成。
+  - ⑦**口径对齐**：audit8 实际是 **10 维（A–J）**，阶段 A/B/C 历史文字里的"八维"是当时口径不改写历史；本轮按 10 维报数。基线红灯 `test_prompt_size_is_capped`（HEAD 9716>9130，与本次无关）已在 §40 开头单列跟踪。
+  - ⑧**钩子开关对照**：`tests/test_quality_repair_gate.py` 新增 7 单测（含 `TESTPLATFORM_QUALITY_REPAIR=0` 关时直接 return 不调模型）。
+  - **关键产物与验证**：全量 `pytest tests/ -q` **2609 passed / 2 skipped / 1 failed**（唯一失败=基线红灯）。判据 case_validity.py 一字未改、零业务词、未塞词刷分。
+  - **代码改动**：`scripts/case_quality_repair.py`、`web/quality_repair_hook.py`、`web/case_jobs.py`、`tests/test_quality_repair_gate.py`（新）。
+
+- **给新会话的第一句话**（最新，可直接复制）：`读 test-platform/SESSION_STATE.md §四十阶段D，继续开发。§四十生成侧质量优化经独立复审纠偏后已全做：prompt 两轮 A/B 证伪弃用→交付前 LLM 返修(case_quality_repair.py)+生成链钩子(默认开,可关)；阶段C pass2 聚焦顽固裸行；阶段D 用户 /anti-sycophancy 质疑→派独立 subagent 复核推翻"已闭环"→列 8 清单用户授权"全都做了"→逐条落地：三份正式交付原地返修落盘(冷链 V3 71→0/商数 8→0/多式联运 63→0,回读 V3=0)、V3=0 拆账真改写 vs【待确认】(标 N 行单列非真修复)、待确认登记 question_store 台账、A 维弯引号根治、pass2 加语义闸+重试3次+闸门分项修正、10 维口径对齐(历史"八维"不改写)、7 单测(含钩子开关对照)。全量 pytest 2609 passed(唯一失败=HEAD 基线红灯 test_prompt_size_is_capped 与本次无关)。判据 case_validity.py 一字未改、零业务词、未塞词刷分。真机用 .venv/bin/python。§34–39 及 §40 A/B/C 均闭环别重做；唯一遗留=基线红灯 test_prompt_size_is_capped(用户 m01508 明确换对话不碰)。`
 

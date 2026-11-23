@@ -225,7 +225,7 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         _maybe_chain(jid, out, project)  # 增益产物：失败只记日志，不改主用例/返回结构
         # 预期结果返修：就地改写 V3(无落点)/V9(照抄) 的预期为可判定断言。
         # 失败只记日志不改主结构；注意它就地改了 out["cases"] 与交付文件的预期列。
-        _maybe_repair_quality(jid, out, requirement)
+        _maybe_repair_quality(jid, out, requirement, project)
         _finish(jid, status="done", cases=out.get("cases") or [],
                 count=out.get("count", 0), quality=quality,
                 end_reason=out.get("end_reason", ""),
