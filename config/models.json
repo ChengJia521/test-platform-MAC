@@ -56,7 +56,7 @@
   "agent_model": "opencode_go:deepseek-v4.1-flash",
   "_agent_model_comment": "Agent 链路主模型（UI 执行 Agent / Web Agent 对话用），格式同 chain。一般与 chain 第 1 个一致。",
   "review_model": "glm:glm-4.5-air",
-  "_review_model_comment": "对比/交叉评审模型（生成后另请一个模型复查用例质量）。建议与主模型不同厂商/型号，避免同源自验。",
+  "_review_model_comment": "【已评估·未接入】配置键保留（勿删，test_model_config.py 测其读取），但生成链不消费它。2026-11 用 glm:glm-4.7-flash 做严格 A/B（120 条真实产物、报 7 点仅 1 真且既有能力可覆盖、误报 6/7），未证明边际价值，故不接线。",
   "_example_换ChatGPT": {
     "_comment": "示例：providers 加一项 \"openai\": { \"base_url\": \"https://api.openai.com/v1\", \"key_env\": \"OPENAI_API_KEY\", \"model\": \"gpt-4o\", \"thinking\": false }，chain 第 1 项改 \"openai:gpt-4o\"、agent_model 改 \"openai:gpt-4o\"、review_model 改另一型号即可。接 o 系推理模型时 thinking 换成 {\"param\": \"reasoning_effort\", \"disabled\": \"low\"}。"
   },

@@ -25,7 +25,7 @@
 | 模型链 | `ygxnhzy:deepseek-chat`（主）→ `deepseek:deepseek-flash`（降级）→ `glm:glm-4.5-air`（兜底）自动降级 |
 | **模型配置位置** | 全部收敛到 `config/models.json`（`core/model_config.py` 是唯一读取入口）：**换模型只改 url / key_env / model / thinking 四项**，保存即生效，不用重启、不用改代码 |
 | 关思考 | 各家参数名不同（DeepSeek/Claude=`thinking`、OpenAI o 系=`reasoning_effort`、Gemini=`thinkingConfig`），所以配置里填的是模板 `{"param": …, "disabled": …}`，`chat()` 只做 `{param: disabled}` 组装，不认厂商名。DeepSeek 系不关思考会吃满 max_tokens、正文为空且 parse-fail |
-| 评审模型 | `glm:glm-4.5-air`（换型号，避免同源自验；配置键 `review_model`） |
+| 评审模型 | 配置键 `review_model` 保留但**未接入**：2026-11 用 `glm:glm-4.7-flash` 做严格 A/B（120 条真实产物、报 7 点仅 1 真且为既有能力覆盖、误报 6/7），未证明边际价值，故不接线 |
 | 覆盖驱动 | 触发器矩阵 A~I（非扁平清单），命中必测点或标 T-xx 待澄清 |
 | 性能测试 / 禅道 Jira | 占位，不做 |
 | 编码规范 | ponytail（`AGENTS.md`）；测试**内容**生成按 `skills/*/SKILL.md` |
