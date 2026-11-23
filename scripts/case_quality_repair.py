@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from openpyxl import load_workbook  # noqa: E402
 from core.env_bootstrap import load  # noqa: E402
-from core.generator.case_validity import judge_batch  # noqa: E402
+from core.generator.case_validity import judge_batch, _LAND, _lines  # noqa: E402
 from core.generator.case_generator import chat  # noqa: E402
 from core.agents.case_agent.graph_util import parse_json_array  # noqa: E402
 
@@ -48,13 +48,45 @@ def read_cases(path: str) -> list[dict]:
 
 # 只按步骤逐条补预期；绑定步骤里的真实控件/取值；不照抄 PRD 功能描述句。
 SYSTEM = """你是测试用例预期结果改写器。只输出JSON数组，数组外无任何文字：[{"用例标题":"<原样>","预期结果":"<改写后>"}]
-核心原则：按测试步骤逐条补齐预期——每一条步骤都要有一条对应的预期，预期条数≥步骤条数；每条预期把对应步骤里的真实控件名/取值绑进来做具体断言。
+核心原则：按测试步骤逐条补齐预期——每条步骤都要有一条对应预期，预期条数≥步骤条数；每条预期把对应步骤里的真实控件名/取值绑进来做具体断言。
 规则：
 1. 用例标题与输入完全一致（定位键）。
 2. 只改预期结果；步骤/业务动作/字段/数值一字不动。
-3. 预期按步骤顺序逐条编号 1、2、3…，每条预期主语是对应步骤操作的对象，落点写具体：取值用「」包住步骤里的真实值，状态写清选中/未选中、显示/隐藏、条数。
-4. 禁止「页面可见/系统正常/显示XX页面」空话，禁止照抄PRD功能描述句。
-5. 不编造步骤和需求里都没有的数值；缺的写「【待确认】」。"""
+3. 预期按步骤顺序逐条编号 1、2、3…，每条预期主语是对应步骤操作的对象，取值用「」包住步骤里的真实值，状态写清选中/未选中、显示/隐藏、条数。
+4. 每一条预期都必须自带至少一个能直接在页面看到的可核落点：阿拉伯数字、「真实取值」、或"显示/展示/加载/回显/保持不变/一致/置灰/可见/提示/不显示"等状态词。
+5. 描述系统内部动作或机制（回到第一页、保持未丢失、地址栏为、下钻、打点、回写、取数、锁定、回填）时，改写成用户在页面上实际看到的结果，例如"分页显示第 1 页""三个区域显示内容保持不变""地址栏显示的值与配置一致""地图显示对应车辆点位""字段回显真实取值""相关字段置灰不可编辑"。落点必须是原文语义的等价表述，不得凭空编造数值或控件名；需求与步骤都没有页面表现的，追加"（页面表现【待确认】）"。
+6. 禁止「页面可见/系统正常/显示XX页面」空话，禁止照抄PRD功能描述句。
+7. 不编造步骤和需求里都没有的数值；缺的写「【待确认】」"""
+
+# pass2：pass1 改不动的顽固裸行，只挑该行聚焦逐行改写（行级输入比整用例更易引导模型补落点）
+SYSTEM2 = """你是预期结果逐行修订器。输入是若干条"缺少可核落点"的预期行及其所属用例的步骤。只输出JSON数组，数组外无任何文字：[{"用例标题":"<原样>","原行":"<原样>","新行":"<改写后>"}]
+要求：
+1. 只改"原行"指定的那一行，保持语义完全等价，不增不减业务信息。
+2. "新行"必须含至少一个能直接在页面看到/核到的落点：阿拉伯数字 / 「真实取值」/ 显示 / 展示 / 保持不变 / 一致 / 置灰 / 不显示 / 可见 / 提示 等词。
+3. 内部动作词（切换为/下钻/打点/回写/等于/保持未丢失/横轴切换）改写成等价的页面可见结果。
+4. 不得编造步骤和需求里没有的数值或控件名；确实只有后台机制、无页面表现可写的，新行末尾写"（页面表现【待确认】）"。
+5. 用例标题、原行与输入完全一致（定位键）。"""
+
+
+def _ask(system: str, items: list[dict], model: str) -> tuple[list[dict], str]:
+    """调模型改写，重试 1 次；返回 (解析后的数组, 错误信息)。"""
+    err = ""
+    for _ in range(2):
+        try:
+            body, _cost = chat(
+                model,
+                [{"role": "system", "content": system},
+                 {"role": "user", "content": json.dumps(items, ensure_ascii=False)}],
+                timeout=TIMEOUT,
+            )
+            raw = ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+            data = parse_json_array(raw) if raw.strip() and "_err" not in body else []
+            if data:
+                return data, ""
+            err = "改写结果为空/无法解析"
+        except Exception as e:  # noqa: BLE001
+            err = f"模型调用失败（{type(e).__name__}）"
+    return [], err
 
 
 def _nsteps(case: dict) -> int:
@@ -69,45 +101,32 @@ def _bad(cases: list[dict], req: str) -> list[dict]:
     return [c for c in cases if BAD & set(judge_batch([c], req).get("by_rule", {}))]
 
 
+def _bare(case: dict) -> list[str]:
+    """该用例预期里仍无落点的裸行（剥编号前缀后判）。"""
+    return [e for e in _lines(str(case.get(COL_EXPECT) or "")) if not _LAND.search(e)]
+
+
 def repair(cases: list[dict], req: str, model: str = MODEL) -> dict:
     """返回 {"cases","changed","before","after","note"}。任何失败按原样返回。"""
     out = {"cases": cases, "changed": 0, "before": {}, "after": {}, "note": ""}
     if not cases:
         return out
-    before, after = _score(cases, req), None
+    before, after, t0 = _score(cases, req), None, time.time()
     out["before"] = {k: before.get(k, 0) for k in ("V3", "V9")}
     targets = _bad(cases, req)
     if not targets:
         out.update(after=out["before"], note="无需返修（无 V3/V9 用例）")
         return out
 
+    # pass1：整用例逐条补预期
     items = [{COL_TITLE: c.get(COL_TITLE, ""), COL_STEP: str(c.get(COL_STEP) or ""),
               COL_EXPECT: str(c.get(COL_EXPECT) or ""), "步骤数": _nsteps(c)} for c in targets]
-    t0 = time.time()
-    # ponytail: 模型偶发空返回/超时，重试 1 次；仍失败按原样落库（不阻断交付）
-    data, err = [], ""
-    for _ in range(2):
-        try:
-            body, _cost = chat(
-                model,
-                [{"role": "system", "content": SYSTEM},
-                 {"role": "user", "content": json.dumps(items, ensure_ascii=False)}],
-                timeout=TIMEOUT,
-            )
-            raw = ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-            data = parse_json_array(raw) if raw.strip() and "_err" not in body else []
-            if data:
-                break
-            err = "改写结果为空/无法解析"
-        except Exception as e:  # noqa: BLE001
-            err = f"模型调用失败（{type(e).__name__}）"
+    data, err = _ask(SYSTEM, items, model)
     if not data:
         out.update(after=out["before"], note=f"{err}，按原样落库")
         return out
-
     by_title = {str(d.get(COL_TITLE) or "").strip(): str(d.get(COL_EXPECT) or "")
                 for d in data if d.get(COL_TITLE) and d.get(COL_EXPECT)}
-    # 只接受「标题对应 + 预期确实变了」的改写，其余保留原文。
     fixed = []
     for c in cases:
         cc = dict(c)
@@ -115,11 +134,43 @@ def repair(cases: list[dict], req: str, model: str = MODEL) -> dict:
         if new:
             cc[COL_EXPECT] = new
         fixed.append(cc)
+    after = _score(fixed, req)
+
+    # pass2：pass1 改不动的顽固裸行，按 (标题,原行) 聚焦逐行改写；str.replace 保留原编号前缀。
+    # ponytail: pass2 固定再跑 1 轮（观察残留是同一批 6 条，多轮无新增收益）；需递归时再加循环。
+    if after.get("V3", 0):
+        bare_items = []
+        for c in fixed:
+            if "V3" not in set(judge_batch([c], req).get("by_rule", {})):
+                continue
+            for line in _bare(c):
+                bare_items.append({COL_TITLE: c.get(COL_TITLE, ""), "原行": line,
+                                   COL_STEP: str(c.get(COL_STEP) or "")})
+        if bare_items:
+            d2, _ = _ask(SYSTEM2, bare_items, model)
+            fixes = {}
+            for d in d2:
+                t = str(d.get(COL_TITLE) or "").strip()
+                o, n = str(d.get("原行") or "").strip(), str(d.get("新行") or "").strip()
+                if t and o and n:
+                    fixes.setdefault(t, {})[o] = n
+            if fixes:
+                fixed2 = []
+                for c in fixed:
+                    cc = dict(c)
+                    exp = str(cc.get(COL_EXPECT) or "")
+                    for o, n in fixes.get(str(c.get(COL_TITLE) or "").strip(), {}).items():
+                        exp = exp.replace(o, n)
+                    cc[COL_EXPECT] = exp
+                    fixed2.append(cc)
+                after2 = _score(fixed2, req)
+                # 复检：pass2 只有让 V3 下降才接受，改坏就丢弃 pass2 结果
+                if after2.get("V3", 0) < after.get("V3", 0):
+                    fixed, after = fixed2, after2
+
     changed = sum(1 for o, n in zip(cases, fixed)
                   if str(o.get(COL_EXPECT)) != str(n.get(COL_EXPECT)))
-    after = _score(fixed, req)
     out["after"] = {k: after.get(k, 0) for k in ("V3", "V9")}
-
     # 复检闸门：V3+V9 总数没下降就把整批回滚——改坏不如不改。
     btot = before.get("V3", 0) + before.get("V9", 0)
     atot = after.get("V3", 0) + after.get("V9", 0)
