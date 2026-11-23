@@ -1,0 +1,42 @@
+# -*- coding: utf-8 -*-
+"""预期结果质量返修钩子：主用例落盘后，把 V3(无落点)/V9(照抄PRD) 的预期改写成可判定断言。
+
+- 默认开启；唯一开关 TESTPLATFORM_QUALITY_REPAIR=0 可关（回滚口子）。
+- 只回写「预期结果」一列到主交付 xlsx；标题/步骤/前置/数值一字不动。
+- 失败（模型空返回/网络抖动/文件异常）只记日志，绝不拖垮已成功的主生成。
+- 返修逻辑在 scripts/case_quality_repair.py，判据 case_validity 不改。
+"""
+from __future__ import annotations
+
+import os
+
+from web.job_store import _append_steps
+
+
+def maybe(jid: str, out: dict, requirement: str) -> None:
+    """主交付文件已落盘后调用；就地返修预期结果，失败只记日志。"""
+    if str(os.environ.get("TESTPLATFORM_QUALITY_REPAIR") or "").strip() == "0":
+        return
+    path = str(out.get("file") or "")
+    if not path or not os.path.exists(path):
+        return
+    try:
+        from scripts.case_quality_repair import repair, _write_xlsx, read_cases
+        from core.env_bootstrap import load
+
+        load()  # 生成链已加载过，这里幂等兜底（repair 要调模型）
+        cases = read_cases(path)
+        if not cases:
+            return
+        res = repair(cases, requirement)
+        if not res.get("changed"):
+            _append_steps(jid, [f"[预期返修] 跳过：{res.get('note') or '无需返修'}"])
+            return
+        _write_xlsx(path, path, res["cases"])  # 就地回填预期列
+        out["cases"] = res["cases"]  # 同步内存，前端展示与交付文件一致
+        bf, af = res["before"], res["after"]
+        _append_steps(jid, [f"[预期返修] {res['changed']} 条｜"
+                            f"V3 {bf.get('V3',0)}→{af.get('V3',0)} "
+                            f"V9 {bf.get('V9',0)}→{af.get('V9',0)}"])
+    except Exception as e:  # noqa: BLE001  增益产物不该拖垮主生成
+        _append_steps(jid, [f"[预期返修] 跳过：{type(e).__name__}: {e}"])
