@@ -468,3 +468,30 @@ def test_fact_audit_still_checks_values_named_by_oob_action():
               "预期结果": "1、提示超出范围。"}]
     res = fact_audit.audit(cases, req, "")
     assert "12345" in {v for _t, v in res["bad_numbers"]}
+
+
+def test_fact_audit_accepts_number_declared_in_own_precondition():
+    """前置自己声明的数据量是测试自备数据，不是产品边界——不该报无出处。
+
+    2026-11-23 实测：前置「已有 231400 条操作日志数据」，预期「结果条数少于
+    231400」被 _OUT_OF_RANGE 点名，blob 只读步骤+预期看不到前置，误判来源不明。
+    镜像 _a 的 q in own：只认本条用例自己声明的数。
+    """
+    req = "操作日志列表展示查询结果。"
+    cases = [{"用例标题": "删除后条数减少",
+              "前置条件": "环境中已有 231400 条操作日志数据。",
+              "测试步骤": "1、删除一条日志。",
+              "预期结果": "1、结果条数少于 231400。"}]
+    res = fact_audit.audit(cases, req, "")
+    assert not any("231400" in v for _t, v in res["bad_numbers"]), res["bad_numbers"]
+
+
+def test_fact_audit_still_flags_number_without_own_declaration():
+    """没有前置声明的越界数仍要报——放行只认本条自己声明的数，不放宽过头。"""
+    req = "操作日志列表展示查询结果。"
+    cases = [{"用例标题": "删除后条数减少",
+              "前置条件": "环境中已有数据。",
+              "测试步骤": "1、删除一条日志。",
+              "预期结果": "1、结果条数少于 231400。"}]
+    res = fact_audit.audit(cases, req, "")
+    assert any("231400" in v for _t, v in res["bad_numbers"]), res["bad_numbers"]

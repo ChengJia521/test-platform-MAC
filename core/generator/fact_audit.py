@@ -215,6 +215,12 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
     derived: list[tuple[str, str]] = []
     for case in cases or []:
         title = str(case.get("用例标题", "") or "")[:40]
+        # 用例自己声明的量（前置/标题里出现的数）是**测试自备数据**，不是产品
+        # 边界规格——它没伪装成 PRD 口径，拿需求去核它必误报。2026-11-23 实测：
+        # 前置写「已有 231400 条数据」，预期「结果条数少于 231400」被 _OUT_OF_RANGE
+        # 点名后判「来源不明」。镜像 _a 的「q in own」放行：只认本条自己声明的数。
+        own = " ".join(str(case.get(k) or "") for k in
+                       ("前置条件", "用例标题"))
         for name in action_refs(case):
             if not g.grounded(name):
                 bad_controls.append((title, name))
@@ -232,6 +238,10 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
             # 没被越界动作点名的带量词值，只是用例自选的普通取值（阈值
             # 5~10000 里填了 30）——它不是产品口径，核它必误报。
             if not explicit and not _is_range_endpoint(num, req_raw):
+                continue
+            # 本条用例前置/标题里已声明的数 = 测试自备数据量，不是产品规格，
+            # 拿需求核它必误报。own 只取本条自己的文本，不认别条的声明。
+            if re.search(_STANDALONE.format(re.escape(num)), own):
                 continue
             bad_numbers.append((title, val))
     summary = (f"核对 {len(cases or [])} 条：控件查无实据 {len(bad_controls)} 处，"
