@@ -19,17 +19,36 @@
 判据：**当我在"修 bug"上投入的时间超过跑批本身，就是已经跑偏了。**
 典型跑偏形态：从"跑一批看结果"滑成"逐条深挖 + 批量重构底层模块"。
 
-## 0.1 三个常驻开发纪律（已装在 `~/.workbuddy/skills/`）
+## 0.1 常驻开发纪律 + skill 路由表（渐进式披露 · 触发即生效）
 
-这三个不是参考资料，是**触发即生效**的硬规则，与上面第 0 节配套：
+> 路由层常驻、skill 正文按需加载。原则：**宁可稍过载，不可漏载**。
+> 仓库 `skills/` 是唯一真源，经 `scripts/setup_agent_env.py` 分发到 Agent skills 目录（见 §0.4）。
+> **分发提醒**：前三条默认随脚本安装；其余须 `python3 scripts/setup_agent_env.py --all`，否则有表无 skill = 空转。
 
-| skill | 触发时机 | 铁律 |
+前三条是**硬纪律**（违反字面 = 违反本意），其余是任务路由：
+
+| skill | 触发条件（宽进：沾边即命中） | 职责 / 铁律 |
 |---|---|---|
 | `systematic-debugging` | 任何 bug、测试失败、异常行为，**动手改之前** | 没查清根因不许提修复方案；只压症状=失败 |
 | `verification-before-completion` | 说"完成/修好/通过"、提交、发 PR **之前** | 没在**本轮**跑过验证命令，不许声称通过；证据先于断言 |
 | `writing-plans` | 多步任务需求已明确、**动代码之前** | 先出 bite-sized 计划（改哪些文件、名字、签名、靠哪条测试证明），再动手 |
+| `testcase-quality-gate` | 从 PRD/接口文档生成用例、评估 AI 用例质量 | 用例质量红线：输入增强策略 + 规则校验清单 |
+| `qa-architect-requirement-specialist` | 需求分析、PRD 解构、图片/截图需求、状态机、风险预判 | 资深测试视角产出测试点 + 开发可见 Checklist |
+| `api-case-from-openapi` | 已有真实 OpenAPI/Swagger 文档，要设计接口用例 | 无文档禁止臆造接口；与 E10 分工：本条管设计 |
+| `api-test-E10` | 写/维护 pytest+requests 脚本、按 URL 查重、执行 pytest 修脚本 | SQLite 接口索引减少 grep 与 token 消耗 |
+| `playwright-script-from-cases` | Excel/JSON 用例转 Playwright+pytest 脚本、判断用例可否自动化 | 内含抽取门槛与已知局限 |
+| `report-archive-spec` | 保存测试产物、生成报告目录、按模板导出用例 | 目录结构与命名规范 |
+| `mattpocock-essentials` | 判断自动化脚本质量、生成前与用户对齐需求 | "什么是好脚本"判据 + grilling + 术语表 |
+| `stepwise-ui-flow` | 多步骤业务流程堆在一页、要改分步向导/进度门禁 | 实测有效的门禁判据、上传态清理、跨步传参 |
 
-违反其中任一条的**字面**要求，就是违反它的本意。
+**兜底（禁止静默空上下文）**：
+- 沾"用例/需求/接口/脚本/报告"任一词却没命中上表 → 至少载 `testcase-quality-gate`；
+- 沾"改代码/跑测试/报错"却没命中 → 至少载 `systematic-debugging` + `verification-before-completion`；
+- 多步任务全不命中 → 载 `writing-plans`。
+- 命中多条就都载，别为省 token 砍。
+
+`data/standards/v32_export/SKILL.md`（testcase-generator）不在 `skills/` 下、不走会话分发，不列入本表——它是平台生成标准，别当会话 skill 加载。
+单一真源：触发判据只在本表维护。仓库根 `SKILL.md` 是 `ponytail` 本地副本，不单列路由（全局已注册）；下方 "Scope: where Ponytail applies" 表是 Ponytail 语境下的 6 条子集，别两处各改各的。
 汇报引用命令输出，不引用印象——"应该没问题"等于没验证。
 
 ## 0.2 提交闸门（机械执行，不依赖自觉）
@@ -49,7 +68,7 @@
 
 已实测（2026-11-13）：3 文件提交被拦、HEAD 保持 `0883d02` 未变；带 `[approved]` 可放行。
 
-与 §0.1 分工：§0.1 管「声称完成要有新鲜证据」，本闸门管「改动范围不许悄悄膨胀」。
+与 §0.1 分工：§0.1 管「skill 路由 + 声称完成要有新鲜证据」，本闸门管「改动范围不许悄悄膨胀」。
 
 ## 0.3 提交纪律（每完成一处改动就提交）
 

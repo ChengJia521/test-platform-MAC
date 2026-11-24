@@ -10,6 +10,16 @@
 
 ---
 
+### 2026-11-24 渐进式披露路由表落地（已交付 ✅）
+
+- **目标（用户原话口径）**：采纳前辈的渐进式披露理念，"开干"——把 `test-platform/AGENTS.md` §0.1 补成真 skill 路由表并用真实任务走查。用户中途明确"当前会话就干完"，不换对话。
+- **改动**：`test-platform/AGENTS.md` §0.1 从三条常驻纪律扩成 **11 条路由**（宽进触发 + 职责）+ 3 条兜底（沾用例/需求/接口/脚本/报告未命中→testcase-quality-gate；沾改代码/跑测试/报错→systematic-debugging+verification-before-completion；多步全不命中→writing-plans）+ 单一真源声明 + 分发提醒；§0.2 分工描述同步纳入「skill 路由」。`data/standards/v32_export/SKILL.md`（testcase-generator）不在 `skills/` 下、不走分发，不进路由表。
+- **装配**：`python3 scripts/setup_agent_env.py --all` 把 11 个 skill 装到 `~/.workbuddy/skills/`；工作区沙箱拒绝写该目录，按工具提示升级权限重试成功（目标目录原无同名项，源在 git，无破坏风险）。`--check --all` 16 项全 ✓。
+- **关键发现**：脚本 :140 提示"新开一个会话重新扫描"是旧信息——本会话装配后 skill 目录即时更新，11 个新 skill 当场可见，无需换会话。
+- **真实任务走查**：场景 A「PRD→用例+归档」按表命中 `qa-architect-requirement-specialist`/`testcase-quality-gate`/`report-archive-spec`；场景 B「pytest 报错修脚本」命中 `systematic-debugging`/`verification-before-completion`/`api-test-e10`。命中项均在当前会话 skill 目录可见，代表项 `testcase-quality-gate` 实测加载成功（读到完整 SKILL.md）。
+- **验证**：`--check --all` 16 项全 ✓；覆盖检查路由表 11 = `skills/` 目录 11、双向差集为空。
+- **未做**：真机端到端"Agent 自主命中路由"观察（需另起任务会话）；`setup_agent_env.py` :140 那句过时的"新开会话"提示未改（不在本轮范围）。
+
 ### 2026-11-22 system prompt 质量优化（本会话，已交付 ✅）
 
 - **目标（用户原话口径）**：先问长度是否太长 → 澄清为「我是想要我的system prompt，是一个高质量的prompt，高质量」→ 「又更长了，按照最好的方案优化一下」→「开干」。结论：高质量≠长度，不按长度砍、不堆规则、不挪位置省 token。
