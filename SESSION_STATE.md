@@ -8,6 +8,14 @@
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
 > 最近更新：2026-11-24（跨角色全链路目标完成 ✅；**主用例质量闭环目标也已完成 ✅**：两份交付 xlsx 原地修复写回，用并集基线（章节库全文∪补充需求文件）审计，冷链/商数均 18/20 zeros=[]、非豁免维度 B/C/D/F/G/I 全 2/2、无 0 分项。差的 2 分经独立复审 m03923 逐条举证属产品文案/业务口径/范围约束/业务本质——冷链 A 的 231400 是平台侧 bug 已修 `20462a4`，其余非平台能确定性修，维持 18/20 不刷分；audit8 verdict=conditional 因门槛≥19 是自造指标。详见下方「主用例质量闭环」段；**system prompt 质量优化已交付 ✅**，见下方专段；2026-11-23 补记：商数模块补全已成功（新交付 26sheet/312条/全链路20，commit `1ffaabd` 修 gen_plan 深度不齐）；冷链「13模块0用例」「44条需补用例」经三层实测均为命名映射假象无需补；生成侧质量优化（V3空壳句71条/V9照抄53条）列为新会话任务，见 §四十。）
 
+### 2026-11-24 抖音前辈经验落地：变更→影响→用例收敛（脚本已交付 ✅，硬验证待补）
+
+- 用户 m00134「按照你的建议来，先看下效果」→ 判据入 `review_rules/_shared.json` + 冷链 2 章 A/B（temperature=0）实测 audit8 17/20 持平，且真实 kb_search 查询词下新规则召回 0 条（placebo），已按约定回滚；审计脚本 commit `5da5e3e` 保留。重判后唯一值得吸收的是「变更→影响→用例收敛」，其余（结构化断言/多轮记忆/三本账）层不对，不吸收。
+- 交付 `scripts/select_cases_by_diff.py`（commit `b80311b`，唯一改动，未碰 core/prompt）：复用 `core.generator.diff_surface.parse` 取 changed routes，经 `data/kb/selectors/<项目>/bsk_routes.json` + 快照 active tag + `<h1>` + 低频菜单段映射到用例 `页面菜单`，输出受影响子集 xlsx；`--self-test` 内置；子集未收敛（空或 ≥90% 全量）退出码 2。
+- 用法：`python scripts/select_cases_by_diff.py <diff.txt> <cases.xlsx> --project 冷链物流综合平台 --out subset.xlsx`
+- 验证：`--self-test` PASS；构造 diff（改 vehicle + coldStorageResource）冒烟选中 72/1061（6.8%），labels=["冷库名录","冷库资源","车辆管理"]，`no_label_route=[]`、`uncovered_routes=[]`，产物 `/tmp/affected_subset.xlsx`。顶层菜单/tabs 过宽（曾选中 197/1061）已从映射中剔除。
+- 待补（硬验证）：找一次历史真实 diff + 当时的全量执行结果（含当时抓到 bug 的用例）回放，确认①子集明显小于全量 ②抓到 bug 的用例在子集里；缺此不算质量提升，不满足即停。
+
 ---
 
 ### 2026-11-24 渐进式披露路由表落地（已交付 ✅）
