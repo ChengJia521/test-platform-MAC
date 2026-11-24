@@ -157,6 +157,7 @@ skills instead; Ponytail's "smallest" rule would strip coverage the task require
 | Task | Follow |
 |---|---|
 | Generating test cases from PRD / API docs | `skills/testcase-quality-gate/SKILL.md` |
+| Deep PRD analysis, state machine, risk pre-warning, dev checklist | `skills/qa-architect-requirement-specialist/SKILL.md` |
 | Generating Playwright / pytest scripts | `skills/playwright-script-from-cases/SKILL.md` |
 | Script quality criteria, pre-generation grilling, glossary | `skills/mattpocock-essentials/SKILL.md` |
 | Interface pytest scripts, API asset index | `skills/api-test-E10/SKILL.md` |
