@@ -16,9 +16,11 @@
 - **改动**：`test-platform/AGENTS.md` §0.1 从三条常驻纪律扩成 **11 条路由**（宽进触发 + 职责）+ 3 条兜底（沾用例/需求/接口/脚本/报告未命中→testcase-quality-gate；沾改代码/跑测试/报错→systematic-debugging+verification-before-completion；多步全不命中→writing-plans）+ 单一真源声明 + 分发提醒；§0.2 分工描述同步纳入「skill 路由」。`data/standards/v32_export/SKILL.md`（testcase-generator）不在 `skills/` 下、不走分发，不进路由表。
 - **装配（目录已修正）**：脚本原候选列表缺 DSH 原生目录，首次 `--all` 误装到 `~/.workbuddy/skills/`，那次 `--check --all` 的绿是**假绿**——实测 `systematic-debugging` 从 `~/.dsh/skills/` 加载、workbuddy 那份被顶掉。修正 `scripts/setup_agent_env.py` 候选列表（`$DSH_HOME/skills` 置首位，兼容旧候选）后重装到 `~/.dsh/skills/`：11 个就位，同名 `systematic-debugging` 与原版逐字节相同（`diff -q` 无输出）；再逐项删除 workbuddy 里那 11 个冗余副本，保留原有 `ego-browser`/`totorosir-workbuddy-score`。
 - **关键发现**：DSH 优先 `~/.dsh/skills`——装配后加载 `api-case-from-openapi`、`writing-plans`（删完 workbuddy 副本后）均从该目录读到。脚本 :140 提示"新开一个会话重新扫描"是旧信息，本会话装配后 skill 目录即时刷新，无需换会话。
-- **真实任务走查**：场景 A「PRD→用例+归档」按表命中 `qa-architect-requirement-specialist`/`testcase-quality-gate`/`report-archive-spec`；场景 B「pytest 报错修脚本」命中 `systematic-debugging`/`verification-before-completion`/`api-test-e10`。命中项均在当前会话 skill 目录可见，代表项 `testcase-quality-gate` 实测加载成功（读到完整 SKILL.md）。
+- **真实任务走查（真机已闭环，两个独立 subagent，只给 §0.1 路径不喂答案）**：场景 A「PRD→用例+归档」命中 `qa-architect-requirement-specialist`/`testcase-quality-gate`/`report-archive-spec`——3 个全部加载成功（base dir 均 `~/.dsh/skills/<name>`）；场景 B「pytest 报错修脚本」命中 `systematic-debugging`/`verification-before-completion`/`writing-plans`/`api-test-E10`——前 3 个加载成功，`api-test-E10` 加载失败（报 `invalid skill name`）。结论：路由命中判据本身有效（无漏载、命中多项都给），失败点在 skill 名字，不在路由表。
+- **走查暴露的路由表措辞含糊（未改）**：writing-plans「动代码之前」/「需求已明确」无阈值；report-archive-spec 触发词「归档」与表里「保存测试产物/生成报告目录」非字面一致；mattpocock-essentials「生成前对齐」未界定对象；兜底规则与已命中 E10 重叠。按改动预算未动，下轮可选精修。
 - **验证**：`--check --all` 16 项全 ✓；覆盖检查路由表 11 = `skills/` 目录 11、双向差集为空。
-- **未做**：真机端到端"Agent 自主命中路由"观察（需另起任务会话）；`setup_agent_env.py` :140 那句过时的"新开会话"提示未改（不在本轮范围）。
+- **E10 加载缺陷（未修，待用户定）**：真机走查发现 `api-test-E10` 加载失败——`skill("api-test-E10")` 报 `invalid skill name`、catalog 里显示为小写 `api-test-e10` 但调它报 `unknown`。根因：项目其他 skill 名全是小写连字符，唯 `api-test-E10` 含大写 `E`，被 DSH discovery 过滤。macOS 文件系统大小写不敏感，无法靠"建小写副本"隔离验证（实测误删真目录，已 `--all` 从 git 真源恢复）。修复方向=真源全改名小写 `api-test-e10`：目录 mv（大小写不敏感需两步）+ frontmatter name + `AGENTS.md`:38/:182 + `KB_GUIDE.md`:106 + `setup_agent_env.py` DISCIPLINE 列表 + 本文，跨 6 文件且另一台机器需重跑 setup——超本轮 2 文件预算 + 跨机器协调风险，已按规则告知用户，待确认再动。
+- **未做**：`setup_agent_env.py` :140 那句过时的"新开会话"提示未改（不在本轮范围）。
 
 ### 2026-11-22 system prompt 质量优化（本会话，已交付 ✅）
 
