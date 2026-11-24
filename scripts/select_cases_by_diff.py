@@ -33,7 +33,14 @@ def _norm(s: object) -> str:
 
 def read_cases(path: str | Path) -> tuple[list[str], list[dict]]:
     wb = load_workbook(path, read_only=True, data_only=True)
-    rows = list(wb.active.values)
+    # 多 sheet 交付稿的活动页常是「文档信息」，用例在「用例明细」——按表头找。
+    ws = wb.active
+    for name in wb.sheetnames:
+        first = next(wb[name].values, ())
+        if any(str(c or "").strip() == "用例编号" for c in first):
+            ws = wb[name]
+            break
+    rows = list(ws.values)
     wb.close()
     head = [str(x or "") for x in rows[0]]
     out = []
@@ -45,6 +52,11 @@ def read_cases(path: str | Path) -> tuple[list[str], list[dict]]:
 
 def menu_segments(row: dict) -> set[str]:
     return {s.strip() for s in SEG.split(str(row.get("页面菜单") or "")) if s.strip()}
+
+
+def hit(row: dict, labels: set[str]) -> bool:
+    segs = menu_segments(row)
+    return any(label in seg or seg in label for label in labels for seg in segs)
 
 
 def route_labels(project: str, path: str, case_segments: set[str],
@@ -113,9 +125,9 @@ def select(diff_text: str, project: str, rows: list[dict],
             unmapped.append(path)
             continue
         labels |= got
-        if not any(menu_segments(r) & got for r in rows):
+        if not any(hit(r, got) for r in rows):
             uncovered.append(path)
-    chosen = [r for r in rows if menu_segments(r) & labels]
+    chosen = [r for r in rows if hit(r, labels)]
     info = {
         "changed_routes": paths,
         "labels": sorted(labels),
@@ -144,7 +156,8 @@ def self_test() -> None:
         sel = base / "selectors" / "demo"
         sel.mkdir(parents=True)
         (sel / "bsk_routes.json").write_text(json.dumps({"routes": [
-            {"menu": "仓库管理", "path": "/ops/coldStorage"}]}), encoding="utf-8")
+            {"menu": "仓库管理", "path": "/ops/coldStorage"},
+            {"menu": "用户反馈", "path": "/user/feedback/list"}]}), encoding="utf-8")
         (sel / "ops-coldStorage.html").write_text(
             '<a class="tags-view-item" href="/ops/coldStorage">仓库管理</a><h1>冷库资源看板</h1>',
             encoding="utf-8")
@@ -166,6 +179,22 @@ def self_test() -> None:
         write_cases(out, head, chosen)
         head2, rows2 = read_cases(out)
         assert head2 == head and len(rows2) == 2
+        # 回归：多 sheet 交付稿 + 菜单名包含关系（曾漏掉真实 FAIL 用例）
+        cx2 = base / "cases2.xlsx"
+        wb2 = Workbook()
+        doc2 = wb2.active
+        doc2.title = "文档信息"
+        doc2.append(["项目", "内容"])
+        ws2 = wb2.create_sheet("用例明细")
+        ws2.append(["用例编号", "页面菜单", "预期结果"])
+        ws2.append(["MC-1", "运营管理 > 用户反馈-反馈列表", "失败"])
+        wb2.save(cx2)
+        h2, r2 = read_cases(cx2)
+        diff2 = chr(10).join(["+++ b/src/feedback.js", "@@ -1 +1,2 @@",
+                              "+  @get('/user/feedback/list')"])
+        c2, i2 = select(diff2, "demo", r2, base / "selectors")
+        assert h2 == ["用例编号", "页面菜单", "预期结果"], h2
+        assert len(c2) == 1 and c2[0]["用例编号"] == "MC-1", i2
     print("self-test PASS")
 
 
