@@ -14,7 +14,9 @@
 - 交付 `scripts/select_cases_by_diff.py`（commit `b80311b`，唯一改动，未碰 core/prompt）：复用 `core.generator.diff_surface.parse` 取 changed routes，经 `data/kb/selectors/<项目>/bsk_routes.json` + 快照 active tag + `<h1>` + 低频菜单段映射到用例 `页面菜单`，输出受影响子集 xlsx；`--self-test` 内置；子集未收敛（空或 ≥90% 全量）退出码 2。
 - 用法：`python scripts/select_cases_by_diff.py <diff.txt> <cases.xlsx> --project 冷链物流综合平台 --out subset.xlsx`
 - 验证：`--self-test` PASS；构造 diff（改 vehicle + coldStorageResource）冒烟选中 72/1061（6.8%），labels=["冷库名录","冷库资源","车辆管理"]，`no_label_route=[]`、`uncovered_routes=[]`，产物 `/tmp/affected_subset.xlsx`。顶层菜单/tabs 过宽（曾选中 197/1061）已从映射中剔除。
-- 待补（硬验证）：找一次历史真实 diff + 当时的全量执行结果（含当时抓到 bug 的用例）回放，确认①子集明显小于全量 ②抓到 bug 的用例在子集里；缺此不算质量提升，不满足即停。
+- 验证进展（2026-11-24 晚）：本机没有产品代码 git diff（`/Users/macbook/Documents/测试项目/冷链物流综合平台` 只有 PRD docx），故不做"代码级真实 diff"验证。改用仓库内真实历史结果回放：`data/projects/冷链物流综合平台/cases/ui/【冷链物流综合平台】-UI验收稿-20261112-C-v32-result.xlsx` 的 `用例明细` sheet 中 MC-011（用户反馈-反馈列表，真机缺「系统繁忙，请稍后重试」业务失败提示）是真实 FAIL；用 `bsk_routes.json` 的真实路由 `/user/feedback/list` 反推变更面，回放选中 45/388（11.6%），MC-011 在子集内，`no_label_route=[]`、`uncovered_routes=[]`。回放暴露并修复两个真 bug：①多 sheet 交付稿误读活动页「文档信息」（应找含「用例编号」的 sheet）②菜单名包含关系（`用户反馈` 对 `用户反馈-反馈列表`）原精确匹配导致 0 命中；修复 commit `2055578`，self-test 扩为 2 组含多 sheet/包含匹配，PASS。冷链 1061 条冒烟仍为 72/1061（6.8%）。
+- 不采用的素材：`data/uploads/1022发版优化调整部分.docx` 是真实变更文档（车辆查询改版），但属于车船物流可视化平台；本地冷链 cases 无「实时位置/历史轨迹/停车时长阈值」相关用例，拿冷链车辆管理 route 代理会选中 30 条纯车辆 CRUD（相关度假象），已弃用，不能当验证证据。
+- 结论边界：可采纳并接入流程（零 token、不碰 core/prompt、已有真实 bug 用例保留证据）；未验证的是"严格按某次产品代码 diff 的变更面"，因为本机无该 diff。
 
 ---
 
