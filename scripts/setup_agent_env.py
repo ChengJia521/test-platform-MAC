@@ -34,7 +34,10 @@ DISCIPLINE = [
 # AGENTS.md 必须包含的小节（缺任何一节 = 规矩没同步过来）
 REQUIRED_SECTIONS = ["目标守恒", "常驻开发纪律", "提交闸门", "提交纪律"]
 
+# DSH 自己的 skills 目录优先（DSH_HOME 由运行时注入）；其余是兼容其他 Agent 的旧候选
+DSH_SKILLS = Path(os.environ.get("DSH_HOME", Path.home() / ".dsh")) / "skills"
 DEST_CANDIDATES = [
+    DSH_SKILLS,
     Path.home() / ".workbuddy" / "skills",
     Path.home() / ".claude" / "skills",
     Path.home() / ".codex" / "skills",
@@ -42,7 +45,7 @@ DEST_CANDIDATES = [
 
 
 def detect_dest() -> Path:
-    """优先用已存在的 Agent skills 目录；都没有则返回 workbuddy 的（待创建）。"""
+    """优先用已存在的 Agent skills 目录；都没有则返回 DSH 的（待创建）。"""
     for cand in DEST_CANDIDATES:
         if cand.is_dir():
             return cand

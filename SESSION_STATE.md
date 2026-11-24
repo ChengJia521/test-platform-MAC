@@ -14,8 +14,8 @@
 
 - **目标（用户原话口径）**：采纳前辈的渐进式披露理念，"开干"——把 `test-platform/AGENTS.md` §0.1 补成真 skill 路由表并用真实任务走查。用户中途明确"当前会话就干完"，不换对话。
 - **改动**：`test-platform/AGENTS.md` §0.1 从三条常驻纪律扩成 **11 条路由**（宽进触发 + 职责）+ 3 条兜底（沾用例/需求/接口/脚本/报告未命中→testcase-quality-gate；沾改代码/跑测试/报错→systematic-debugging+verification-before-completion；多步全不命中→writing-plans）+ 单一真源声明 + 分发提醒；§0.2 分工描述同步纳入「skill 路由」。`data/standards/v32_export/SKILL.md`（testcase-generator）不在 `skills/` 下、不走分发，不进路由表。
-- **装配**：`python3 scripts/setup_agent_env.py --all` 把 11 个 skill 装到 `~/.workbuddy/skills/`；工作区沙箱拒绝写该目录，按工具提示升级权限重试成功（目标目录原无同名项，源在 git，无破坏风险）。`--check --all` 16 项全 ✓。
-- **关键发现**：脚本 :140 提示"新开一个会话重新扫描"是旧信息——本会话装配后 skill 目录即时更新，11 个新 skill 当场可见，无需换会话。
+- **装配（目录已修正）**：脚本原候选列表缺 DSH 原生目录，首次 `--all` 误装到 `~/.workbuddy/skills/`，那次 `--check --all` 的绿是**假绿**——实测 `systematic-debugging` 从 `~/.dsh/skills/` 加载、workbuddy 那份被顶掉。修正 `scripts/setup_agent_env.py` 候选列表（`$DSH_HOME/skills` 置首位，兼容旧候选）后重装到 `~/.dsh/skills/`：11 个就位，同名 `systematic-debugging` 与原版逐字节相同（`diff -q` 无输出）；再逐项删除 workbuddy 里那 11 个冗余副本，保留原有 `ego-browser`/`totorosir-workbuddy-score`。
+- **关键发现**：DSH 优先 `~/.dsh/skills`——装配后加载 `api-case-from-openapi`、`writing-plans`（删完 workbuddy 副本后）均从该目录读到。脚本 :140 提示"新开一个会话重新扫描"是旧信息，本会话装配后 skill 目录即时刷新，无需换会话。
 - **真实任务走查**：场景 A「PRD→用例+归档」按表命中 `qa-architect-requirement-specialist`/`testcase-quality-gate`/`report-archive-spec`；场景 B「pytest 报错修脚本」命中 `systematic-debugging`/`verification-before-completion`/`api-test-e10`。命中项均在当前会话 skill 目录可见，代表项 `testcase-quality-gate` 实测加载成功（读到完整 SKILL.md）。
 - **验证**：`--check --all` 16 项全 ✓；覆盖检查路由表 11 = `skills/` 目录 11、双向差集为空。
 - **未做**：真机端到端"Agent 自主命中路由"观察（需另起任务会话）；`setup_agent_env.py` :140 那句过时的"新开会话"提示未改（不在本轮范围）。
