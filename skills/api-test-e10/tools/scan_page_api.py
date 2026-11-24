@@ -382,7 +382,7 @@ def main():
     if not repo_root:
         print(
             "ERROR: 未找到项目根（含 E10自动化 目录）。"
-            "请确认 skill 安装在 <project>/.claude/skills/api-test-E10/ 路径下。",
+            "请确认 skill 安装在 <project>/.claude/skills/api-test-e10/ 路径下。",
             file=sys.stderr,
         )
         return 1

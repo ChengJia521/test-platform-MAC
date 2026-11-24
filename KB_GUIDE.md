@@ -103,7 +103,7 @@
 | Skill | 来源 | 许可 | 状态 |
 |---|---|---|---|
 | `requirement-test-workbench` | 已安装 | - | 需求→用例，模板表头匹配 |
-| `ai-api-test-skill` | [buer2233/ai-api-test-skill](https://github.com/buer2233/ai-api-test-skill) | MIT | **已接入**（适配版在 `skills/api-test-E10/`），接口 pytest 脚本生成 |
+| `ai-api-test-skill` | [buer2233/ai-api-test-skill](https://github.com/buer2233/ai-api-test-skill) | MIT | **已接入**（适配版在 `skills/api-test-e10/`），接口 pytest 脚本生成 |
 | `mattpocock-essentials` | [mattpocock/skills](https://github.com/mattpocock/skills) | MIT | **已摘取**，好脚本判据 + 生成前盘问 + 术语表（未全量装，避免与 ponytail 冲突） |
 
 `ai-api-test-skill` 的亮点（直接服务于降 token）：

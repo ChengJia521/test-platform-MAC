@@ -267,7 +267,7 @@ kind = golden_cases / review_feedback / review_rules / review_edits /
 | `testcase-quality-gate` | 从 PRD/API 文档生成用例 |
 | `playwright-script-from-cases` | 生成 Playwright/pytest 脚本 |
 | `mattpocock-essentials` | 脚本质量、生成前盘问、术语表 |
-| `api-test-E10` | 接口 pytest 脚本、API 资产索引 |
+| `api-test-e10` | 接口 pytest 脚本、API 资产索引 |
 | `report-archive-spec` | 报告目录、命名、导出格式 |
 | `stepwise-ui-flow` | **多步骤流程改分步向导**（本轮新增） |
 | `ponytail`（`AGENTS.md`） | 平台自身代码：小改动、拒绝多余抽象 |

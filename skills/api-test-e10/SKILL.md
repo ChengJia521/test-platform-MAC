@@ -1,11 +1,11 @@
 ---
-name: api-test-E10
+name: api-test-e10
 description: 接口自动化脚本编写规范与接口资产索引。当需要生成 pytest + requests 接口自动化脚本、维护已有接口脚本、按 URL 查重避免重复实现、或执行 pytest 并按真实报错循环修复时使用。核心价值：SQLite 接口索引大幅减少 grep 与 token 消耗。
 argument-hint: "[new|maintain]"
 license: MIT
 ---
 
-# api-test-E10（test-platform 适配版）
+# api-test-e10（test-platform 适配版）
 
 上游来源：[buer2233/ai-api-test-skill](https://github.com/buer2233/ai-api-test-skill)（MIT）。
 已去除对其私有目录结构（`test-automation/E10自动化/...`）的硬绑定，

@@ -35,7 +35,7 @@
 | `testcase-quality-gate` | 从 PRD/接口文档生成用例、评估 AI 用例质量 | 用例质量红线：输入增强策略 + 规则校验清单 |
 | `qa-architect-requirement-specialist` | 需求分析、PRD 解构、图片/截图需求、状态机、风险预判 | 资深测试视角产出测试点 + 开发可见 Checklist |
 | `api-case-from-openapi` | 已有真实 OpenAPI/Swagger 文档，要设计接口用例 | 无文档禁止臆造接口；与 E10 分工：本条管设计 |
-| `api-test-E10` | 写/维护 pytest+requests 脚本、按 URL 查重、执行 pytest 修脚本 | SQLite 接口索引减少 grep 与 token 消耗 |
+| `api-test-e10` | 写/维护 pytest+requests 脚本、按 URL 查重、执行 pytest 修脚本 | SQLite 接口索引减少 grep 与 token 消耗 |
 | `playwright-script-from-cases` | Excel/JSON 用例转 Playwright+pytest 脚本、判断用例可否自动化 | 内含抽取门槛与已知局限 |
 | `report-archive-spec` | 保存测试产物、生成报告目录、按模板导出用例 | 目录结构与命名规范 |
 | `mattpocock-essentials` | 判断自动化脚本质量、生成前与用户对齐需求 | "什么是好脚本"判据 + grilling + 术语表 |
@@ -179,7 +179,7 @@ skills instead; Ponytail's "smallest" rule would strip coverage the task require
 | Deep PRD analysis, state machine, risk pre-warning, dev checklist | `skills/qa-architect-requirement-specialist/SKILL.md` |
 | Generating Playwright / pytest scripts | `skills/playwright-script-from-cases/SKILL.md` |
 | Script quality criteria, pre-generation grilling, glossary | `skills/mattpocock-essentials/SKILL.md` |
-| Interface pytest scripts, API asset index | `skills/api-test-E10/SKILL.md` |
+| Interface pytest scripts, API asset index | `skills/api-test-e10/SKILL.md` |
 | Report directory, naming, export format | `skills/report-archive-spec/SKILL.md` |
 
 Reason: a test case's value *is* its coverage. "Minimum code" there means dropping

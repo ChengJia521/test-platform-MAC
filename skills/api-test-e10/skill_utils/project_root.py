@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """项目根定位（test-platform 适配版）。
 
-上游作者的项目根由 skill 位于 `<project>/.claude/skills/api-test-E10/` 推导，
+上游作者的项目根由 skill 位于 `<project>/.claude/skills/api-test-e10/` 推导，
 并要求根下存在 `E10自动化` 目录。本项目的结构不同：
 
     test-platform/
-    ├── skills/api-test-E10/          <- 本 skill
+    ├── skills/api-test-e10/          <- 本 skill
     ├── core/
     └── data/projects/<项目>/scripts/api/   <- 生成的接口脚本
 
@@ -15,7 +15,7 @@
 import os
 from typing import Callable, Optional
 
-# skill 根：.../test-platform/skills/api-test-E10
+# skill 根：.../test-platform/skills/api-test-e10
 SKILL_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # 平台根：往上一级
 PLATFORM_ROOT = os.path.normpath(os.path.join(SKILL_ROOT, "..", ".."))

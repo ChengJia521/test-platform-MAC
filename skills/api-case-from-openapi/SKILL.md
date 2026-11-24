@@ -1,6 +1,6 @@
 ---
 name: api-case-from-openapi
-description: 从 OpenAPI/Swagger 文档设计接口测试用例。仅在已有真实接口文档时使用；无文档禁止臆造接口。与 api-test-E10 分工：本规则管用例设计，E10 管 pytest+requests 脚本编写。
+description: 从 OpenAPI/Swagger 文档设计接口测试用例。仅在已有真实接口文档时使用；无文档禁止臆造接口。与 api-test-e10 分工：本规则管用例设计，E10 管 pytest+requests 脚本编写。
 license: MIT
 ---
 
@@ -9,7 +9,7 @@ license: MIT
 ## 适用时机
 - 已有 OpenAPI/Swagger 文档(yaml/json) 或真实接口清单 + 鉴权方式 + 被测 baseUrl。
 - **没有接口文档时禁止生成接口用例**，不许凭空编造 method/path/状态码/错误码。
-- 分工：本规则负责"设计接口用例"；api-test-E10 负责"把用例写成 pytest+requests 脚本"。
+- 分工：本规则负责"设计接口用例"；api-test-e10 负责"把用例写成 pytest+requests 脚本"。
 
 ## 输入要求（缺一则列待澄清，不臆造）
 - OpenAPI 文档、鉴权方式(token/ak)、被测环境 baseUrl。

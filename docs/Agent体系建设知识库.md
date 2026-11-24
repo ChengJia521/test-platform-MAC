@@ -122,7 +122,7 @@ Thread/Run 持久化、多用户、断点续跑时再作为独立架构决策处
 
 ### 6.1 API 测试 Agent（api_agent）
 - 前置：**先有真实 OpenAPI/Swagger 文档 + 鉴权 + baseUrl**；没有就不建、不臆造接口。
-- 工具建议：`parse_openapi`（解析 method/path/参数/响应）、`plan_api_cases`（设计接口用例）、`write_api_cases`、`export_api_cases`；脚本执行走 `skills/api-test-E10`（pytest+requests），本 Agent 只管设计。
+- 工具建议：`parse_openapi`（解析 method/path/参数/响应）、`plan_api_cases`（设计接口用例）、`write_api_cases`、`export_api_cases`；脚本执行走 `skills/api-test-e10`（pytest+requests），本 Agent 只管设计。
 - 分工边界：本 Agent 管用例设计，E10 管脚本编写。
 
 ### 6.2 Web 测试 Agent（web_agent）— 已建成 2026-10-26
