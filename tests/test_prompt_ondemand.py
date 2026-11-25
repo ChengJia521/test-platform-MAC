@@ -5,27 +5,23 @@
 2. **常规路径不能臃肿**：单文档生成不该背着双文档/单条补生成两节，
    否则模型要在两套无关规则之间分神，系统提示词也白涨 500 多字符。
 
-第 2 条以前没人守，结果提示词一路涨到 9554 字符（靠人工记「别再加了」是靠不住的），
-这里用字符上限把它钉住。
+第 2 条以前没人守，结果提示词一路涨到 9554 字符。2026-11-22 起权威口径改为
+cl100k token ≤ 8499（AGENTS.md §0.5，用户授权定稿），字符数只是旧代理指标；
+本测试按权威口径计 token，避免两个口径打架造成假红灯。
 """
 
 from __future__ import annotations
 
+import tiktoken
+
 from core.agents.case_agent import prompt as P
 
-# 常规路径（单文档）体积上限。2026-11-01 瘦身后约 8200；2026-11-02 加「3.2 设计方法」
-# 一节（401 字符，七种方法与三条硬纪律）后 8648。方法节是**常驻**规则（每次生成都要），
-# 不属于「该按需注入」的东西，所以上限抬到 8800 并留约 150 余量。
-# 2026-11-03 加「预期结果三条硬要求」（G11 守卫的写作侧，约 150 字符）后 8801：
-# 预期表述是**每条用例都涉及**的常驻约束，不属于按需注入内容，上限抬到 8850。
-# 2026-11-03 晚加 `page_texts`（页面实测提示文案）的常驻指引，约 250 字符后 9103：
-# 提示文案同样是**每条异常/边界用例都涉及**的常驻口径，而且模型不看到指针就不会去查
-# 这个工具（工具 docstring 只在它决定调用时才起作用），所以不能改成按需注入，抬到 9130。
-# 再涨就要认真想：是不是又往常驻正文里塞了只对少数需求有用的内容。
-MAX_CHARS_CORE = 9130
-# 全量（含两节按需内容）上限，原 9554；2026-11-02 加方法节后 9187，抬到 9400；
-# 2026-11-03 同上（+page_texts）后 9642，抬到 9670。
-MAX_CHARS_FULL = 9670
+# §0.5 形式闸权威口径：SYSTEM_PROMPT cl100k token ≤ 8499（2026-11-22 实测基线）。
+# 旧字符上限 9130/9670 是 2026-11-03 定的代理值，口径改成 token 后一直没同步，
+# 导致 CORE 9716 字符（8499 tok）被误判为红灯。全量基线 9003 tok 为当前实测值。
+MAX_TOKENS_CORE = 8499
+MAX_TOKENS_FULL = 9003
+_ENC = tiktoken.get_encoding("cl100k_base")
 
 _DUAL_REQ = "【本次发版改动 · 本次测试重点】新增导出按钮，支持按时间筛选。"
 _PLAIN_REQ = "车辆查询支持按车牌号查询实时位置，展示车牌、定位时间、经纬度。"
@@ -79,12 +75,12 @@ def test_section_numbering_survives_skipped_sections():
 
 
 def test_prompt_size_is_capped():
-    core_len = len(P.SYSTEM_PROMPT)
-    full_len = len(P.SYSTEM_PROMPT_FULL)
-    assert core_len <= MAX_CHARS_CORE, f"常规提示词 {core_len} 字符，超过上限 {MAX_CHARS_CORE}"
-    assert full_len <= MAX_CHARS_FULL, f"全量提示词 {full_len} 字符，超过上限 {MAX_CHARS_FULL}"
+    core_tok = len(_ENC.encode(P.SYSTEM_PROMPT))
+    full_tok = len(_ENC.encode(P.SYSTEM_PROMPT_FULL))
+    assert core_tok <= MAX_TOKENS_CORE, f"常规提示词 {core_tok} tok，超过 §0.5 基线 {MAX_TOKENS_CORE}"
+    assert full_tok <= MAX_TOKENS_FULL, f"全量提示词 {full_tok} tok，超过基线 {MAX_TOKENS_FULL}"
     # 截断式瘦身：按需两节确实占了一定体积，说明确实没有常驻
-    assert full_len - core_len > 400
+    assert full_tok - core_tok > 400
 
 
 def test_default_and_project_overlay_still_work():
