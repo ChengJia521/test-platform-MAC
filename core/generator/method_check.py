@@ -174,8 +174,12 @@ def analyze(requirement: str, cases: list[dict]) -> dict:
     rules = cond_rules(text)
     edges = state_edges(text)
     gaps = check_cond(cases, rules) + check_state(cases, edges)
+    dist = distribution(cases)
+    # 只对有标注的批次说话：平台自己生成的用例不带「方法：」，默认不噪。
+    extra = "；方法分布 " + dist["summary"] if dist["total"] else ""
     return {"ok": not gaps, "multi_cond": rules, "edges": edges, "gaps": gaps,
-            "summary": summary(rules, edges, gaps)}
+            "distribution": dist,
+            "summary": summary(rules, edges, gaps) + extra}
 
 
 def summary(rules: list[dict], edges: list[dict], gaps: list[dict]) -> str:
@@ -200,5 +204,40 @@ def gate_lines(res: dict, limit: int = 3) -> list[str]:
             for g in (res.get("gaps") or [])[:limit]]
 
 
+_METHOD_NOTE = re.compile(r"方法[：:]\s*([^｜|;；,，、（(]+)")
+
+
+def distribution(cases: list[dict], max_share: float = 0.5) -> dict:
+    """统计备注里「方法：X」的分布，报偏科，不阻断、不改用例。
+
+    与 analyze() 分工：analyze 判「需求里的规则测了没」，这里判「整批是否
+    过度依赖单一手法」。无标注时如实说不可判定——关键词猜方法会把场景法
+    当成设计全貌，不给结论。
+    """
+    counts: dict[str, int] = {}
+    total = 0
+    for c in (cases or []):
+        note = str((c or {}).get("备注") or "")
+        m = _METHOD_NOTE.search(note)
+        if not m or not m.group(1).strip():
+            continue
+        name = m.group(1).strip()
+        total += 1
+        counts[name] = counts.get(name, 0) + 1
+    if not total:
+        return {"ok": None, "total": 0, "counts": {}, "flags": [],
+                "summary": "不可判定（用例备注未标注「方法：X」）"}
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+    flags = [{"method": name, "count": n, "share": round(n / total, 3)}
+             for name, n in ranked if n / total > max_share]
+    parts = [f"已标注 {total}/{len(cases or [])} 条",
+             "、".join(f"{name} {n}条" for name, n in ranked[:6])]
+    parts.append("偏科：" + "、".join(
+        f"{f['method']} {f['count']}条({f['share']:.0%})" for f in flags)
+        if flags else f"未见单法占比超 {max_share:.0%}")
+    return {"ok": not flags, "total": total, "counts": counts,
+            "flags": flags, "summary": "；".join(parts)}
+
+
 __all__ = ["cond_rules", "state_edges", "check_cond", "check_state",
-           "analyze", "summary", "gate_lines"]
+           "analyze", "summary", "gate_lines", "distribution"]

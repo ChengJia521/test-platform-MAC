@@ -135,3 +135,27 @@ def test_gate_lines_are_readable():
     res = mc.analyze(PRD, [_case("【正向】查看列表")])
     lines = mc.gate_lines(res, 3)
     assert lines and all("设计方法【" in ln for ln in lines)
+
+
+def test_distribution_reports_skew_from_note():
+    cases = [_case(f"【正向】用例{i}") for i in range(10)]
+    for i, c in enumerate(cases):
+        c["备注"] = "方法：场景法｜维度：N" if i < 9 else "方法：等价类｜维度：E"
+    res = mc.distribution(cases, max_share=0.6)
+    assert res["total"] == 10
+    assert res["counts"] == {"场景法": 9, "等价类": 1}
+    assert [f["method"] for f in res["flags"]] == ["场景法"]
+    assert "偏科" in res["summary"]
+
+
+def test_distribution_unannotated_is_indeterminate():
+    res = mc.distribution([_case("【正向】查看列表")])
+    assert res["ok"] is None and res["total"] == 0 and "不可判定" in res["summary"]
+
+
+def test_analyze_carries_distribution_only_when_annotated():
+    plain = mc.analyze(PRD, [_case("【正向】金额150下单当日达")])
+    assert "方法分布" not in plain["summary"]
+    c = _case("【正向】金额150下单当日达")
+    c["备注"] = "方法：场景法｜维度：N"
+    assert "方法分布" in mc.analyze(PRD, [c])["summary"]
