@@ -256,12 +256,10 @@ def write_workbook(cases: list[dict], path: str,
     # 「A-B」连字符写法，执行人找得到、核对侧却认不出（实测 408 处误判编造）。
     # 就地改值、不换 dict 身份——collect_pending 已把 T-xx 写回调用方手里的对象，
     # 换成副本会让调用方再也看不到编号（单测会当场发现）。
+    # 归一 + 入口声明守卫（细节见 case_marks.normalize_menu_column）
     try:
-        from core.ui import menu_tree as _mt
-        for c in cases:
-            raw = str(c.get("页面菜单") or "").strip()
-            if raw:
-                c["页面菜单"] = _mt.normalize_path(raw) or raw
+        from core.agents.case_agent.case_marks import normalize_menu_column
+        normalize_menu_column(cases, req, str((meta or {}).get("project") or ""))
     except Exception:  # noqa: BLE001  归一失败不该让写盘失败
         pass
     groups = group_by_module(cases)

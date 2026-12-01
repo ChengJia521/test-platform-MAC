@@ -81,3 +81,59 @@ def _unclear_pending(cases: list[dict], requirement: str,
     return items, notes
 
 
+
+
+def _menu_guard(cases: list[dict], requirement: str, project: str = "") -> int:
+    """「页面菜单」列只许写需求里声明过的入口，写不出就留空标待确认（2026-12-01）。
+
+    实测模型会把章节名和页面区块拼成菜单：`冷库资源可视 > 筛选区`——「冷库资源
+    可视」是章节标题、「筛选区」是页面区块，需求里从没把它声明成菜单，执行的人
+    照这条点不进去。判据只用需求自己的声明（`触发方式（入口）`）与真机菜单树，
+    不认任何业务词；写不出入口不是错，留空 + 备注说明，交产品确认。
+    """
+    if not cases or not requirement:
+        return 0
+    try:
+        from core.generator import fact_names
+        from core.generator.fact_guard import _norm
+        from core.ui import menu_tree
+        declared = fact_names.menu_decl(requirement, _norm)
+        real = {_norm(n) for n, _p in menu_tree.paths(project)} if project else set()
+    except Exception:  # noqa: BLE001
+        return 0
+    changed = 0
+    for c in cases:
+        raw = str(c.get("页面菜单") or "").strip()
+        if not raw or "【待确认】" in raw:
+            continue
+        segs = [s for s in fact_names.segs_of(raw) if s.strip()]
+        if not segs:
+            continue
+        first, last = _norm(segs[0]), _norm(segs[-1])
+        if first in declared or first in real or last in real:
+            continue
+        c["页面菜单"] = ""
+        _mark_unclear(c, "页面菜单列写的入口未在需求「触发方式（入口）」里声明，"
+                         "人工执行前请确认实际入口")
+        changed += 1
+    return changed
+
+
+def normalize_menu_column(cases: list[dict], requirement: str = "",
+                          project: str = "") -> int:
+    """「页面菜单」列统一成 `分组 > 功能`，并把需求没声明过的入口留空（2026-12-01）。
+
+    两件事合在一处：①此前 51.5% 的行照抄 PRD 的「A-B」连字符写法，执行人找得到、
+    核对侧认不出（实测 408 处误判编造）；②模型会把章节名和页面区块拼成菜单
+    （`冷库资源可视 > 筛选区`），这类入口照做点不进去，留空比写错强。
+    """
+    from core.ui import menu_tree
+    n = 0
+    for c in cases:
+        raw = str(c.get("页面菜单") or "").strip()
+        if raw:
+            new = menu_tree.normalize_path(raw) or raw
+            if new != raw:
+                c["页面菜单"] = new
+                n += 1
+    return n + _menu_guard(cases, requirement, project)

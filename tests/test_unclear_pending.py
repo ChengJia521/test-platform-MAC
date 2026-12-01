@@ -53,3 +53,16 @@ def test_write_workbook_keeps_marks_after_pending_numbers(tmp_path):
     # 用例自身没有 T-xx 编号时备注就是标记本身；有编号时标记追加在其后
     assert c["备注"].startswith(("T-", "【待确认】"))
     assert "【待确认】菜单名「虚构页面-详情」" in c["备注"]
+
+
+def test_menu_guard_blanks_undeclared_entrance():
+    """章节名 + 页面区块拼的入口要留空并标待确认，声明过的入口不许动。"""
+    from core.agents.case_agent.case_marks import _menu_guard
+
+    req = '触发方式（入口）：顶部导航"导出中心"入口。'
+    bad = {"用例标题": "T1", "页面菜单": "资源可视 > 筛选区"}
+    good = {"用例标题": "T2", "页面菜单": "导出中心"}
+    assert _menu_guard([bad, good], req, "") == 1
+    assert bad["页面菜单"] == ""
+    assert "【待确认】" in bad["备注"]
+    assert good["页面菜单"] == "导出中心"
