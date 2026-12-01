@@ -135,3 +135,15 @@ def test_menu_column_only_takes_declared_entrance():
     assert "触发方式（入口）" in S1_FIELDS
     assert "页面区块" in S1_FIELDS and "不算入口" in S1_FIELDS
     assert "没声明就留空" in S1_FIELDS
+
+
+def test_expectation_states_observation_and_quotes_copied_text():
+    """预期结果只收「观察动作 + 界面文案用「」括起」，禁整句照抄需求（2026-12-01）。
+
+    实测 V9（预期照抄需求原文）71 条只能事后返修，每轮 15 分钟且降幅递减
+    （71→43→33）。根因是提示词没约束，事后补不划算，挪到生成侧。
+    """
+    from core.agents.case_agent.prompt_sections import S1_FIELDS
+    assert "观察动作" in S1_FIELDS
+    assert "「」" in S1_FIELDS
+    assert "照抄需求" in S1_FIELDS
