@@ -96,3 +96,29 @@ def test_hook_registers_pending_to_ledger(tmp_path, monkeypatch):
     state = qs.load("测试项目")
     assert any("待确认" in it.get("question", "") for it in state["items"])
     assert any("write" == c for c in calls)
+
+
+def test_pass1_splits_into_chunks(monkeypatch):
+    """整批 151 条会被模型截断；必须分批调用 _ask，且某批失败不影响其他批。"""
+    import scripts.case_quality_repair as cqr
+    from core.generator.case_validity import judge_batch  # noqa: F401
+
+    seen = []
+    def fake_ask(system, items, model):
+        seen.append(len(items))
+        if len(seen) == 2:
+            return [], "改写结果为空/无法解析"
+        if not items or "预期结果" not in items[0]:
+            return [], "pass2 不在本用例断言范围"
+        return [{"用例标题": it["用例标题"], "预期结果": it["预期结果"] + " 显示成功"}
+                for it in items], ""
+    monkeypatch.setattr(cqr, "_ask", fake_ask)
+    monkeypatch.setattr(cqr, "_bad", lambda cs, req: cs[:40])
+    scores = iter([{"V3": 40, "V9": 20}, {"V3": 0, "V9": 5}, {"V3": 0, "V9": 5}])
+    monkeypatch.setattr(cqr, "_score", lambda cs, req: next(scores, {"V3": 0, "V9": 5}))
+
+    cases = [{"用例编号": f"UI-{i:03d}", "用例标题": f"t{i}", "步骤": "1. 点击保存",
+              "预期结果": "保存"} for i in range(40)]
+    res = cqr.repair(cases, "")
+    assert seen and max(seen) <= cqr._PASS1_CHUNK
+    assert res["changed"] > 0, "第 2 批失败的 15 条应被跳过，其余批仍应改写"

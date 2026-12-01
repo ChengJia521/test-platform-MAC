@@ -24,6 +24,7 @@ from core.generator.case_validity import judge_batch, _LAND, _lines  # noqa: E40
 from core.generator.case_generator import chat  # noqa: E402
 from core.agents.case_agent.graph_util import parse_json_array  # noqa: E402
 
+_PASS1_CHUNK = 15  # pass1 每批条数：实证整批 151 条输出会被截断
 MODEL = "opencode_go:deepseek-v4.1-flash"
 TIMEOUT = 180
 COL_TITLE, COL_STEP, COL_EXPECT = "用例标题", "测试步骤", "预期结果"
@@ -152,9 +153,18 @@ def repair(cases: list[dict], req: str, model: str = MODEL) -> dict:
     # pass1：整用例逐条补预期
     items = [{COL_TITLE: c.get(COL_TITLE, ""), COL_STEP: str(c.get(COL_STEP) or ""),
               COL_EXPECT: str(c.get(COL_EXPECT) or ""), "步骤数": _nsteps(c)} for c in targets]
-    data, err = _ask(SYSTEM, items, model)
+    # 分批返修：一次要塞上百条（冷链实测 151 条），模型输出超长会被截断成不可解析，
+    # 整体放弃等于 0 条返修。按 _PASS1_CHUNK 切批，某批失败只丢该批。
+    data, errs = [], []
+    for i in range(0, len(items), _PASS1_CHUNK):
+        part = items[i:i + _PASS1_CHUNK]
+        d, err = _ask(SYSTEM, part, model)
+        if d:
+            data.extend(d)
+        else:
+            errs.append(err or "模型返回不可解析")
     if not data:
-        out.update(after=out["before"], note=f"{err}，按原样落库")
+        out.update(after=out["before"], note=f"{errs[:1] and errs[0] or '改写结果为空'}，按原样落库")
         return out
     by_title = {str(d.get(COL_TITLE) or "").strip(): str(d.get(COL_EXPECT) or "")
                 for d in data if d.get(COL_TITLE) and d.get(COL_EXPECT)}
