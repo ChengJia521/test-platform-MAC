@@ -138,9 +138,11 @@ def main() -> int:
             return 2
 
     from core.agents.case_agent.prompt import needs_dual_doc
-    from core.generator.batch_split import split_requirement
+    from core.generator.batch_split import split_units
 
-    chunks = split_requirement(req)
+    # 预览必须和真正生成用同一套切块（case_jobs 走 split_units），否则打印的
+    # 数字会误导——2026-12-01 曾把预估 501 当成真实 102 批。
+    chunks = split_units(req)
     print(f"[gen] 项目={args.project} 输入={len(req)} 字 "
           f"双文档={needs_dual_doc(req)} 切块={len(chunks)}", flush=True)
     if args.dry_run:
