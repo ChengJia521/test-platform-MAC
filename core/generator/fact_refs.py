@@ -339,6 +339,10 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
                 if segs and _norm(segs[0]) in menu_decl \
                         and all(g.grounded(x) for x in segs[1:]):
                     continue
+                if segs and all(g.grounded(x) for x in segs):
+                    # 每段 PRD 里都有据，只是真机菜单树没采到这条路径（只采两级）
+                    ungrounded_menus.append((title, name))
+                    continue
                 bad_menus.append((title, name))
                 continue
             # 菜单**不认**「组合名部分有据」的豁免：菜单是屏幕上的一行字面标签，
