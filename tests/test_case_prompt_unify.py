@@ -122,3 +122,16 @@ def test_hard_discipline_bullets_each_on_own_line():
     assert len(bullets) >= 6, bullets
     assert any("前置条件与预期结果写" in ln for ln in bullets), bullets
     assert "才算真缺" in S7_DISCIPLINE
+
+
+def test_menu_column_only_takes_declared_entrance():
+    """「页面菜单」列只收需求声明过的入口，页面区块不许拼进去（2026-12-01）。
+
+    实测模型把章节名 + 页面区块拼成入口（`资源可视 > 筛选区`），执行的人照这条
+    点不进去，判据只能记成编造。约束写进提示词，并在判据侧同口径（见
+    case_marks._menu_guard）。
+    """
+    from core.agents.case_agent.prompt_sections import S1_FIELDS
+    assert "触发方式（入口）" in S1_FIELDS
+    assert "页面区块" in S1_FIELDS and "不算入口" in S1_FIELDS
+    assert "需求没声明入口就留空" in S1_FIELDS
