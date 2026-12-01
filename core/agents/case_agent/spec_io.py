@@ -99,6 +99,10 @@ def _fact_pending(cases: list[dict], requirement: str) -> list[dict]:
         return []
 
 
+from core.agents.case_agent.case_marks import (  # noqa: F401  兼容旧引用面
+    _UNCLEAR, _mark_unclear, _unclear_pending)
+
+
 def _method_pending(cases: list[dict], requirement: str) -> list[dict]:
     """设计方法缺口 → 追问（决策表/状态转换，见 core/generator/method_check）。
 
@@ -181,6 +185,9 @@ def write_workbook(cases: list[dict], path: str,
     req = str((meta or {}).get("requirement") or "")
     extra_items += _dim_pending(cases, req) + _fact_pending(cases, req) \
         + _method_pending(cases, req)
+    _unclear_items, _unclear_notes = _unclear_pending(
+        cases, req, str((meta or {}).get("project") or ""))
+    extra_items += _unclear_items
     # V3.2 交付稿走 sheets_v32.prepare_pending → menu_tids 自己的空菜单闸，
     # 这里只对普通生成链补同一道闸，避免 v32 下重复登记两条 T-xx。
     if str((meta or {}).get("id_style") or "") != "v32":
@@ -189,6 +196,10 @@ def write_workbook(cases: list[dict], path: str,
     # 且必须在 repair **之前**：collect_pending 是就地改传入的 dict，而 repair
     # 返回新对象——顺序反了会让调用方手里的用例看不到编号回写（单测会当场发现）。
     pending = sheets.collect_pending(cases, extra_items)
+    # 备注列已被 collect_pending 写成「T-xx：追问」，逐条标记必须落在其后，
+    # 否则会被整列覆盖（实测标记全丢，只在自检表剩个数字）。
+    for _c, _note in _unclear_notes:
+        _mark_unclear(_c, _note)
     # pending 同时回传给调用方：待澄清清单 sheet 已不随用例文件输出（2026-11-04），
     # 追问走独立「追问文档」，调用方拿这份数据落项目级追问台账（web/question_store）。
     # 注意必须**原地写**传入的 meta：重绑局部名调用方拿不到（meta 里其余 key
