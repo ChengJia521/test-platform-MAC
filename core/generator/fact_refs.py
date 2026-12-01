@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 
+from core.generator import fact_names as _fn
 from core.generator.fact_guard import FactGuard, _norm
 
 # 「进入「X」」「切换至「X」」「返回「X」」→ X 是页面/面板名。
@@ -202,49 +203,28 @@ def _is_path(name: str) -> bool:
 
 # 导航路径「顶级菜单 > Tab > 功能点」是 V3.2 规范形态，逐段核，
 # 任一段查不到才算编造（按整串逐字核实测误判 27/77）。
-_TRAIL_SPLIT = re.compile(r"\s*(?:>|›|→|[-—－/])\s*")
+_TRAIL_SPLIT = _fn.TRAIL_SPLIT
 
 
 def _is_trail(name: str) -> bool:
-    s = str(name or "").strip()
-    return len([x for x in _TRAIL_SPLIT.split(s) if x]) >= 2
+    return _fn.is_trail(name)
 
 
-# 需求里**明确声明为菜单/入口**的名字（`[甲菜单]进入菜单`、`点击【乙入口】`）。
-# 导航路径的第一段必须是其中之一——否则就是「两个页面名拼起来」的假路径，
-# 例如把章节标题「A/B」里的 `/` 换成 `-` 后当菜单写，真机上点不到。
-#
-# 2026-11-15 修：补半角/中文双引号，长度 12 → 30。真实 PRD 写的是
-#   触发方式（入口）：内网"平台运营管理 → 用户与权限管理 → 社会主体管理"菜单
-# 旧判据只认 [ 【 「 且限 12 字（整条路径 27 字），13 处声明一处都没认出；
-# 路径首段进不了声明集合 → 逐段核对必失败 → 一份 115 条交付稿误报 93 处。
-# 引号种类是**文档排版差异**，不是业务事实，判据该全收。12 字的原意是防
-# 长句被当菜单，改由「首段必须整段等于某声明」+ 分段长度 ≥2 兜住。
-_QUOTE = r"[\[【「“‘\"'［『]"
-_QUOTE_END = r"[\]】」”’\"'］』]"
-_DECL_BODY = r"([^\]】」”’\"'］』]{2,30})"
-_MENU_DECL = re.compile(
-    _QUOTE + _DECL_BODY + _QUOTE_END + r"\s*(?:菜单|入口)"
-    r"|点击\s*" + _QUOTE + _DECL_BODY + _QUOTE_END)
+def _looks_like_data(name: str) -> bool:
+    return _fn.looks_like_data(name)
+
+
+def _grounded_variants(g, name: str) -> bool:
+    return _fn.grounded_variants(g, name, _norm)
+
+
+def _last_seg_ok(name: str, g, real_names: set, menu_decl: set) -> bool:
+    return _fn.last_seg_ok(name, g, real_names, menu_decl, _norm,
+                           _grounded_variants)
 
 
 def _menu_decl(requirement: str) -> set[str]:
-    """需求里声明为菜单/入口的名字（归一化）。
-
-    除整串外还收**路径的每一段**：PRD 声明的是整条路径 `A → B → C`，
-    用例里常只写其中一段（「经菜单「B」进入」），那段同样有出处。
-    """
-    out: set[str] = set()
-    for m in _MENU_DECL.finditer(str(requirement or "")):
-        tag = (m.group(1) or m.group(2) or "").strip()
-        if not tag:
-            continue
-        out.add(_norm(tag))
-        for seg in _TRAIL_SPLIT.split(tag):
-            seg = seg.strip()
-            if len(seg) >= 2:
-                out.add(_norm(seg))
-    return out
+    return _fn.menu_decl(requirement, _norm)
 
 
 def audit(cases: list[dict], requirement: str = "", project: str = "",
@@ -290,6 +270,7 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
     menu_decl = _menu_decl(requirement)
     unstated, module_as_page, ungrounded_menus = [], [], []
     bad_pages, bad_menus, bad_fields = [], [], []
+    data_values: list[tuple[str, str]] = []
     confused, as_ctrl, derived = [], [], []
     for case in cases or []:
         title = str(case.get("用例标题", "") or "")[:40]
@@ -297,7 +278,12 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
             if _is_path(name):
                 # 地址不是页面名，核它有出处是问错了对象
                 continue
-            if g.grounded(name):
+            if _fn.is_junk_ref(name):
+                continue            # 「1、点击行内」是步骤序号被当成页面名的解析残渣
+            if _grounded_variants(g, name):
+                continue
+            if _looks_like_data(name):
+                data_values.append((title, name))
                 continue
             (derived if _derived(name, g) else bad_pages).append((title, name))
         menus = list(menu_refs(case))
@@ -316,7 +302,7 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
         for name in _uniq(menus):
             raw = str(name)                     # 报告里写原文，别把归一化结果当编造
             name = _clean(name)
-            if _is_path(name) or _on_screen(name) or g.grounded(name):
+            if _is_path(name) or _on_screen(name) or _grounded_variants(g, name):
                 continue
             if _is_trail(name):
                 # 导航路径：首段必须是需求声明的菜单/入口，其余段逐段有据
@@ -330,6 +316,9 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
                     # 这条路径（只采两级）→ 待补采，不算编造
                     ungrounded_menus.append((title, raw))
                     continue
+                if _last_seg_ok(name, g, real_names, menu_decl):
+                    ungrounded_menus.append((title, raw))
+                    continue
                 bad_menus.append((title, raw))
                 continue
             # 菜单不认「部分有据」豁免（两段词拼起来照样点不到），页面名例外。
@@ -339,6 +328,9 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
                     and all(g.grounded(x) for x in segs):
                 # PRD 里确实这么叫、真机菜单树却没采到这层（只采两级，
                 # 三级页大量缺失）→ 待补采核对，不能记成模型编造。
+                ungrounded_menus.append((title, raw))
+                continue
+            if _last_seg_ok(name, g, real_names, menu_decl):
                 ungrounded_menus.append((title, raw))
                 continue
             bad_menus.append((title, raw))
@@ -351,6 +343,13 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
                 if g.observed(name):
                     continue
                 as_ctrl.append((title, name))
+                continue
+            if _fn.is_flow_no(name):
+                # 「异常-2」「步骤-4」是流程/条款编号，不是页面上可点的模块
+                as_ctrl.append((title, name))
+                continue
+            if _looks_like_data(name):
+                data_values.append((title, name))
                 continue
             if key in sections and key not in fields:
                 # 需求里拿它当场景名/表名，用例却当输入框填 → 动作会落到错地方
@@ -366,7 +365,9 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
                   "待补采核对）" if ungrounded_menus else "")
                + f"、字段名编造 {len(bad_fields)} 处、"
                f"模块名当控件 {len(confused)} 处、条款标题当控件 {len(as_ctrl)} 处"
-               + (f"（另有 {len(module_as_page)} 条页面菜单仅写模块名、"
+               + (f"（另有 {len(data_values)} 处疑为测试数据、不计编造"
+                  if data_values else "")
+               + (f"；另有 {len(module_as_page)} 条页面菜单仅写模块名、"
                   f"{len(unstated)} 处回退为模块名、{len(derived)} 处组合名部分有据，"
                   "均非编造）" if (module_as_page or unstated or derived) else ""))
     return {"checked": n, "bad_pages": bad_pages, "bad_menus": bad_menus,
