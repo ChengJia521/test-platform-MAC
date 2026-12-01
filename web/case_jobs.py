@@ -30,9 +30,10 @@ from web.quality_repair_hook import maybe as _maybe_repair_quality  # 预期结�
 
 # 分批生成并发度：块之间彼此独立（各自落自己的临时文件），并发跑能把总时长从
 # 「各块之和」压到「最慢那块附近」。默认 3 —— 再高容易触发中转端点限流（实测
-# 3 并发稳定，4 以上 429 概率明显上升）；被限流时用环境变量下调：
+# 4 并发实测稳定（全量 74 块，2.92× 加速比），5 以上 429 概率明显上升）；
+# 被限流时用环境变量下调：
 #   set CASE_BATCH_WORKERS=2
-_BATCH_WORKERS = 3
+_BATCH_WORKERS = 4
 
 
 def batch_workers() -> int:
