@@ -228,13 +228,29 @@ def paths(project: str) -> list[tuple[str, str]]:
     return out
 
 
+def _alias(project: str, module: str) -> str:
+    """PRD 功能标题 → 真机菜单名（项目配置 `module_alias`，缺省原样返回）。
+
+    只做字面替换，不猜语义：冷链「权限管理（菜单/按钮权限）」在真机上叫
+    「菜单管理」，这两个名字字面既不相等也不互相包含，靠 `path_of` 的条件永远
+    对不上。别名是项目事实，放 `config/vocab_alias.json`，共享层不写词表。
+    """
+    name = str(module or "").strip()
+    try:
+        from core import project_config as _pc
+        cfg = _pc.load(project, "vocab_alias.json", None, cache=False) or {}
+        return str((cfg.get("module_alias") or {}).get(name) or name)
+    except Exception:                     # noqa: BLE001  配置坏了不拦生成
+        return name
+
+
 def path_of(project: str, module: str) -> str:
     """模块 → 菜单路径；只认同名与「包含且唯一」，查不到返回空串。
 
     真机菜单里同名的只有一个（同名去重），所以「唯一」由候选数保证；
     两个方向都试是因为模块名常比菜单多一截（「XX授权」 vs 「XX授权管理」）。
     """
-    key = re.sub(r"\s+", "", str(module or ""))
+    key = re.sub(r"\s+", "", _alias(project, module))
     if len(key) < MIN_LEN:
         return ""
     pairs = paths(project)
@@ -248,6 +264,9 @@ def path_of(project: str, module: str) -> str:
 
 _SECTION_RE = re.compile(r"^(?:[（(]\s*\d+\s*[)）]|\d+(?:\.\d+)+)")
 _SEP_RE = re.compile(r"\s*(?:>|＞|→|/|｜)\s*")
+# 交付稿里 51.5% 的「页面菜单」写成 PRD 式「A-B」连字符（实测 749/1453 行），
+# 归一化必须认它，否则同一段字面在写出侧与核对侧两套口径。
+_PATH_SEP_RE = re.compile(r"\s*(?:>|＞|→|/|｜|-|－|—)\s*")
 
 
 def normalize_path(value: str, product: str = "") -> str:
@@ -264,7 +283,7 @@ def normalize_path(value: str, product: str = "") -> str:
     s = str(value or "").strip()
     if not s:
         return ""
-    segs = [x.strip() for x in _SEP_RE.split(s) if x.strip()]
+    segs = [x.strip() for x in _PATH_SEP_RE.split(s) if x.strip()]
     segs = [x for x in segs if not _SECTION_RE.match(x)]
     if product:
         segs = [x for x in segs if x != str(product).strip()]

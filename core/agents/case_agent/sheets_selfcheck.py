@@ -201,7 +201,8 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
                 denom = denom or _r["total_points"]
                 rows.append(("需求点覆盖（账本）",
                              f"{_r['covered_points']}/{denom} 条可核对需求点有用例"
-                             f"（{_r['coverage']:.0%}）"
+                             f"（{_r['coverage']:.0%}；匹配阈值 0.15、分母只算"
+                             "可核对需求点）"
                              f"；需求点共 {_r['total_points']} 条"
                              f"（其中 {_r['total_points'] - denom} 条为平台推导的"
                              "边界项，不计入分母）"
@@ -274,12 +275,14 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
         from core.generator import fact_audit as _fa
         _req = str(meta.get("requirement") or "")
         _proj = str(meta.get("project") or "")
-        res = _fa.audit(cases, _req, _proj)
+        res = _fa.audit(cases, _req, _proj,
+                        module_names=set(groups or {}))
         rows.append(("事实核对", res["summary"]))
         for line in _fa.warning_lines(res, 5):
             rows.append(("事实核对警示", line))
     except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
         rows.append(("事实核对", f"未统计（{type(e).__name__}: {e}）"))
+    rows += _no_page_rows(groups)
     rows += _method_rows(cases, meta)
     if str(meta.get("openapi") or "").strip():
         rows.append(("H 接口契约", f"已覆盖（{meta['openapi']}）"))
@@ -292,6 +295,21 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
         rows.append(("I 非功能", "未触发（PRD 未提 SLA/性能指标）"))
     rows += [("格式说明", FORMAT_NOTE), ("优先级口径", PRIORITY_NOTE)]
     return rows
+
+
+def _no_page_rows(groups: dict[str, list[dict]]) -> list[tuple[str, str]]:
+    """整单元没有页面入口的模块单列一行：这类单元本就没有独立页面，留空不是缺数。
+
+    PRD 原文（冷链 4.35–4.38/4.41–4.43）写的是「无独立页面，用户可见表现为…」，
+    此前空列被当成生成失败，评审反复追问（2026-12-01）。
+    """
+    blank = [m for m, cs in (groups or {}).items()
+             if cs and not any(str(c.get("页面菜单") or "").strip() for c in cs)]
+    if not blank:
+        return []
+    return [("无独立页面入口", f"{len(blank)} 个单元：{'、'.join(blank[:12])}"
+             + ("…" if len(blank) > 12 else "")
+             + "（PRD 说明无独立页面，用户可见表现为功能结果，非缺数）")]
 
 
 __all__ = ["DIM_ROWS", "FORMAT_NOTE", "PRIORITY_NOTE", "selfcheck_rows"]

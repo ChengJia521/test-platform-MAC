@@ -152,6 +152,21 @@ def main() -> int:
 
     from web import case_jobs, job_store
 
+    # 依据文档名：--prd 传了就用它；走 --from-plan / --chapters 时从平台入库的
+    # data/uploads 里按项目名取最新一份——自检表「依据文档」长期写「未记录」，
+    # 评审没法据此回原文核对（2026-12-01）。
+    doc_name = os.path.basename(args.prd) if args.prd else ""
+    if not doc_name:
+        try:
+            _up = os.path.join(os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))), "data", "uploads")
+            _hits = [os.path.join(_up, f) for f in sorted(os.listdir(_up))
+                     if args.project in f and f.lower().endswith((".docx", ".md", ".txt"))]
+            if _hits:
+                doc_name = os.path.basename(max(_hits, key=os.path.getmtime))
+        except Exception:  # noqa: BLE001  取不到就不写，不影响生成
+            doc_name = ""
+
     # 勾了章节就把「章节号前缀 → 功能名」带下去：模块列必须由平台给定，
     # 否则每块各自起名，交付稿又会碎成十几个模块。
     _titles = chapter_scope.function_map(keys_arg, chapters) if keys_arg else {}
@@ -165,7 +180,7 @@ def main() -> int:
         print(f"[gen] 功能名映射：{_titles}", flush=True)
     jid = case_jobs.create(project=args.project, kind=args.kind, requirement=req,
                            keys=keys_arg, unit_titles=_titles,
-                           doc=os.path.basename(args.prd) if args.prd else "",
+                           doc=doc_name,
                            ver=args.ver)
     print(f"[gen] job={jid} 已启动", flush=True)
 

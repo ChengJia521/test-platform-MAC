@@ -197,6 +197,7 @@ def _boundary_numbers(blob: str) -> list[tuple[str, bool]]:
 
 
 def audit(cases: list[dict], requirement: str = "", project: str = "",
+          module_names: set[str] | None = None,
           guard: FactGuard | None = None) -> dict:
     """逐条核对用例的事实依据；返回核对结果。
 
@@ -253,7 +254,7 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
     refs: dict = {}
     try:
         from core.generator import fact_refs as _fr
-        refs = _fr.audit(cases, requirement, project)
+        refs = _fr.audit(cases, requirement, project, module_names)
         summary += "；" + refs.get("summary", "")
     except Exception:  # noqa: BLE001 核对失败不该让审计整体失败
         refs = {}

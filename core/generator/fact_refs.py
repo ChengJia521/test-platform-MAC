@@ -249,12 +249,58 @@ def _menu_decl(requirement: str) -> set[str]:
     return out
 
 
-def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
-    """逐条核对引用名；返回可直接并进自检表的结构。"""
+def audit(cases: list[dict], requirement: str = "", project: str = "",
+          module_names: set[str] | None = None) -> dict:
+    """逐条核对引用名；返回可直接并进自检表的结构。
+
+    module_names：本批的模块名集合。值等于模块名的引用（7 个「无独立页面」
+    单元只能回退成模块名）单独计「无出处回退」，不再混进「编造」——混算让
+    408 处里的 169 处冤枉了模型，评审也就看不出真编造有多少（2026-12-01）。
+    """
+    from core.ui import menu_tree as _mt
     g = FactGuard(requirement, project)
+    mods = {_norm(m) for m in (module_names or ()) if str(m or "").strip()}
+
+    real_names: set[str] = set()
+    try:
+        from core.ui import menu_tree as _mtree
+        for _n, _p in _mtree.paths(project):
+            real_names.add(_norm(_n))
+            real_names.update(_norm(x) for x in _TRAIL_SPLIT.split(_p) if x)
+    except Exception:  # noqa: BLE001  没采到菜单就不按真机核
+        real_names = set()
+
+    def _on_screen(name: str) -> bool:
+        """名字能否在真机菜单树的某条路径里连续命中（含中间层单独出现）。
+
+        「冷链资源管理 > 企业管理」是 PRD 两级写法，真机是
+        「运营管理 > 冷链资源管理 > 企业管理」——逐字比会判编造，
+        用连续子序列命中才是同一入口（2026-12-01 实测 1026 处）。
+        """
+        segs = [_norm(x) for x in _TRAIL_SPLIT.split(name) if x]
+        # 采集只到两级（scripts/bsk_menu_tree.py），三级分组层常缺（运营管理 >
+        # 冷链资源管理 > 企业管理 实际只采到后代），所以按「每一段都是真机上
+        # 存在的菜单名」判，不要求连续路径完整命中。
+        if not segs or not real_names:
+            return False
+        if all(x in real_names for x in segs):
+            return True
+        # 分组层名（资源可视化/冷链追溯追踪）真机上没采到，但末段页面/功能点
+        # 采到了、其余段在 PRD 里写过 → 入口可达；末段不在真机上才算编造。
+        return segs[-1] in real_names and all(g.grounded(x) for x in segs[:-1])
+
+    def _clean(name: str) -> str:
+        # 连字符/斜杠写法先归一成「分组 > 功能」，再拿同一口径去核菜单
+        try:
+            return _mt.normalize_path(name) or str(name).strip()
+        except Exception:  # noqa: BLE001  归一失败按原值核
+            return str(name).strip()
     fields, sections = _cells(requirement)
     clause_only = _clause_titles(requirement) - _table_cells(requirement)
     menu_decl = _menu_decl(requirement)
+    unstated: list[tuple[str, str]] = []
+    module_as_page: list[tuple[str, str]] = []
+    ungrounded_menus: list[tuple[str, str]] = []
     bad_pages: list[tuple[str, str]] = []
     bad_menus: list[tuple[str, str]] = []
     bad_fields: list[tuple[str, str]] = []
@@ -272,13 +318,20 @@ def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
             (derived if _derived(name, g) else bad_pages).append((title, name))
         menus = list(menu_refs(case))
         col = strip_self_mark(case.get("页面菜单") or "")
+        if col and _norm(_clean(col)) in mods:
+            # 「页面菜单」列只写模块名：该单元没有独立页面入口（PRD 原文
+            # 「无独立页面，用户可见表现为…」）。它有据、但指不到入口，
+            # 单列一档，既不算编造也不算覆盖入口（2026-12-01）。
+            module_as_page.append((title, col))
+            col = ""
         if col:
             # 「页面菜单」列是执行人找入口的直接依据，裸值没有「经菜单「X」」
             # 这种引号标记，旧写法完全核不到（实测该列写了一条需求里查不到
             # 的路径，6 条用例的入口因此作废，判据却报 0）。
             menus.append(col)
         for name in _uniq(menus):
-            if _is_path(name) or g.grounded(name):
+            name = _clean(name)
+            if _is_path(name) or _on_screen(name) or g.grounded(name):
                 continue
             if _is_trail(name):
                 # 导航路径：首段必须是需求声明的菜单/入口，其余段逐段有据
@@ -292,6 +345,12 @@ def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
             # 点到它必须逐字命中，把两段有出处的词拼起来照样点不到（实测 11 条
             # 入口路径就这么写的，真机第一步全停）。页面名仍保留豁免——页面可以
             # 是「A页-标题区」这种由平台描述的复合引用，菜单不行。
+            segs = [x for x in _TRAIL_SPLIT.split(name) if x]
+            if segs and all(g.grounded(x) for x in segs):
+                # PRD 里确实这么叫、真机菜单树却没采到这层（只采两级，
+                # 三级页大量缺失）→ 待补采核对，不能记成模型编造。
+                ungrounded_menus.append((title, name))
+                continue
             bad_menus.append((title, name))
         for name in field_refs(case):
             key = _norm(name)
@@ -312,11 +371,17 @@ def audit(cases: list[dict], requirement: str = "", project: str = "") -> dict:
             (derived if _derived(name, g) else bad_fields).append((title, name))
     n = len(cases or [])
     summary = (f"核对 {n} 条：页面名编造 {len(bad_pages)} 处、菜单名编造 "
-               f"{len(bad_menus)} 处、字段名编造 {len(bad_fields)} 处、"
+               f"{len(bad_menus)} 处"
+               + (f"（另 {len(ungrounded_menus)} 处 PRD 有据但真机菜单树未采到，"
+                  "待补采核对）" if ungrounded_menus else "")
+               + f"、字段名编造 {len(bad_fields)} 处、"
                f"模块名当控件 {len(confused)} 处、条款标题当控件 {len(as_ctrl)} 处"
-               + (f"（另有 {len(derived)} 处组合名部分有据，非缺陷）"
-                  if derived else ""))
+               + (f"（另有 {len(module_as_page)} 条页面菜单仅写模块名、"
+                  f"{len(unstated)} 处回退为模块名、{len(derived)} 处组合名部分有据，"
+                  "均非编造）" if (module_as_page or unstated or derived) else ""))
     return {"checked": n, "bad_pages": bad_pages, "bad_menus": bad_menus,
+            "unstated_refs": unstated, "module_as_page": module_as_page,
+            "ungrounded_menus": ungrounded_menus,
             "bad_fields": bad_fields, "role_confused": confused,
             "clause_as_ctrl": as_ctrl,
             "derived_refs": derived, "summary": summary}
