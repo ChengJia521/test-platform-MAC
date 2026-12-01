@@ -415,3 +415,17 @@ def test_verb_phrase_flat_sentences_still_flagged():
     """
     for line in ("数据下载正常。", "列表上传正常。", "查询入口正常。", "功能运行正常。"):
         assert audit8_judge.degenerate(line), f"漏判模糊结论：{line}"
+
+
+def test_编号跨模块同号不算重复():
+    """编号是模块内连号，两个模块各有 UI-001 合法（见 test_case_gate.py 同名口径）。"""
+    from core.generator.audit8_dims import _f
+
+    same = [{"模块": "基础信息", "用例编号": "UI-044", "用例标题": "【正向】仓库列表"},
+            {"模块": "运踪授权", "用例编号": "UI-044", "用例标题": "【正向】授权主流程"}]
+    score, ev = _f(same)
+    assert "编号重复" not in "".join(ev)
+
+    bad = same + [{"模块": "运踪授权", "用例编号": "UI-044", "用例标题": "【异常】重复"}]
+    score2, ev2 = _f(bad)
+    assert "编号重复 1 处" in "".join(ev2) and score2 == 0

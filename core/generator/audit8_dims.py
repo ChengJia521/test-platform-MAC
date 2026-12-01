@@ -203,10 +203,20 @@ def _e(cases, requirement: str):
 
 
 def _f(cases):
-    """F 编号与命名：编号唯一、标题带类型前缀、≤40 字、待澄清不混排。"""
-    ids = [str(c.get("用例编号") or "").strip() for c in cases]
-    ids = [i for i in ids if i]
-    dup = len(ids) - len(set(ids))
+    """F 编号与命名：编号唯一、标题带类型前缀、≤40 字、待澄清不混排。
+
+    编号按模块内连号（`tests/test_case_gate.py` 钉住「两个模块各有 UI-001 合法」），
+    所以唯一性只在同一模块内判，跨 sheet 同号不算重复。
+    """
+    seen, dup = set(), 0
+    for c in cases:
+        i = str(c.get("用例编号") or "").strip()
+        if not i:
+            continue
+        k = (str(c.get("模块") or ""), i)
+        if k in seen:
+            dup += 1
+        seen.add(k)
     nop = [c for c in cases if not _PREFIX.match(str(c.get("用例标题") or ""))]
     trow = [c for c in cases if _T_ID.match(str(c.get("用例标题") or "").strip())]
     long_t = [c for c in cases if len(str(c.get("用例标题") or "")) > 40]

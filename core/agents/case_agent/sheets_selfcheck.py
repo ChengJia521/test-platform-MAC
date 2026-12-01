@@ -107,6 +107,12 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
     # 而不是「依据文档」这类元信息。8 维 16 分制，与 G1-G13 的生成期自检分开
     # 报——两套分数混在一张表里，会让人拿高分去汇报、到评审现场被打回。
     rows: list[tuple[str, str]] = []
+    # 编号是模块内连号（test_case_gate.py 钉住「两个模块各有 UI-001 合法」），
+    # F 维按 (模块, 编号) 判重；refresh_selfcheck 从 sheet 还原的用例没有模块字段，
+    # 不回填就会被当成全局重号（实测 6 处假「编号重复」）。
+    for _name, _g in (groups or {}).items():
+        for _c in _g or []:
+            _c.setdefault("模块", _name)
     try:
         from core.generator import audit8 as _a8
 
