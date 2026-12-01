@@ -219,3 +219,32 @@ def test_mixed_row_with_map_word_is_not_boundary():
              "（前端）呈现A / 查询详情 / 标题区：字段甲、字段乙")
     assert tr._row_is_boundary(pure, kws) is True
     assert tr._row_is_boundary(mixed, kws) is False
+
+
+def test_weak_band_keeps_borderline_out_of_real_gaps(monkeypatch):
+    """0.08~0.15 的语义沾边点进弱匹配档：不报真缺口，也不计入覆盖。
+
+    2026-12-01 实测：147 条「未覆盖」里 134 条最佳相似度落在 0.08~0.15，
+    2-gram 对表格行/长段落天然低估；直接报缺口是冤枉，直接算覆盖是虚增。
+    相似度按文本打桩，避免依赖具体字面的 2-gram 巧合。
+    """
+    scores = {"甲": 0.12, "乙": 0.03, "丙": 0.40}
+    monkeypatch.setattr(tr, "_score", lambda a, b: scores[str(b)[0]])
+    points = [{"id": "REQ-1", "text": "甲字段行 / 文本 / 必填"},
+              {"id": "REQ-2", "text": "乙功能：保存后提示成功"},
+              {"id": "REQ-3", "text": "丙功能：保存后提示成功并刷新"}]
+    cases = [{"用例标题": "随便一条", "测试步骤": "点保存", "预期结果": "提示成功"}]
+    r = tr.check(points, cases, soft=0.15)
+    assert [p["id"] for p in r["weak_covered"]] == ["REQ-1"]
+    assert [p["id"] for p in r["uncovered"]] == ["REQ-2"]
+    assert r["covered_points"] == 1                  # 弱匹配不算覆盖
+    assert r["weak_threshold"] == 0.105
+
+
+def test_weak_band_disabled_when_threshold_is_zero(monkeypatch):
+    """弱匹配阈值可显式传 0：严格模式回到「要么覆盖要么缺口」。"""
+    monkeypatch.setattr(tr, "_score", lambda a, b: 0.12)
+    points = [{"id": "REQ-1", "text": "乙功能：保存后提示成功"}]
+    cases = [{"用例标题": "无关用例"}]
+    r = tr.check(points, cases, soft=0.15, weak=0)
+    assert r["weak_covered"] == [] and r["uncovered"]

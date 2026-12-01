@@ -47,6 +47,16 @@ def _row_is_boundary(text: str, kws: list[str]) -> bool:
 _BDD_RE = re.compile(r"^(Given|When|Then|And|But)\b\s*[：:]?\s*(.+)$",
                      re.IGNORECASE)
 _NUM_RE = re.compile(r"^\s*(?:[（(]?\d+[)）、.]|[-*•])\s*(.+)$")
+# 结构行：用「 / 」拼起来的表头、权限矩阵、复选框矩阵。这类行是表格骨架，
+# 不是需求点——算进分母会虚高覆盖率分母（2026-12-01 实测未覆盖 160 条里
+# 34 条是这种行：表头「场景 / 触发条件 / 系统处理 / 用户提示」、权限矩阵
+# 「仓库解绑 / √ / — / —」）。判据只看形状：≥3 段、每段 ≤10 字、无句读。
+_STRUCT_CELLS = {"√", "✓", "✔", "×", "✗", "—", "-", "－", "*", "是", "否",
+                 "必填", "可选", "系统", "文本", "数值", "日期", "文件",
+                 "图片", "枚举", "id", "无", "有"}
+# 表头列名里常见的词根：整行 ≥2 段命中就当结构行（不按项目词表判）。
+_HEADER_HINTS = ("场景", "触发", "预期", "步骤", "说明", "备注", "描述",
+                 "字段", "必填", "取值", "操作")
 _TABLE_SEP = re.compile(r"^\s*\|?[\s:|\-]+\|?\s*$")
 _HEADING_RE = re.compile(r"^#{1,6}\s")
 # 纯图表引用（「【表1】」「【图4】」）与图注（「图2 改版-…」）不是需求点。
@@ -63,6 +73,10 @@ _META_RE = re.compile(r"^(?:来源|文档|版本|日期|作者|编制|审核|修
                       r"\s*[：:]")
 _BOLD_ONLY_RE = re.compile(r"^\*\*[^*]{4,}\*\*$")
 _CAPTION_RE = re.compile(r"^(?:图|表)\s*\d+|上图为|下图为|如下图所示")
+# 页面说明里的元字段行（「所属功能：部门管理」「前置条件：…」「触发方式（入口）：…」）
+# 是章节骨架，不是可测需求；它们的内容由该章的功能用例整体覆盖。
+_META_FIELD_RE = re.compile(r"^(?:所属功能|前置条件|触发方式|入口|操作者|涉及角色)"
+                            r"\s*[（(]?[^：:]{0,12}[）)]?\s*[：:]")
 
 
 def _is_header_row(cells: list[str]) -> bool:
@@ -103,8 +117,16 @@ def extract_points(text: str, prefix: str = "REQ") -> list[dict]:
         # 元信息 / 整行加粗的使用说明 / 图注都不是需求点。前两者尤其致命：
         # 双文档头部的「**这一块只用来理解改动背景…**」会被当成一条需求，
         # 于是「覆盖了 78%」里有一部分在覆盖一句说明书（2026-11-04 实测）。
-        if (_META_RE.match(line) or _BOLD_ONLY_RE.match(line)
+        if (_META_FIELD_RE.match(line) or _META_RE.match(line)
+                or _BOLD_ONLY_RE.match(line)
                 or _CAPTION_RE.match(line) or is_meta(line)):
+            continue
+        # 整行就是【…】的：PRD 里嵌在正文中的章节标题/标签（如【4.1.1 ·（1）
+        # 功能描述】），它下面是正文；把它当需求点会让分母凭空多一条永远不可能
+        # 被用例「相似命中」的条目（实测 160 条未覆盖里有 2 条是这种）。
+        if _STRUCT_RE.match(line):
+            continue
+        if _is_struct_row(line):
             continue
         # 纯分隔线（「--」「||」）没有语义，不是需求点。
         if not re.search(r"[0-9A-Za-z\u4e00-\u9fff]", line):
@@ -133,7 +155,7 @@ def extract_points(text: str, prefix: str = "REQ") -> list[dict]:
             if _is_header_row(core.split("/")):
                 continue
             body = core
-        if len(body) < 2:
+        if len(body) < 2 or _is_struct_row(body):
             continue
         seq += 1
         add(f"{prefix}-{seq}", body)
@@ -216,6 +238,33 @@ def ensure_req_ids(cases: list[dict], points: list[dict],
     return stats
 
 
+_STRUCT_RE = re.compile(r"^【[^【】]{1,40}】$")
+
+
+def _is_struct_row(text: str) -> bool:
+    """表头/权限矩阵的行骨架：不是一条可测需求（只看形状，不认业务词）。"""
+    body = str(text or "")
+    segs = [x.strip() for x in body.split(" / ")]
+    if len(segs) < 3 or any(len(x) > 10 for x in segs):
+        return False
+    if re.search(r"[。；：？,，]", body) or re.search(r"\d", body):
+        return False
+    if any(x.lower() in _STRUCT_CELLS for x in segs):
+        return True                      # 权限矩阵 / 复选框矩阵
+    hits = sum(1 for x in segs if any(w in x for w in _HEADER_HINTS))
+    return hits >= 2                     # 纯列名表头（「场景 / 触发条件 / …」）
+
+
+def _field_base(name: str) -> str:
+    """字段名去掉括注：「库容（自有）」「电话（选填）」→「库容」「电话」。
+
+    用例正文写的是字段本身，很少连括注一起抄；带括注去比对等于要求逐字相同，
+    真实覆盖会被判成缺口（实测字段规格表整表都是这个形状）。
+    """
+    base = re.sub(r"[（(][^）)]{0,30}[）)]", "", str(name or "")).strip()
+    return base or str(name or "").strip()
+
+
 def _row_key(text: str) -> str:
     """表格行需求点的**字段名**（首格），非表格行返回空串。
 
@@ -226,13 +275,18 @@ def _row_key(text: str) -> str:
     if " / " not in body:
         return ""
     first = body.split(" / ", 1)[0].strip()
+    if len(first) > 20:
+        # 一个单元格里塞了多个字段名（「库容（自有）/租赁库容/运营库容」）：取第一个
+        # 子字段名即可判「字段级是否被覆盖」，否则这类行永远无法匹配（2026-12-01）。
+        first = re.split(r"[/｜]", first)[0].strip()
     if len(first) < 2 or len(first) > 20 or first.lower() in _HEADER_WORDS:
         return ""
     return first
 
 
 def check(points: list[dict], cases: list[dict], soft: float = 0.10,
-          boundary_kws: list[str] | None = None, project: str = "") -> dict:
+          boundary_kws: list[str] | None = None, project: str = "",
+          weak: float | None = None) -> dict:
     """双向溯源：需求点覆盖率 + 未覆盖点 + 未溯源用例。
 
     soft 软覆盖：需求点没被任何用例的 req_id 指到时，再对**全部用例**的
@@ -264,21 +318,40 @@ def check(points: list[dict], cases: list[dict], soft: float = 0.10,
     covered = [p for p in scoreable if counts.get(p["id"])]  # 显式 req_id 指派
     uncovered: list[dict] = []
     soft_covered: list[dict] = []
+    weak_covered: list[dict] = []
+    # 弱匹配带（2026-12-01 用户口径「真缺口才报」）：2-gram 对表格行/长段落天然
+    # 低估，实测 147 条「未覆盖」里 134 条最佳相似度落在 0.08~0.15——语义沾边但
+    # 够不到 soft。这些既不报真缺口（冤枉生成）也不计入覆盖（虚增覆盖率），单列
+    # 一档交人工确认。默认取 soft 的 70%，可用 weak 显式指定。
+    weak_th = weak if weak is not None else (round(soft * 0.7, 3) if soft else 0.0)
     for p in scoreable:
         if counts.get(p["id"]):
             continue
         key = _row_key(p["text"])
-        if key and any(key in t for t in texts):
-            # 字段级覆盖：表格行按首格字段名判定（说明见 _row_key）。
-            soft_covered.append({"id": p["id"], "text": p["text"],
-                                 "evidence": 1.0, "by": "字段名"})
-            continue
+        if key:
+            base = _field_base(key)
+            if any(base in t for t in texts) or any(key in t for t in texts):
+                # 字段级覆盖：表格行按首格字段名判定（说明见 _row_key）。
+                soft_covered.append({"id": p["id"], "text": p["text"],
+                                     "evidence": 1.0, "by": "字段名"})
+                continue
+            # 首格可能只是个标签（「异常-16」「BR-3」），真需求在别的单元格里：
+            # 任一大单元格在用例正文出现过就算覆盖（≥4 字，短词全是噪声）。
+            cells = [c.strip() for c in str(p["text"]).split(" / ") if len(c.strip()) >= 4]
+            hit = next((c for c in cells[1:] if any(c in t for t in texts)), "")
+            if hit:
+                soft_covered.append({"id": p["id"], "text": p["text"],
+                                     "evidence": 1.0, "by": f"单元格「{hit[:12]}」"})
+                continue
         best = max((_score(t, p["text"]) for t in texts), default=0.0)
         # soft=0 时不能「best>=0 恒真」——那会把每个点都判成覆盖（实测 soft=0
         # 给出 100% 覆盖，纯属判据写错）。要严格就传 soft=None 只认 req_id。
         if soft and best >= soft:
             soft_covered.append({"id": p["id"], "text": p["text"],
                                  "evidence": round(best, 3)})
+        elif weak_th and best >= weak_th:
+            weak_covered.append({"id": p["id"], "text": p["text"],
+                                 "evidence": round(best, 3), "by": "弱语义"})
         else:
             uncovered.append({"id": p["id"], "text": p["text"]})
     total = len(points)
@@ -296,5 +369,7 @@ def check(points: list[dict], cases: list[dict], soft: float = 0.10,
         "point_case_counts": {p["id"]: counts.get(p["id"], 0) for p in points},
         "uncovered": uncovered,
         "soft_covered": soft_covered,
+        "weak_covered": weak_covered,
+        "weak_threshold": weak_th,
         "orphan_cases": orphan,
     }
