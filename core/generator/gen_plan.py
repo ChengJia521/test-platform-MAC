@@ -138,6 +138,22 @@ def _menu_for(project: str, prefix: str, chapters: dict, keys: list[str]) -> str
     return ""
 
 
+def _fill_menus_by_name(project: str, units: list[dict]) -> None:
+    """轮 3：单元名就是真机菜单名时补「页面菜单」出处。
+
+    ``_menu_for`` 只拿正文入口名去验菜单树，PRD 功能标题与菜单同名时命中不到，
+    「页面菜单」列就空着（冷链实测：使用反馈/企业管理/车辆管理/仓库管理/品类管理/
+    字典管理）。同名页允许多个单元共用：同一页面常承载多个功能组（车辆管理页里的
+    车辆画像），早期「一菜单只给一单元」会让真正的同名单元反而空着。
+    """
+    for u in units:
+        if u["menu"]:
+            continue
+        path = menu_tree.path_of(project, u["name"])
+        if path:
+            u["menu"] = path
+
+
 def _assign_menus(project: str, units: list[dict], chapters: dict) -> None:
     """给单元分配真机菜单，**一个菜单项只给一个单元**。
 
@@ -313,6 +329,7 @@ def build(project: str) -> dict:
     _assign_menus(project, units, chapters)
     for u in units:
         u["name"] = _unit_name(u["key"], chapters, u["keys"], u["menu"])
+    _fill_menus_by_name(project, units)
     # 同名单元会让合并批次把两组并成一个模块（真机实测：3 组都占位到同一页面名），
     # 重名者补章节号区分——名字只用于区分，页面归属看 menu 列。
     counts: dict[str, int] = {}

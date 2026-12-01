@@ -128,3 +128,19 @@ def test_unit_name_prefers_prd_function_heading():
 def test_unit_name_keeps_entry_name_when_no_prd_heading():
     chapters = {"4.5.1": {"title": "（1）功能描述", "text": '菜单"使用反馈"入口', "path": ""}}
     assert gen_plan._unit_name("4.5", chapters, ["4.5.1"], "") != "4.5"
+
+
+# ---- 单元名即真机菜单名时补页面菜单出处（2026-12-01）-------------------------
+# _menu_for 只拿正文入口名去验菜单树，冷链 4.5 使用反馈/4.12 企业管理等 6 个单元
+# 名字明明在菜单树里，页面菜单列却空着；其中一个菜单被别的功能组占走时（4.13 车辆
+# 管理被 4.14 车辆画像占走），真正的同名单元反而没出处。
+def test_fill_menus_by_unit_name(monkeypatch):
+    from core.ui import menu_tree
+    monkeypatch.setattr(menu_tree, "path_of",
+                        lambda p, n: "个人中心 > 使用反馈" if n == "使用反馈" else "")
+    units = [{"name": "使用反馈", "menu": ""}, {"name": "无此菜单", "menu": ""},
+             {"name": "使用反馈", "menu": "已占"}]
+    gen_plan._fill_menus_by_name("任意项目", units)
+    assert units[0]["menu"] == "个人中心 > 使用反馈"
+    assert units[1]["menu"] == ""
+    assert units[2]["menu"] == "已占"
