@@ -71,6 +71,16 @@ def refresh(path: str, project: str = "", requirement: str = "") -> int:
     if PENDING_SHEET in wb.sheetnames:
         ws = wb[PENDING_SHEET]
         pending = max(0, sum(1 for r in range(2, ws.max_row + 1) if ws.cell(r, 1).value))
+    if not str(requirement or "").strip() and project:
+        # 没给需求原文就拿基线重拼：否则 FactGuard 无原文可核，会把每一条
+        # 页面/菜单/字段名都判成编造（实测 636 处假编造），比不重算更误导。
+        from core import kb_store
+        from core.generator import chapter_scope
+        ch = kb_store.load_kb("prd_baseline_chapters", project) or {}
+        keys = [k for k in ch if not (ch.get(k) or {}).get("title_only")]
+        requirement = chapter_scope.compose(
+            keys, ch, extra="", change_text="",
+            background=chapter_scope.load_default_background(project), with_deps=True)
     groups = _groups(wb)
     cases = [c for g in groups.values() for c in g]
     meta = {"requirement": requirement, "project": project, "source_doc": doc,
