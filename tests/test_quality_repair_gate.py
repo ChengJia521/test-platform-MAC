@@ -139,3 +139,30 @@ def test_stamp_sheet_marks_snapshot(tmp_path):
     ws = load_workbook(f)[SHEET]
     assert ws.cell(ws.max_row, 1).value == "预期返修"
     assert "118" in str(ws.cell(ws.max_row, 2).value)
+
+
+def test_refresh_selfcheck_recomputes_snapshot(tmp_path):
+    """返修后自检表必须能重拍：V3 从有到无，表里那一行要跟着变。"""
+    from openpyxl import Workbook, load_workbook
+
+    from scripts.refresh_selfcheck import refresh
+
+    f = tmp_path / "b.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "基础信息"
+    ws.append(["用例编号", "用例标题", "前置条件", "测试步骤", "预期结果",
+               "优先级", "备注", "页面菜单", "测试结果", "截图"])
+    ws.append(["UI-001", "【正向】打开页面", "", "1、进入「基础信息」", "页面显示 3 条记录",
+               "P1", "", "基础信息", "", ""])
+    s = wb.create_sheet("说明与覆盖自检")
+    s.append(["条目", "内容"])
+    s.append(["依据文档", "x.docx（版本：未标注；覆盖章节：全部上传章节）"])
+    s.append(["成立性 V3 预期里有一句没有可观测落点", "99 条"])
+    wb.save(f)
+    refresh(str(f), "", "")
+    ws2 = load_workbook(f)["说明与覆盖自检"]
+    vals = {str(ws2.cell(r, 1).value): str(ws2.cell(r, 2).value) for r in range(2, ws2.max_row + 1)}
+    assert "用例总数" in vals and "1 条" in vals["用例总数"]
+    assert not vals.get("成立性 V3 预期里有一句没有可观测落点", "").startswith("99")
+    assert "依据文档" in vals

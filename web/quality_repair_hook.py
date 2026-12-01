@@ -52,9 +52,15 @@ def maybe(jid: str, out: dict, requirement: str, project: str = "") -> None:
             _append_steps(jid, [f"[预期返修] 跳过：{res.get('note') or '无需返修'}"])
             return
         _write_xlsx(path, path, res["cases"])  # 就地回填预期列
-        _stamp_sheet(path, f"改写 {res['changed']} 条（V3 {res['before'].get('V3',0)}→"
-                           f"{res['after'].get('V3',0)}、V9 {res['before'].get('V9',0)}→"
-                           f"{res['after'].get('V9',0)}）；本表其余数字为返修前快照，未重算")
+        # 自检表是快照，预期改了就得重拍，否则 V3/V9/成立性/交付结论全是旧的。
+        try:
+            from scripts.refresh_selfcheck import refresh as _refresh
+            _refresh(path, project, requirement)
+        except Exception as e:  # noqa: BLE001  重拍失败退回标记，别留一张假表
+            _stamp_sheet(path, f"改写 {res['changed']} 条（V3 {res['before'].get('V3',0)}→"
+                               f"{res['after'].get('V3',0)}、V9 {res['before'].get('V9',0)}→"
+                               f"{res['after'].get('V9',0)}）；本表其余数字为返修前快照，"
+                               f"重算失败：{type(e).__name__}")
         out["cases"] = res["cases"]  # 同步内存，前端展示与交付文件一致
         bf, af = res["before"], res["after"]
         # 【待确认】标记 = 需外部补信息，不是真修复；同步进追问台账供产品答复，避免石沉大海。

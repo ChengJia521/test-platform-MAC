@@ -236,6 +236,29 @@ def _style(ws, cols: tuple[str, ...]) -> None:
     ws.freeze_panes = "A2"
 
 
+def selfcheck_block(groups: dict[str, list[dict]], cases: list[dict],
+                    meta: dict | None = None,
+                    pending: list[dict] | None = None) -> list[tuple[str, str]]:
+    """「说明与覆盖自检」整表行（含末尾「追问与澄清」行）。
+
+    独立成函数是为了返修/回填之后能**重算整表**：这张表是快照，只在生成时算一次
+    就永远是旧的（预期被改写后 V3/V9/成立性都对不上），必须能重拍。
+    """
+    pending = pending or []
+    meta = dict(meta or {})
+    meta.setdefault("pending_count", len(pending))
+    rows = selfcheck_rows(groups, cases, meta)
+    n = len(pending)
+    v32 = str(meta.get("id_style") or "") == "v32"
+    rows.append(("追问与澄清",
+                 (f"共 {n} 条待澄清/口径问题，逐条见本文件「待澄清清单」页 T-xx，"
+                  "正文备注引用同一编号。" if v32 else
+                  f"共 {n} 条待澄清/口径问题，不随用例文件输出——"
+                  "已随「追问文档」单独导出，产品答复后从用例生成页导回以补充用例。")
+                 if n else "本次生成未发现需要产品确认的缺输入信息。"))
+    return rows
+
+
 def write_extra_sheets(wb, groups: dict[str, list[dict]], cases: list[dict],
                        meta: dict | None = None, pending: list[dict] | None = None) -> dict:
     """在工作簿末尾追加附加 sheet，返回 {"pending": N}。
@@ -262,18 +285,11 @@ def write_extra_sheets(wb, groups: dict[str, list[dict]], cases: list[dict],
     # 追问汇总说「共 23 条」，同一张表两套结论）。这里只传数，不再调 collect_pending。
     meta.setdefault("pending_count", len(pending))
 
+    n = len(pending)
     ws2 = wb.create_sheet(EXTRA_SHEETS[1])
-    for r, (k, v) in enumerate(selfcheck_rows(groups, cases, meta), 2):
+    for r, (k, v) in enumerate(selfcheck_block(groups, cases, meta, pending), 2):
         ws2.cell(r, 1, k)
         ws2.cell(r, 2, v)
-    n = len(pending)
-    ws2.cell(ws2.max_row + 1, 1, "追问与澄清")
-    ws2.cell(ws2.max_row, 2,
-             (f"共 {n} 条待澄清/口径问题，逐条见本文件「待澄清清单」页 T-xx，"
-              "正文备注引用同一编号。" if v32 else
-              f"共 {n} 条待澄清/口径问题，不随用例文件输出——"
-              "已随「追问文档」单独导出，产品答复后从用例生成页导回以补充用例。")
-             if n else "本次生成未发现需要产品确认的缺输入信息。")
     _style(ws2, SELFCHECK_COLS)
     # 结构映射页（V3.2 Step 3）：功能单元 → 模块/编号。编号来自落盘现场
     # （meta["module_ids"] 是 write_workbook 编号时记下的），单元归属由

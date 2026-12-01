@@ -191,7 +191,7 @@ def _derived(name: str, g: FactGuard) -> bool:
 
 
 def _is_path(name: str) -> bool:
-    """地址/标识而不是页面名：`/a/b`、`a-b`、纯 ASCII 串。"""
+    """地址/标识而不是页面名：`/a/b`、纯 ASCII 串。"""
     s = str(name or "").strip()
     if not s:
         return False
@@ -200,10 +200,8 @@ def _is_path(name: str) -> bool:
     return not any("\u4e00" <= ch <= "\u9fff" for ch in s)
 
 
-# 导航路径：「顶级菜单 > Tab > 功能点」。V3.2 `delivery_standard.md` §4.2.1 明确
-# 要求这么写（有侧栏时第一段必须与侧栏顶级菜单一致，中间段与 Tab 一致）。多段
-# 拼起来是**规范要求的形态**，按「单个标签逐字命中」核会把它全判成编造——实测
-# 27/77 条被误判。改成逐段核，任一段查不到才算。
+# 导航路径「顶级菜单 > Tab > 功能点」是 V3.2 规范形态，逐段核，
+# 任一段查不到才算编造（按整串逐字核实测误判 27/77）。
 _TRAIL_SPLIT = re.compile(r"\s*(?:>|›|→|[-—－/])\s*")
 
 
@@ -271,26 +269,18 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
         real_names = set()
 
     def _on_screen(name: str) -> bool:
-        """名字能否在真机菜单树的某条路径里连续命中（含中间层单独出现）。
-
-        「冷链资源管理 > 企业管理」是 PRD 两级写法，真机是
-        「运营管理 > 冷链资源管理 > 企业管理」——逐字比会判编造，
-        用连续子序列命中才是同一入口（2026-12-01 实测 1026 处）。
-        """
+        """名字能否在真机菜单树里按段命中（PRD 两级、真机三级时逐字比会误判编造）。"""
         segs = [_norm(x) for x in _TRAIL_SPLIT.split(name) if x]
-        # 采集只到两级（scripts/bsk_menu_tree.py），三级分组层常缺（运营管理 >
-        # 冷链资源管理 > 企业管理 实际只采到后代），所以按「每一段都是真机上
-        # 存在的菜单名」判，不要求连续路径完整命中。
+        # 采集只到两级，三级分组层常缺，故按「每段都是真机菜单名」判，
+        # 不要求连续路径完整命中。
         if not segs or not real_names:
             return False
         if all(x in real_names for x in segs):
             return True
-        # 分组层名（资源可视化/冷链追溯追踪）真机上没采到，但末段页面/功能点
-        # 采到了、其余段在 PRD 里写过 → 入口可达；末段不在真机上才算编造。
+        # 分组层没采到、末段采到且其余段 PRD 写过 → 入口可达；末段不在真机才编造。
         return segs[-1] in real_names and all(g.grounded(x) for x in segs[:-1])
 
     def _clean(name: str) -> str:
-        # 连字符/斜杠写法先归一成「分组 > 功能」，再拿同一口径去核菜单
         try:
             return _mt.normalize_path(name) or str(name).strip()
         except Exception:  # noqa: BLE001  归一失败按原值核
@@ -298,20 +288,14 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
     fields, sections = _cells(requirement)
     clause_only = _clause_titles(requirement) - _table_cells(requirement)
     menu_decl = _menu_decl(requirement)
-    unstated: list[tuple[str, str]] = []
-    module_as_page: list[tuple[str, str]] = []
-    ungrounded_menus: list[tuple[str, str]] = []
-    bad_pages: list[tuple[str, str]] = []
-    bad_menus: list[tuple[str, str]] = []
-    bad_fields: list[tuple[str, str]] = []
-    confused: list[tuple[str, str]] = []
-    as_ctrl: list[tuple[str, str]] = []
-    derived: list[tuple[str, str]] = []
+    unstated, module_as_page, ungrounded_menus = [], [], []
+    bad_pages, bad_menus, bad_fields = [], [], []
+    confused, as_ctrl, derived = [], [], []
     for case in cases or []:
         title = str(case.get("用例标题", "") or "")[:40]
         for name in page_refs(case):
             if _is_path(name):
-                # 「跳转至「/a/b」」写的是地址不是页面名，核它有出处是问错了对象
+                # 地址不是页面名，核它有出处是问错了对象
                 continue
             if g.grounded(name):
                 continue
@@ -330,6 +314,7 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
             # 的路径，6 条用例的入口因此作废，判据却报 0）。
             menus.append(col)
         for name in _uniq(menus):
+            raw = str(name)                     # 报告里写原文，别把归一化结果当编造
             name = _clean(name)
             if _is_path(name) or _on_screen(name) or g.grounded(name):
                 continue
@@ -339,23 +324,24 @@ def audit(cases: list[dict], requirement: str = "", project: str = "",
                 if segs and _norm(segs[0]) in menu_decl \
                         and all(g.grounded(x) for x in segs[1:]):
                     continue
-                if segs and all(g.grounded(x) for x in segs):
-                    # 每段 PRD 里都有据，只是真机菜单树没采到这条路径（只采两级）
-                    ungrounded_menus.append((title, name))
+                if segs and _norm(segs[0]) in menu_decl \
+                        and all(g.grounded(x) for x in segs):
+                    # 首段是 PRD 声明的菜单、每段都有据，只是真机菜单树没采到
+                    # 这条路径（只采两级）→ 待补采，不算编造
+                    ungrounded_menus.append((title, raw))
                     continue
-                bad_menus.append((title, name))
+                bad_menus.append((title, raw))
                 continue
-            # 菜单**不认**「组合名部分有据」的豁免：菜单是屏幕上的一行字面标签，
-            # 点到它必须逐字命中，把两段有出处的词拼起来照样点不到（实测 11 条
-            # 入口路径就这么写的，真机第一步全停）。页面名仍保留豁免——页面可以
-            # 是「A页-标题区」这种由平台描述的复合引用，菜单不行。
+            # 菜单不认「部分有据」豁免（两段词拼起来照样点不到），页面名例外。
             segs = [x for x in _TRAIL_SPLIT.split(name) if x]
-            if segs and all(g.grounded(x) for x in segs):
+            # 首段必须是需求声明的菜单/入口，否则只是各段有据的假菜单。
+            if segs and _norm(segs[0]) in menu_decl \
+                    and all(g.grounded(x) for x in segs):
                 # PRD 里确实这么叫、真机菜单树却没采到这层（只采两级，
                 # 三级页大量缺失）→ 待补采核对，不能记成模型编造。
-                ungrounded_menus.append((title, name))
+                ungrounded_menus.append((title, raw))
                 continue
-            bad_menus.append((title, name))
+            bad_menus.append((title, raw))
         for name in field_refs(case):
             key = _norm(name)
             if key in clause_only:

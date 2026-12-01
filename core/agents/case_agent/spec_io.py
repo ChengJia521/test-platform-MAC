@@ -170,20 +170,6 @@ def write_workbook(cases: list[dict], path: str,
     # 空白，用户还以为拿到了整批（2026-10-31 实测 88 条里有 30 行空白）。
     # 丢了多少由调用方统计并回给模型，不能在这里静默吞掉。
     cases = [c for c in cases if not is_blank(c)]
-    # 交付稿的「页面菜单」统一成 `分组 > 功能`：此前 51.5% 的行照抄 PRD 的
-    # 「A-B」连字符写法，执行人找得到、核对侧却认不出（实测 408 处误判编造）。
-    try:
-        from core.ui import menu_tree as _mt
-        _fixed = []
-        for c in cases:
-            raw = str(c.get("页面菜单") or "").strip()
-            if raw:
-                c = dict(c)
-                c["页面菜单"] = _mt.normalize_path(raw) or raw
-            _fixed.append(c)
-        cases = _fixed
-    except Exception:  # noqa: BLE001  归一失败不该让写盘失败
-        pass
     # A/D/S/I 缺的是 PRD 口径、不是用例：每份交付文件都附上追问，评审时产品
     # 直接看到「这些口径还没定」，而不是回头质问平台为什么没覆盖。放在这里
     # 而不是各调用点，是为了让审核保存 / 导出 / 生成三条路径口径一致。
@@ -255,6 +241,18 @@ def write_workbook(cases: list[dict], path: str,
             if str(c.get("用例标题") or "").strip().startswith("T-")}
     if keep:
         cases = [c for c in cases if id(c) not in keep]
+    # 交付稿的「页面菜单」统一成 `分组 > 功能`：此前 51.5% 的行照抄 PRD 的
+    # 「A-B」连字符写法，执行人找得到、核对侧却认不出（实测 408 处误判编造）。
+    # 就地改值、不换 dict 身份——collect_pending 已把 T-xx 写回调用方手里的对象，
+    # 换成副本会让调用方再也看不到编号（单测会当场发现）。
+    try:
+        from core.ui import menu_tree as _mt
+        for c in cases:
+            raw = str(c.get("页面菜单") or "").strip()
+            if raw:
+                c["页面菜单"] = _mt.normalize_path(raw) or raw
+    except Exception:  # noqa: BLE001  归一失败不该让写盘失败
+        pass
     groups = group_by_module(cases)
     wb = openpyxl.Workbook()
     wb.remove(wb.active)

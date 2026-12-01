@@ -67,7 +67,8 @@ def test_ledger_row_fraction_and_percent_agree():
     """分子分母与括号里的百分比必须同源，别出现「41/46（98%）」。"""
     rows = _rows([_case(1), _case(2)], {"requirement": PRD})
     cell = rows["需求点覆盖（账本）"]
-    m = re.search(r"(\d+)/(\d+) 条可核对需求点有用例（(\d+)%）", cell)
+    # 百分比后面还跟「匹配阈值 0.15、分母只算可核对需求点」，正则只取数字
+    m = re.search(r"(\d+)/(\d+) 条可核对需求点有用例（(\d+)%[；)）]", cell)
     assert m, cell
     num, den, pct = int(m.group(1)), int(m.group(2)), int(m.group(3))
     assert den > 0 and abs(num / den * 100 - pct) <= 1, cell

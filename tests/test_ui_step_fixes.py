@@ -174,10 +174,14 @@ def test_time_range_asserts_both_values():
     必须走专用 `_expect_time_range`：通用 `_field` 会命中外层容器（读 innerText 得到
     `A～B`）或另一个 tab 面板的默认值（全量 test_29/test_20 实测）。
     """
-    code, kind, _ = am.one("「查询时段」显示2026-05-25 08:00～2026-05-27 08:00")
+    # 固定日期会随时间漂出「回溯上限」窗口（今天-183 天），改成相对今天算
+    import datetime as _dt
+    d0 = (_dt.date.today() - _dt.timedelta(days=5)).isoformat()
+    d1 = (_dt.date.today() - _dt.timedelta(days=3)).isoformat()
+    code, kind, _ = am.one(f"「查询时段」显示{d0} 08:00～{d1} 08:00")
     assert kind == "value"
-    assert code == ('_expect_time_range(page, "2026-05-25 08:00:00", '
-                    '"2026-05-27 08:00:00")')
+    assert code == (f'_expect_time_range(page, "{d0} 08:00:00", '
+                    f'"{d1} 08:00:00")')
     # 相对值「近24H」仍是弱断言（页面显示的是展开后的时间戳）
     code2, kind2, _ = am.one("「查询时段」默认近24H")
     assert kind2 == "weak" and "to_be_visible" in code2
