@@ -1,0 +1,83 @@
+# -*- coding: utf-8 -*-
+"""把「这条用例哪里判不出/哪里的名字查无实据」标进备注，并聚合成追问（2026-12-01）。
+
+从 `spec_io` 拆出来：用户口径是「没描述到的、有歧义的都要标出来」，这段逻辑
+生成/审核保存/导出三条路径都要用，独立成模块后 spec_io 不因它涨过 400 行闸。
+"""
+from __future__ import annotations
+
+import re  # noqa: F401  （保持与拆分前同名的导入面）
+
+_UNCLEAR = "【待确认】"
+
+
+def _mark_unclear(case: dict, note: str) -> bool:
+    """把「这条用例哪里不可判定/查无实据」写进备注；已标过的不重复写。"""
+    if note in str(case.get("备注") or ""):
+        return False
+    old = str(case.get("备注") or "").strip().rstrip("；; ")
+    case["备注"] = (old + "；" if old else "") + f"{_UNCLEAR}{note}"
+    return True
+
+
+def _unclear_pending(cases: list[dict], requirement: str,
+                     project: str = "") -> tuple[list[dict], list[tuple[dict, str]]]:
+    """预期不可判定 / 名字查无实据 → 逐条标进备注 + 按类登记追问（2026-12-01）。
+
+    用户口径：「没描述到的或者有歧义的标记出来」。只在自己自检表里报个数等于
+    没标——执行的人打开用例看不出哪条判不出通过。V9（预期直接照抄需求原文）
+    与事实核对里查无实据的页面名/字段名都属于「标不出来就是漏测」，统一在
+    落盘前回写备注，并聚合进追问台账。识别全部由规则给出，不认业务词。
+    """
+    items: list[dict] = []
+    notes: list[tuple[dict, str]] = []
+    if not cases:
+        return items, notes
+    v9: list[str] = []
+    if requirement:
+        try:
+            from core.generator.case_validity import judge
+            for c in cases:
+                if "V9" in judge(c, requirement):
+                    notes.append((c, "预期照抄需求原文，人工执行判不出通过/不通过，判定依据待补"))
+                    v9.append(str(c.get("用例标题") or ""))
+        except Exception:  # noqa: BLE001  追问不阻断落盘
+            v9 = []
+    if v9:
+        items.append({
+            "question": (f"{len(v9)} 条用例的预期直接照抄需求原文，人工执行判不出"
+                         f"通过与不通过，需补可观测判据（已在备注逐条标【待确认】）："
+                         f"{'；'.join(v9[:6])}"),
+            "ref": "预期判据-照抄需求"})
+    # 没有需求原文就没有基线，一切都「查无实据」——这类批量噪声只会挤掉
+    # 用例自身的待确认项（实测把「机型不能为空」的追问挤出清单）。
+    if not requirement:
+        return items, notes
+    try:
+        from core.generator import fact_refs
+        rep = fact_refs.audit(cases, requirement, project) or {}
+    except Exception:  # noqa: BLE001
+        return items, notes
+    by_title = {str(c.get("用例标题") or ""): c for c in cases}
+    for key, label, tail in (
+            ("bad_pages", "页面名", "请在需求里确认页面名称"),
+            ("bad_menus", "菜单名", "请在需求或真机菜单树里确认路径"),
+            ("bad_fields", "字段名", "请确认字段是否漏在需求里"),
+            ("module_as_page", "页面菜单列里的模块名",
+             "该模块无可定位页面，请改成具体页面或注明无独立页面")):
+        hits: list[str] = []
+        for title, name in rep.get(key) or []:
+            c = by_title.get(str(title))
+            if c is None:
+                continue
+            notes.append((c, f"{label}「{name}」在需求与真机基线里都查不到，{tail}"))
+            hits.append(f"{title}→{name}")
+        if hits:
+            items.append({
+                "question": (f"{len(hits)} 处{label}查无实据"
+                             f"（已在备注逐条标【待确认】）："
+                             f"{'；'.join(hits[:6])}"),
+                "ref": f"事实核对-{label}"})
+    return items, notes
+
+

@@ -199,6 +199,7 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
                 # 而屏幕上写的是 covered/total（41/46 配 98%，评审一算就问）。
                 denom = _r["total_points"] - int(_r.get("boundary_count") or 0)
                 denom = denom or _r["total_points"]
+                _weak = _r.get("weak_covered") or []
                 rows.append(("需求点覆盖（账本）",
                              f"{_r['covered_points']}/{denom} 条可核对需求点有用例"
                              f"（{_r['coverage']:.0%}；匹配阈值 0.15、分母只算"
@@ -206,7 +207,10 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
                              f"；需求点共 {_r['total_points']} 条"
                              f"（其中 {_r['total_points'] - denom} 条为平台推导的"
                              "边界项，不计入分母）"
-                             + (f"；未覆盖：{_miss}" if _miss else "")))
+                             f"；未覆盖 {len(_r['uncovered'])} 条"
+                             + (f"（另有 {len(_weak)} 条弱匹配待人工确认，"
+                                "不计覆盖也不算缺口）" if _weak else "")
+                             + (f"；未覆盖明细：{_miss}" if _miss else "")))
         except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
             rows.append(("需求点覆盖（账本）", f"未统计（{type(e).__name__}: {e}）"))
         try:
@@ -275,13 +279,22 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
         from core.generator import fact_audit as _fa
         _req = str(meta.get("requirement") or "")
         _proj = str(meta.get("project") or "")
-        res = _fa.audit(cases, _req, _proj,
-                        module_names=set(groups or {}))
+        res = None
+        if not _req.strip():
+            # 没有需求原文时「查无实据」是废话不是缺陷：宁可写没核对，
+            # 也不能把每处页面/菜单名都报成编造（2026-12-01 实测 636 处假阳）。
+            rows.append(("事实核对", "未核对：本次重算未提供需求原文，"
+                                     "页面/菜单/字段名的出处无从比对"))
+        else:
+            res = _fa.audit(cases, _req, _proj,
+                            module_names=set(groups or {}))
+    except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
+        rows.append(("事实核对", f"未统计（{type(e).__name__}: {e}）"))
+        res = None
+    if res:
         rows.append(("事实核对", res["summary"]))
         for line in _fa.warning_lines(res, 5):
             rows.append(("事实核对警示", line))
-    except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
-        rows.append(("事实核对", f"未统计（{type(e).__name__}: {e}）"))
     rows += _no_page_rows(groups)
     rows += _method_rows(cases, meta)
     if str(meta.get("openapi") or "").strip():
