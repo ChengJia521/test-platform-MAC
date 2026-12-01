@@ -101,6 +101,7 @@ def _menu_guard(cases: list[dict], requirement: str, project: str = "") -> int:
         real = {_norm(n) for n, _p in menu_tree.paths(project)} if project else set()
     except Exception:  # noqa: BLE001
         return 0
+    nopage = _no_page_modules(requirement, [c.get("模块") for c in cases])
     changed = 0
     for c in cases:
         raw = str(c.get("页面菜单") or "").strip()
@@ -110,12 +111,76 @@ def _menu_guard(cases: list[dict], requirement: str, project: str = "") -> int:
         if not segs:
             continue
         first, last = _norm(segs[0]), _norm(segs[-1])
+        # 章节名即模块名，是 PRD 里唯一稳定可指的东西：没写「触发方式（入口）」
+        # 的章节就用它当入口基线（用户口径），只有连章节名都不沾才算错。
+        mod = _norm(c.get("模块") or "")
         if first in declared or first in real or last in real:
+            continue
+        if mod and first == mod and mod not in nopage:
             continue
         c["页面菜单"] = ""
         _mark_unclear(c, "页面菜单列写的入口未在需求「触发方式（入口）」里声明，"
                          "人工执行前请确认实际入口")
         changed += 1
+    return changed
+
+
+_MENU_IN_TEXT_RE = re.compile(r"菜单[「『\"]([^」』\"]{2,60})[」』\"]")
+_NO_PAGE_RE = re.compile(r"无独立页面")
+
+
+def _no_page_modules(requirement: str, modules) -> set:
+    """需求明写「无独立页面」的单元：不许拿章节名当入口（2026-12-01）。
+
+    章节名兜底对绝大多数功能成立，但系统处理类章节（发送通知、统计报表）根本
+    没有页面，兜底会凭空造出入口，执行的人照着点必然找不到。判据只看需求原文
+    的「无独立页面」声明与单元名是否同段出现，不认业务词。
+    """
+    if not requirement:
+        return set()
+    from core.generator.fact_guard import _norm
+    hits = set()
+    for m in _NO_PAGE_RE.finditer(requirement):
+        seg = _norm(requirement[max(0, m.start() - 400): m.start() + 400])
+        for mod in modules:
+            n = _norm(mod or "")
+            if n and n in seg:
+                hits.add(n)
+    return hits
+
+
+def _steps_guard(cases: list[dict], requirement: str, project: str = "") -> int:
+    """步骤正文里的「经菜单「X」进入」也要对得上入口基线（2026-12-01）。
+
+    页面菜单列的守卫清不掉正文：实测多数带「菜单「X」」的正文，X 就是单元名，而
+    那些单元需求里压根没声明入口。口径同 `_menu_guard`：声明入口、真机菜单、章节名
+    （模块名）都算有出处；写成「章节名 > 页面区块」这种指向页面区块的才标待确认。
+    """
+    if not cases or not requirement:
+        return 0
+    try:
+        from core.generator import fact_names
+        from core.generator.fact_guard import _norm
+        from core.ui import menu_tree
+        declared = fact_names.menu_decl(requirement, _norm)
+        real = {_norm(n) for n, _p in menu_tree.paths(project)} if project else set()
+    except Exception:  # noqa: BLE001
+        return 0
+    nopage = _no_page_modules(requirement, [c.get("模块") for c in cases])
+    changed = 0
+    for c in cases:
+        mod = _norm(c.get("模块") or "")
+        base = declared | real | ({mod} if mod and mod not in nopage else set())
+        bad = []
+        for k in ("步骤", "测试步骤", "操作步骤"):
+            for m in _MENU_IN_TEXT_RE.finditer(str(c.get(k) or "")):
+                first = _norm(fact_names.segs_of(m.group(1))[0] if fact_names.segs_of(m.group(1)) else "")
+                if first and first not in base:
+                    bad.append(m.group(1))
+        if bad and _mark_unclear(
+                c, f"步骤里的入口「{bad[0]}」未在需求入口声明或章节名里出现过，"
+                   f"人工执行前请确认实际入口"):
+            changed += 1
     return changed
 
 
@@ -125,7 +190,7 @@ def normalize_menu_column(cases: list[dict], requirement: str = "",
 
     两件事合在一处：①此前 51.5% 的行照抄 PRD 的「A-B」连字符写法，执行人找得到、
     核对侧认不出（实测 408 处误判编造）；②模型会把章节名和页面区块拼成菜单
-    （`冷库资源可视 > 筛选区`），这类入口照做点不进去，留空比写错强。
+    （`某章节 > 筛选区`），这类入口照做点不进去，留空比写错强。
     """
     from core.ui import menu_tree
     n = 0
@@ -136,4 +201,4 @@ def normalize_menu_column(cases: list[dict], requirement: str = "",
             if new != raw:
                 c["页面菜单"] = new
                 n += 1
-    return n + _menu_guard(cases, requirement, project)
+    return n + _menu_guard(cases, requirement, project) + _steps_guard(cases, requirement, project)

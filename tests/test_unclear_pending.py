@@ -66,3 +66,37 @@ def test_menu_guard_blanks_undeclared_entrance():
     assert bad["页面菜单"] == ""
     assert "【待确认】" in bad["备注"]
     assert good["页面菜单"] == "导出中心"
+
+
+def test_menu_guard_accepts_chapter_name_as_entry():
+    """章节名（模块名）算入口基线：声明优先，没声明用章节名，页面区块不算。"""
+    from core.agents.case_agent.case_marks import normalize_menu_column
+    req = ("4.14 车辆画像\n触发方式（入口）：无。\n"
+           "4.6 导出中心\n触发方式（入口）：顶部导航\"导出中心\"入口。")
+    cases = [
+        {"模块": "车辆画像", "页面菜单": "车辆画像",
+         "步骤": "1. 经菜单「车辆画像」进入页面。"},
+        {"模块": "导出中心", "页面菜单": "导出中心",
+         "步骤": "1. 经菜单「导出中心」进入页面。"},
+        {"模块": "车辆画像", "页面菜单": "车辆画像",
+         "步骤": "1. 经菜单「冷库资源可视 > 筛选区」进入页面。"},
+    ]
+    normalize_menu_column(cases, req, "")
+    assert cases[0]["页面菜单"] == "车辆画像"      # 章节名兜底放行
+    assert "【待确认】" not in (cases[0].get("备注") or "")
+    assert cases[1]["页面菜单"] == "导出中心"
+    assert cases[2]["页面菜单"] == "车辆画像"      # 列没问题
+    assert "【待确认】" in cases[2]["备注"]         # 正文入口点不进去
+
+
+def test_no_page_module_cannot_borrow_chapter_name():
+    """需求写「无独立页面」的单元，章节名兜底不许生效（否则凭空造入口）。"""
+    from core.agents.case_agent.case_marks import normalize_menu_column
+    req = ("4.41 平台消息与短信通知\n（5）页面与交互说明：无独立页面，用户可见表现为站内消息。"
+           "\n4.6 导出中心\n触发方式（入口）：顶部导航\"导出中心\"入口。")
+    cases = [{"模块": "平台消息与短信通知", "页面菜单": "平台消息与短信通知", "步骤": "1. 触发通知。"},
+             {"模块": "导出中心", "页面菜单": "导出中心", "步骤": "1. 进入导出中心。"}]
+    normalize_menu_column(cases, req, "")
+    assert cases[0]["页面菜单"] == ""
+    assert "【待确认】" in cases[0]["备注"]
+    assert cases[1]["页面菜单"] == "导出中心"
