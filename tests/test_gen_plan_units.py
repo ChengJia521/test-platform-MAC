@@ -111,3 +111,20 @@ def test_level_empty_chapters():
 def test_level_title_only_parent_still_wins():
     """解析器保留了父节点时仍以父节点为准，不受新分支影响。"""
     assert gen_plan._level({"3.1": {"title_only": True}, "3.1.1.1": {}}) == 2
+
+
+# ---- 单元名优先取 PRD 功能标题（2026-12-01）--------------------------------
+# 冷链 V1.3 的 43 个功能单元标题写在二级标题上（「FR-UCA-005 使用反馈」），
+# load_chapters 深度过滤后父章节没了，只剩叶子章节的 path 末段留着它；
+# 只按正文入口名取名时 11 个单元退化成 4.5/4.43 这种章节号。
+def test_unit_name_prefers_prd_function_heading():
+    chapters = {
+        "4.5.1": {"title": "（1）功能描述", "text": "无入口名", "path": "4. 功能需求详述 > FR-UCA-005 使用反馈"},
+    }
+    name = gen_plan._unit_name("4.5", chapters, ["4.5.1"], "")
+    assert name == "使用反馈"
+
+
+def test_unit_name_keeps_entry_name_when_no_prd_heading():
+    chapters = {"4.5.1": {"title": "（1）功能描述", "text": '菜单"使用反馈"入口', "path": ""}}
+    assert gen_plan._unit_name("4.5", chapters, ["4.5.1"], "") != "4.5"

@@ -195,6 +195,13 @@ def _unit_name(prefix: str, chapters: dict, keys: list[str], path: str) -> str:
         name = str(sections.short_title(_title(chapters, prefix)) or "").strip()
         if name:
             return name
+    # 优先用 PRD 功能标题当单元名（带出处、跨次生成稳定）：它写在二级标题上
+    # （如「FR-UCA-005 使用反馈」），被 load_chapters 的深度过滤滤掉，只剩叶子
+    # 章节的 path 末段还留着。原先只能靠正文入口名碰运气，取不到就是 4.5 这种碎名。
+    pg = str((chapters.get(keys[0]) or {}).get("path") or "") if keys else ""
+    seg = _strip_code(pg.split(">")[-1]) if pg else ""
+    if seg and _name_ok(seg) and seg != str(prefix):
+        return seg
     blob = "\n".join(str((chapters.get(k) or {}).get("text") or "") for k in keys)
     cands = [c for c in _entry_names(blob) if _name_ok(c)]
     # 有菜单出处时，优先挑和菜单末段对得上的候选——一页里常先提导航父项
@@ -207,6 +214,11 @@ def _unit_name(prefix: str, chapters: dict, keys: list[str], path: str) -> str:
     # 正文里没有可用入口名：用真机菜单末段当名（有出处），仍无则退回章节号
     tail = path.split(">")[-1].strip() if path else ""
     return tail if _name_ok(tail) else str(prefix)
+
+
+def _strip_code(s: str) -> str:
+    """去掉 PRD 功能标题的编号前缀（FR-UCA-005 使用反馈 → 使用反馈）。"""
+    return re.sub(r"^\s*[A-Za-z]{2,4}(?:-[A-Za-z]{2,4}){1,2}-\d{1,4}\s+", "", str(s or "")).strip()
 
 
 def _norm(text: str) -> str:
