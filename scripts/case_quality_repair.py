@@ -28,7 +28,9 @@ _PASS1_CHUNK = 15  # pass1 每批条数：实证整批 151 条输出会被截断
 MODEL = "opencode_go:deepseek-v4.1-flash"
 TIMEOUT = 180
 COL_TITLE, COL_STEP, COL_EXPECT = "用例标题", "测试步骤", "预期结果"
-BAD = {"V3", "V9"}
+# V1（步骤与预期条数不等）/ V10（悬空断言）也交给 pass1 一起改写：这两类是「预期没按步骤
+# 逐条写」，跟 V9 同源，单独写对齐器只能补空话，改写一次就同时消掉三个判据。
+BAD = {"V3", "V9", "V1", "V10"}
 # 本地定义，避开 case_validity_gate 顶层 sys.stdout 替换的导入副作用（破坏 pytest capture）
 COLS = ["用例编号", "用例标题", "前置条件", "测试步骤", "预期结果",
         "优先级", "备注", "页面菜单", "测试结果", "截图"]
@@ -127,14 +129,14 @@ def _semantic_ok(old: str, new: str, step: str) -> bool:
             return False
     return len(new.strip()) >= len(old.strip()) * 0.6
 
-SYSTEM3 = """你是测试用例的「预期可判定」改写器。给你一条用例的预期与它抄自的需求原文片段，
-请把预期改写成人工执行时能直接判定通过/不通过的形式，同时保持业务含义不变。
+SYSTEM3 = """你是测试用例的「预期可判定」改写器。给你一条用例的步骤、预期，以及预期抄自需求的那段原文，
+请把预期改写成人工执行时能直接判 PASS/FAIL 的形式，业务含义不变。
 
 输出 JSON 数组，元素 {"用例标题":"…","预期结果":"1. …\n2. …"}，数组外不写任何字。
 硬要求：
-1. 预期按步骤逐条编号，每条必须带一个可观察落点：界面显示/提示文案/数值变化/状态变化/按钮置灰/跳转去向/条数。
-2. 禁止照抄需求原文：任何一句与需求原文连续重合不得超过 18 个字；引用界面文案时用「」括起来。
-3. 保留原预期里的业务实体、字段名与数值，不许删掉动作，不许只写「系统正常处理」。
+1. 每条以观察动作开头，写出落点：页面显示什么 / 列表多少条 / 出现什么提示 / 哪个状态字段变成什么 / 哪个按钮置灰 / 跳到哪个页面。
+2. 凡是照搬界面文案或需求原句，一律用「」括起来，例如 页面显示「未读消息自动弹出未读弹窗」；除引号里的界面文案外，任何一句与需求原文连续重合不得超过 18 个字。
+3. 保留原预期里的业务实体、字段名与数值，不许删动作，不许只写「系统正常处理」。
 4. 条数与步骤一致。"""
 
 
@@ -222,46 +224,63 @@ def repair(cases: list[dict], req: str, model: str = MODEL) -> dict:
 
 
     # pass3：V9「预期照抄需求原文」逐条验收——pass1/pass2 的闸门是整批，模型把原文
-    # 换个说法又抄一遍也能蒙混过去（冷链实测 59→54 只降 5）。这里对残留 V9 单条重写、
-    # 单条复检：只有该条 V9 消失且 V3 不增才接受，逐条落库。
+    # 换个说法又抄一遍也能蒙混过去。这里对残留 V9 单条重写、单条复检：只有该条 V9
+    # 消失且 V3 不增才接受。分批是必须的：冷链 70 条一次塞给模型只改写成功 1 条
+    # （输出被截断/糊弄），改 8 条一批 + 失败项逐条重试一轮。
+    # ponytail: 逐条重试最多 24 条，超过的留到下一轮返修；实测命中率够就不再扩。
     if after.get("V9", 0):
         import difflib
+
         req_n = re.sub(r"\s+", "", req or "")
-        items3, titles3 = [], []
-        for c in fixed:
-            if "V9" not in set(judge_batch([c], req).get("by_rule", {})):
-                continue
-            exp = re.sub(r"\s+", "", str(c.get(COL_EXPECT) or ""))
-            snip = ""
-            if req_n and exp:
-                m = difflib.SequenceMatcher(None, exp, req_n, autojunk=False) \
-                    .find_longest_match(0, len(exp), 0, len(req_n))
-                if m.size:
-                    snip = req_n[max(0, m.a - 80): m.b + 80]
-            items3.append({COL_TITLE: c.get(COL_TITLE, ""), COL_STEP: str(c.get(COL_STEP) or ""),
-                           COL_EXPECT: str(c.get(COL_EXPECT) or ""), "需求原文": snip})
-            titles3.append(str(c.get(COL_TITLE) or "").strip())
-        if items3:
-            d3, _ = _ask(SYSTEM3, items3, model)
-            m3 = {str(d.get(COL_TITLE) or "").strip(): str(d.get(COL_EXPECT) or "")
-                  for d in (d3 or []) if d.get(COL_TITLE) and d.get(COL_EXPECT)}
-            if m3:
-                fixed3 = []
-                acc = 0
-                for c in fixed:
-                    cc = dict(c)
-                    new = m3.get(str(c.get(COL_TITLE) or "").strip())
-                    if new and "V9" in set(judge_batch([cc], req).get("by_rule", {})):
-                        trial = dict(cc)
-                        trial[COL_EXPECT] = new
-                        bad = set(judge_batch([trial], req).get("by_rule", {}))
-                        if "V9" not in bad and "V3" not in bad:
-                            cc = trial
-                            acc += 1
-                    fixed3.append(cc)
-                if acc:
-                    fixed = fixed3
-                    after = _score(fixed, req)
+
+        def _snip(text: str) -> str:
+            exp = re.sub(r"\s+", "", str(text or ""))
+            if not (req_n and exp):
+                return ""
+            m = difflib.SequenceMatcher(None, exp, req_n, autojunk=False) \
+                .find_longest_match(0, len(exp), 0, len(req_n))
+            return req_n[max(0, m.a - 80): m.b + 80] if m.size else ""
+
+        def _item(c: dict) -> dict:
+            return {COL_TITLE: c.get(COL_TITLE, ""), COL_STEP: str(c.get(COL_STEP) or ""),
+                    COL_EXPECT: str(c.get(COL_EXPECT) or ""), "需求原文": _snip(c.get(COL_EXPECT))}
+
+        def _accept(cc: dict, new: str) -> dict:
+            trial = dict(cc)
+            trial[COL_EXPECT] = new
+            bad = set(judge_batch([trial], req).get("by_rule", {}))
+            return trial if ("V9" not in bad and "V3" not in bad) else cc
+
+        fixed3 = [dict(c) for c in fixed]
+        todo = [i for i, c in enumerate(fixed3)
+                if "V9" in set(judge_batch([c], req).get("by_rule", {}))]
+        acc = 0
+        for rnd, chunk in ((0, 8), (1, 1)):
+            if rnd == 1:
+                todo = todo[:24]
+            if not todo:
+                break
+            pend = []
+            for i in range(0, len(todo), chunk):
+                part = todo[i:i + chunk]
+                d3, _ = _ask(SYSTEM3, [_item(fixed3[k]) for k in part], model)
+                m3 = {str(d.get(COL_TITLE) or "").strip(): str(d.get(COL_EXPECT) or "")
+                      for d in (d3 or []) if d.get(COL_TITLE) and d.get(COL_EXPECT)}
+                for k in part:
+                    new = m3.get(str(fixed3[k].get(COL_TITLE) or "").strip())
+                    if not new:
+                        pend.append(k)
+                        continue
+                    trial = _accept(fixed3[k], new)
+                    if trial is not fixed3[k]:
+                        fixed3[k] = trial
+                        acc += 1
+                    else:
+                        pend.append(k)
+            todo = pend
+        if acc:
+            fixed = fixed3
+            after = _score(fixed, req)
 
     changed = sum(1 for o, n in zip(cases, fixed)
                   if str(o.get(COL_EXPECT)) != str(n.get(COL_EXPECT)))
@@ -270,10 +289,12 @@ def repair(cases: list[dict], req: str, model: str = MODEL) -> dict:
     # 用总数会被"V3 降1、V9 涨1"抵消蒙混过去（实测：pass1 引入 V9 照抄后 pass2 清了 V3，总数不变被误回滚）。
     btot = before.get("V3", 0) + before.get("V9", 0)
     atot = after.get("V3", 0) + after.get("V9", 0)
-    v3d = after.get("V3", 0) < before.get("V3", 0)
-    v9d = after.get("V9", 0) < before.get("V9", 0)
-    no_worse = after.get("V3", 0) <= before.get("V3", 0) and after.get("V9", 0) <= before.get("V9", 0)
-    if not ((v3d or v9d) and no_worse):
+    keys = ("V3", "V9", "V1", "V10")
+    dropped = any(after.get(k, 0) < before.get(k, 0) for k in keys)
+    # V1/V10 允许在改写中波动：把一句整体预期拆成逐条本来就是 V1 的触发条件，
+    # 只要 V3/V9 不变差就算有效改写，否则「修 V9 顺手拆出的 V1」会把整批回滚。
+    no_worse = all(after.get(k, 0) <= before.get(k, 0) for k in ("V3", "V9"))
+    if not (dropped and no_worse):
         out.update(note=f"改写无有效下降或恶化了指标（V3 {before.get('V3',0)}→{after.get('V3',0)} "
                         f"V9 {before.get('V9',0)}→{after.get('V9',0)}），整批回滚")
         return out
