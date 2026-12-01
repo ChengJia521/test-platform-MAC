@@ -127,6 +127,16 @@ def _semantic_ok(old: str, new: str, step: str) -> bool:
             return False
     return len(new.strip()) >= len(old.strip()) * 0.6
 
+SYSTEM3 = """你是测试用例的「预期可判定」改写器。给你一条用例的预期与它抄自的需求原文片段，
+请把预期改写成人工执行时能直接判定通过/不通过的形式，同时保持业务含义不变。
+
+输出 JSON 数组，元素 {"用例标题":"…","预期结果":"1. …\n2. …"}，数组外不写任何字。
+硬要求：
+1. 预期按步骤逐条编号，每条必须带一个可观察落点：界面显示/提示文案/数值变化/状态变化/按钮置灰/跳转去向/条数。
+2. 禁止照抄需求原文：任何一句与需求原文连续重合不得超过 18 个字；引用界面文案时用「」括起来。
+3. 保留原预期里的业务实体、字段名与数值，不许删掉动作，不许只写「系统正常处理」。
+4. 条数与步骤一致。"""
+
 
 def _pending_marked(cases: list[dict]) -> list[dict]:
     """从用例里抽出带【待确认】标记的预期行——这些是「需外部补信息」，不算真修复，需单列并进台账。"""
@@ -209,6 +219,49 @@ def repair(cases: list[dict], req: str, model: str = MODEL) -> dict:
                 # 复检：pass2 只有让 V3 下降才接受，改坏就丢弃 pass2 结果
                 if after2.get("V3", 0) < after.get("V3", 0):
                     fixed, after = fixed2, after2
+
+
+    # pass3：V9「预期照抄需求原文」逐条验收——pass1/pass2 的闸门是整批，模型把原文
+    # 换个说法又抄一遍也能蒙混过去（冷链实测 59→54 只降 5）。这里对残留 V9 单条重写、
+    # 单条复检：只有该条 V9 消失且 V3 不增才接受，逐条落库。
+    if after.get("V9", 0):
+        import difflib
+        req_n = re.sub(r"\s+", "", req or "")
+        items3, titles3 = [], []
+        for c in fixed:
+            if "V9" not in set(judge_batch([c], req).get("by_rule", {})):
+                continue
+            exp = re.sub(r"\s+", "", str(c.get(COL_EXPECT) or ""))
+            snip = ""
+            if req_n and exp:
+                m = difflib.SequenceMatcher(None, exp, req_n, autojunk=False) \
+                    .find_longest_match(0, len(exp), 0, len(req_n))
+                if m.size:
+                    snip = req_n[max(0, m.a - 80): m.b + 80]
+            items3.append({COL_TITLE: c.get(COL_TITLE, ""), COL_STEP: str(c.get(COL_STEP) or ""),
+                           COL_EXPECT: str(c.get(COL_EXPECT) or ""), "需求原文": snip})
+            titles3.append(str(c.get(COL_TITLE) or "").strip())
+        if items3:
+            d3, _ = _ask(SYSTEM3, items3, model)
+            m3 = {str(d.get(COL_TITLE) or "").strip(): str(d.get(COL_EXPECT) or "")
+                  for d in (d3 or []) if d.get(COL_TITLE) and d.get(COL_EXPECT)}
+            if m3:
+                fixed3 = []
+                acc = 0
+                for c in fixed:
+                    cc = dict(c)
+                    new = m3.get(str(c.get(COL_TITLE) or "").strip())
+                    if new and "V9" in set(judge_batch([cc], req).get("by_rule", {})):
+                        trial = dict(cc)
+                        trial[COL_EXPECT] = new
+                        bad = set(judge_batch([trial], req).get("by_rule", {}))
+                        if "V9" not in bad and "V3" not in bad:
+                            cc = trial
+                            acc += 1
+                    fixed3.append(cc)
+                if acc:
+                    fixed = fixed3
+                    after = _score(fixed, req)
 
     changed = sum(1 for o, n in zip(cases, fixed)
                   if str(o.get(COL_EXPECT)) != str(n.get(COL_EXPECT)))

@@ -166,3 +166,26 @@ def test_refresh_selfcheck_recomputes_snapshot(tmp_path):
     assert "用例总数" in vals and "1 条" in vals["用例总数"]
     assert not vals.get("成立性 V3 预期里有一句没有可观测落点", "").startswith("99")
     assert "依据文档" in vals
+
+
+def test_v9_pass_accepts_only_verified_rewrite(monkeypatch):
+    """V9 逐条验收：改完仍照抄的不接受，只有 V9 消失的单条落库。"""
+    import scripts.case_quality_repair as q
+    req = "仓库列表区按仓库所属分三类列展示自有仓库、租赁仓库和运营仓库，并显示库容占用情况。"
+    copied = "1. 仓库列表区按仓库所属分三类列展示自有仓库、租赁仓库和运营仓库，并显示库容占用情况。"
+    cases = [{"用例标题": "仓库列表-分类展示", "前置条件": "1. 已登录", "测试步骤": "1. 打开仓库列表",
+              "预期结果": copied, "优先级": "P1", "页面菜单": "仓库管理", "备注": ""}]
+
+    def fake_ask(system, items, model=""):
+        if system is q.SYSTEM:       # pass1 只把原文再抄一遍，V9 不动（真实失败形态）
+            return ([{"用例标题": "仓库列表-分类展示", "预期结果": copied}], "")
+        if system is q.SYSTEM3:      # 模型这次真的写成了可判定形式
+            return ([{"用例标题": "仓库列表-分类展示",
+                      "预期结果": "1. 列表按「自有/租赁/运营」三类分区显示\n2. 每行显示库容占用百分比"}], "")
+        return ([], "跳过")
+
+    monkeypatch.setattr(q, "_ask", fake_ask)
+    out = q.repair(cases, req)
+    exp = out["cases"][0]["预期结果"]
+    assert "列表按「自有/租赁/运营」三类分区显示" in exp
+    assert out["after"]["V9"] == 0
