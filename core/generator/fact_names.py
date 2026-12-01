@@ -118,3 +118,38 @@ def menu_decl(requirement: str, norm) -> set[str]:
             if len(seg) >= 2:
                 out.add(norm(seg))
     return out
+
+
+def declared_names(requirement: str) -> list[str]:
+    """按出现顺序返回被声明为菜单/入口的**原文**名字（可读形态）。"""
+    out: list[str] = []
+    for m in _MENU_DECL.finditer(str(requirement or "")):
+        tag = (m.group(1) or m.group(2) or "").strip()
+        if tag and tag not in out:
+            out.append(tag)
+    return out
+
+
+def fill_menus_by_entry(units: list[dict], chapters: dict) -> None:
+    """真机菜单树没给值时，按需求自己声明的入口补单元「页面菜单」（2026-12-01）。
+
+    用户口径：真机不是生成用例的前提。需求里的
+    「触发方式（入口）：顶部导航"导出中心"入口」本身就是入口出处，比留空强；
+    没声明入口的单元（PRD 写「无独立页面」）仍留空。
+    """
+    from core.generator.fact_guard import _norm
+
+    for u in units:
+        if u.get("menu"):
+            continue
+        text = "\n".join(str((chapters.get(k) or {}).get("text") or "")
+                          for k in u.get("keys") or [])
+        if "入口" not in text:
+            continue
+        declared = menu_decl(text, _norm)
+        if not declared:
+            continue
+        for name in declared_names(text):
+            if _norm(name) in declared:
+                u["menu"] = name
+                break

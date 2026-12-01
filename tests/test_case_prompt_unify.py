@@ -134,4 +134,4 @@ def test_menu_column_only_takes_declared_entrance():
     from core.agents.case_agent.prompt_sections import S1_FIELDS
     assert "触发方式（入口）" in S1_FIELDS
     assert "页面区块" in S1_FIELDS and "不算入口" in S1_FIELDS
-    assert "需求没声明入口就留空" in S1_FIELDS
+    assert "没声明就留空" in S1_FIELDS

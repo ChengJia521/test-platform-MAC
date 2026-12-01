@@ -163,3 +163,25 @@ def test_weak_menu_needs_repeated_mention(monkeypatch):
     units = [{"key": "4.40", "keys": ["4.40", "4.40.1"], "name": "批量导出任务", "menu": ""}]
     gen_plan._assign_menus("示例项目", units, chapters)
     assert units[0]["menu"] == ""
+
+
+def test_menu_falls_back_to_declared_entry(monkeypatch):
+    """真机菜单树没有时，按需求自己声明的入口补「页面菜单」（2026-12-01）。
+
+    用户口径：真机不是生成前提。需求写了「触发方式（入口）：顶部导航"导出中心"入口」，
+    这本身就是入口出处，比留空强；没声明入口的单元仍留空（PRD 说无独立页面）。
+    """
+    from core.generator import gen_plan
+
+    monkeypatch.setattr(gen_plan.menu_tree, "path_of", lambda *a, **k: None)
+    units = [
+        {"key": "1", "name": "导出中心", "keys": ["1"], "menu": ""},
+        {"key": "2", "name": "系统日志", "keys": ["2"], "menu": ""},
+    ]
+    chapters = {
+        "1": {"text": '触发方式（入口）：顶部导航"导出中心"入口（含未读提醒）。'},
+        "2": {"text": "无独立页面，用户可见表现为列表。"},
+    }
+    __import__("core.generator.fact_names", fromlist=["x"]).fill_menus_by_entry(units, chapters)
+    assert units[0]["menu"] == "导出中心"
+    assert units[1]["menu"] == ""

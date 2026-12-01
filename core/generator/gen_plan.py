@@ -335,6 +335,8 @@ def build(project: str) -> dict:
     for u in units:
         u["name"] = _unit_name(u["key"], chapters, u["keys"], u["menu"])
     _fill_menus_by_name(project, units)
+    from core.generator import fact_names as _fn
+    _fn.fill_menus_by_entry(units, chapters)
     # 同名单元会让合并批次把两组并成一个模块（真机实测：3 组都占位到同一页面名），
     # 重名者补章节号区分——名字只用于区分，页面归属看 menu 列。
     counts: dict[str, int] = {}
