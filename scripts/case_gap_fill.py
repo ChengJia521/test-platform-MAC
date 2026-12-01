@@ -42,6 +42,7 @@ SYSTEM = """你是功能测试用例补录器：只针对给定的需求点补�
 4. 页面菜单只写需求「触发方式（入口）」声明过的入口（`分组 > 功能`）；没声明就留空。筛选区/弹窗/列表是页面区块，不算入口。
 5. 需求没说清的取值写「【待确认】」，不编造数值和字段。
 6. 已被现有用例覆盖的点不要再写。
+6b. 用例标题必须以【正向】/【异常】/【边界】开头（自检 F 维按这个判类型，缺前缀算不合格）。
 7. 需求点来自权限矩阵、字段规格表、业务规则/状态机时，**每一条都要出一条用例**（逐行对应），
    不许只挑代表性的几条——漏的就是这些结构行。"""
 
@@ -84,6 +85,20 @@ def _unit_text(unit: dict, ch: dict) -> str:
     return chapter_scope.compose(
         keys, ch, extra="", change_text="",
         background=None, with_deps=False) if keys else ""
+
+
+_EXC_KW = ("拦截", "拒绝", "失败", "超", "为空", "未", "异常", "不通过", "置灰", "不可")
+
+
+def _prefix(title: str) -> str:
+    """模型偶尔漏写类型前缀：按标题里的失败/拒绝类信号补，其余按正向。
+
+    ponytail: 关键词判类，只在补录兜底用；模型写了前缀就原样保留。
+    """
+    t = str(title or "").strip()
+    if not t or t.startswith(("【正向】", "【异常】", "【边界】")):
+        return t
+    return ("【异常】" if any(k in t for k in _EXC_KW) else "【正向】") + t
 
 
 def _assign(uncovered: list[dict], units: list[dict], ch: dict) -> dict[str, list[dict]]:
@@ -179,6 +194,7 @@ def append_xlsx(path: str, cases: list[dict], sheet: str = "") -> int:
         last = [r[0].value for r in ws.iter_rows(min_row=2, max_col=1)]
         nums = [int(str(v).split("-")[-1]) for v in last
                 if str(v or "").startswith("UI-") and str(v).split("-")[-1].isdigit()]
+        case["用例标题"] = _prefix(case.get("用例标题"))
         case["用例编号"] = f"UI-{(max(nums) + 1) if nums else 1:03d}"
         ws.append([case.get(k, "") for k in COLS])
         n += 1

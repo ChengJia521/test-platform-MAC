@@ -26,3 +26,12 @@ def test_fill_dedupes_and_drops_bad(monkeypatch):
     assert "解除后重绑" in titles
     assert len(titles) == len(set(titles))      # 重复标题只留一条
     assert all(c["模块"] == "品类管理" for c in new)
+
+
+def test_标题缺前缀按内容补():
+    from scripts.case_gap_fill import _prefix
+
+    assert _prefix("绑定仓库支持纯手工录入仓库名称") == "【正向】绑定仓库支持纯手工录入仓库名称"
+    assert _prefix("关系证明材料未上传时提交被拦截") == "【异常】关系证明材料未上传时提交被拦截"
+    assert _prefix("【边界】容量取上限") == "【边界】容量取上限"
+    assert _prefix("") == ""
