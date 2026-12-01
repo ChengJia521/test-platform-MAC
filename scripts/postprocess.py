@@ -114,6 +114,10 @@ def run(path: str, project: str = "", requirement: str = "", model: str | None =
 
 
 def main() -> int:
+    # 直接跑脚本时仓库根不在 sys.path（只有 pytest 与平台进程会加），补一次
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if root not in sys.path:
+        sys.path.insert(0, root)
     from core.env_bootstrap import load
 
     load()
