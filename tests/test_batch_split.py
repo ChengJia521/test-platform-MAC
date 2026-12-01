@@ -73,3 +73,23 @@ def test_subtitle_blocks_under_char_limit_still_subtitle_split():
     assert len(chunks) == 2
     assert chunks[0].startswith("1.1 功能一")
     assert chunks[1].startswith("1.2 功能二")
+
+
+def test_unit_limit_keeps_whole_function_in_one_block():
+    """4500 字内的功能单元必须一整块送出（2026-12-01 实测 3871 字 67s 无 504）。"""
+    from core.generator.batch_split import split_units
+
+    def _unit(n_children: int) -> str:
+        lines = ["4.1 示例功能"]
+        for i in range(1, n_children + 1):
+            lines += [f"4.1.{i} 子节{i}", "字段" * 200]  # 每子节 ~400 字
+        return "\n".join(lines)
+
+    small = split_units(_unit(9), char_limit=4500)   # ~3600 字 → 1 块
+    assert len(small) == 1, small
+    assert small[0]["unit"] == "示例功能", small
+
+    big = split_units(_unit(20), char_limit=4500)    # ~8000 字 → 2 块，单元名不丢
+    assert 2 <= len(big) <= 3, big
+    assert {c["unit"] for c in big} == {"示例功能"}, big
+    assert [c["part"] for c in big] == list(range(1, len(big) + 1)), big

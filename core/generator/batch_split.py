@@ -107,7 +107,9 @@ def split_for_generation(text: str, char_limit: int = _CHAR_LIMIT) -> list[str]:
 
 # 一个功能单元的正文预算：比单块 1000 字符大得多，因为要让它看到整个功能的
 # 主流程 + 字段 + 分支，否则模型只按小节片段写，必然按小节数乘条数。
-_UNIT_CHAR_LIMIT = 3000
+# 2026-12-01 实测：3871 字的单元一次喂入、输出 20.8K 字，耗时 67s，离网关
+# ~190s 窗口还有近 3 倍余量；3000 上限会把这类单元劈成 2 块，丢前后关联。
+_UNIT_CHAR_LIMIT = 4500
 
 
 def _pack(blocks: list[str], char_limit: int) -> list[str]:
