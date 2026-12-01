@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -77,12 +78,12 @@ def _ask(system: str, items: list[dict], model: str) -> tuple[list[dict], str]:
     err = ""
     for _ in range(3):
         try:
-            body, _cost = chat(
+            body, _cost = _with_deadline(lambda: chat(
                 model,
                 [{"role": "system", "content": system},
                  {"role": "user", "content": json.dumps(items, ensure_ascii=False)}],
                 timeout=TIMEOUT,
-            )
+            ), TIMEOUT + 20)
             raw = ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             data = parse_json_array(raw) if raw.strip() and "_err" not in body else []
             if data:
@@ -91,6 +92,30 @@ def _ask(system: str, items: list[dict], model: str) -> tuple[list[dict], str]:
         except Exception as e:  # noqa: BLE001
             err = f"模型调用失败（{type(e).__name__}）"
     return [], err
+
+
+def _with_deadline(fn, seconds: int):
+    """跑 fn，最多等 seconds 秒；超时抛 TimeoutError，线程留着被进程回收。
+
+    为什么不能用 urllib 的 timeout：网关会一直发心跳，每次读到字节都会重置
+    socket 超时，实测一个请求卡了 2 小时还没抛 —— 只有墙钟截止能兜住。
+    """
+    box: dict = {}
+
+    def run():
+        try:
+            box["r"] = fn()
+        except Exception as e:  # noqa: BLE001
+            box["e"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if t.is_alive():
+        raise TimeoutError(f"超过 {seconds}s 未返回")
+    if "e" in box:
+        raise box["e"]
+    return box["r"]
 
 
 def _nsteps(case: dict) -> int:
@@ -170,6 +195,8 @@ def repair(cases: list[dict], req: str, model: str = MODEL) -> dict:
     data, errs = [], []
     for i in range(0, len(items), _PASS1_CHUNK):
         part = items[i:i + _PASS1_CHUNK]
+        print(f"[返修] pass1 {i // _PASS1_CHUNK + 1}/{(len(items) - 1) // _PASS1_CHUNK + 1}"
+              f"（{len(part)} 条）", file=sys.stderr, flush=True)
         d, err = _ask(SYSTEM, part, model)
         if d:
             data.extend(d)

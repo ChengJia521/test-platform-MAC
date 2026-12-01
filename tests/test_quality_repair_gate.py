@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import pytest  # noqa: E402
 from scripts.case_quality_repair import _semantic_ok, _pending_marked  # noqa: E402
 
 
@@ -189,3 +190,21 @@ def test_v9_pass_accepts_only_verified_rewrite(monkeypatch):
     exp = out["cases"][0]["预期结果"]
     assert "列表按「自有/租赁/运营」三类分区显示" in exp
     assert out["after"]["V9"] == 0
+
+
+def test_deadline_abandons_hanging_call():
+    """墙钟截止兜住「网关持续心跳、socket 超时永不触发」（实测卡 2 小时）。"""
+    import time as _t
+
+    import scripts.case_quality_repair as q
+
+    assert q._with_deadline(lambda: "ok", 5) == "ok"
+
+    with pytest.raises(TimeoutError):
+        q._with_deadline(lambda: _t.sleep(5), 0.2)
+
+    def boom():
+        raise RuntimeError("上游 502")
+
+    with pytest.raises(RuntimeError):
+        q._with_deadline(boom, 5)
