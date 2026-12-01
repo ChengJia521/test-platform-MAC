@@ -12,6 +12,25 @@ import os
 
 from web.job_store import _append_steps
 
+SHEET = "说明与覆盖自检"
+
+
+def _stamp_sheet(path: str, line: str) -> None:
+    """把「本表其余行是返修前快照」写进自检表，免得交付稿自相矛盾。
+
+    就是一行标记，重算整表代价大（要重拼需求、重跑事实核对），失败也不该拖垮生成。
+    """
+    try:
+        from openpyxl import load_workbook
+
+        wb = load_workbook(path)
+        if SHEET not in wb.sheetnames:
+            return
+        wb[SHEET].append(["预期返修", line])
+        wb.save(path)
+    except Exception:  # noqa: BLE001  标记写不上不影响已修好的预期列
+        pass
+
 
 def maybe(jid: str, out: dict, requirement: str, project: str = "") -> None:
     """主交付文件已落盘后调用；就地返修预期结果，失败只记日志。"""
@@ -33,6 +52,9 @@ def maybe(jid: str, out: dict, requirement: str, project: str = "") -> None:
             _append_steps(jid, [f"[预期返修] 跳过：{res.get('note') or '无需返修'}"])
             return
         _write_xlsx(path, path, res["cases"])  # 就地回填预期列
+        _stamp_sheet(path, f"改写 {res['changed']} 条（V3 {res['before'].get('V3',0)}→"
+                           f"{res['after'].get('V3',0)}、V9 {res['before'].get('V9',0)}→"
+                           f"{res['after'].get('V9',0)}）；本表其余数字为返修前快照，未重算")
         out["cases"] = res["cases"]  # 同步内存，前端展示与交付文件一致
         bf, af = res["before"], res["after"]
         # 【待确认】标记 = 需外部补信息，不是真修复；同步进追问台账供产品答复，避免石沉大海。

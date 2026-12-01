@@ -93,6 +93,11 @@ def save_baseline_kb(baseline: str, project: str) -> int:
 
     chapters = load_chapters(baseline)
     kb_store.save_kb("prd_baseline_chapters", project, chapters)
+    # 台账同步：`prd_docs` 是 Web 上传登记的「依据文档」来源，CLI/批量这条路径
+    # 原来只写章节正文、不写台账，导致自检「依据文档」一直显示上一次上传的旧文件名。
+    docs = kb_store.load_kb("prd_docs", project) or {}
+    docs["baseline"] = {"name": os.path.basename(baseline), "path": os.path.abspath(baseline)}
+    kb_store.save_kb("prd_docs", project, docs)
     main = os.path.join(store.ROOT, "data", "kb", "prd_chapters.json")
     os.makedirs(os.path.dirname(main), exist_ok=True)
     with open(main, "w", encoding="utf-8") as f:

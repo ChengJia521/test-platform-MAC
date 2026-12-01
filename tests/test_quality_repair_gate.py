@@ -122,3 +122,20 @@ def test_pass1_splits_into_chunks(monkeypatch):
     res = cqr.repair(cases, "")
     assert seen and max(seen) <= cqr._PASS1_CHUNK
     assert res["changed"] > 0, "第 2 批失败的 15 条应被跳过，其余批仍应改写"
+
+
+def test_stamp_sheet_marks_snapshot(tmp_path):
+    """返修只改预期列，自检表其余行是旧快照；必须留一行标记，别让交付稿自相矛盾。"""
+    from openpyxl import Workbook, load_workbook
+
+    from web.quality_repair_hook import SHEET, _stamp_sheet
+
+    f = tmp_path / "a.xlsx"
+    wb = Workbook()
+    wb.active.title = SHEET
+    wb.active.append(["项", "值"])
+    wb.save(f)
+    _stamp_sheet(str(f), "改写 118 条")
+    ws = load_workbook(f)[SHEET]
+    assert ws.cell(ws.max_row, 1).value == "预期返修"
+    assert "118" in str(ws.cell(ws.max_row, 2).value)
