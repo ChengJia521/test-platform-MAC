@@ -23,3 +23,4 @@ class CaseState(TypedDict):
     log: Annotated[list[str], operator.add]
     timings: Annotated[list[dict], operator.add]   # 每轮模型调用耗时（排查网关超时）
     end_reason: str              # normal | max_iterations | error | fallback
+    written_ok: bool             # 本块已落库且自查通过（True 时不再追问模型收尾）

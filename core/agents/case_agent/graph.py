@@ -247,6 +247,7 @@ def _tools_node(state: CaseState) -> dict:
         for c in (getattr(m, "tool_calls", None) or []):
             calls[c.get("id")] = (c.get("name", "?"), c.get("args", {}))
     entries = []
+    ok = False
     for m in new_msgs:
         name, args = calls.get(getattr(m, "tool_call_id", ""), ("?", {}))
         text = str(getattr(m, "content", ""))
@@ -256,12 +257,23 @@ def _tools_node(state: CaseState) -> dict:
         # 只看被截断的工具返回看不出来（要能直接对上「哪一轮、哪条规则」）。
         if name == "write_cases" and "自查" in text:
             entries.append(_selfcheck_line(text))
+            # 自查通过就到此为止：模型再来一轮只会说「已生成 N 条」，
+            # 白烧一次调用（实测每块多轮里必有一轮是这种收尾）。
+            if pending_all_ok(text):
+                ok = True
     updates: dict = {"messages": new_msgs, "log": entries}
+    if ok and updates.get("draft_cases"):
+        updates["written_ok"] = True
     # 工具只能回文本，落库后的用例从这里取回写进 state。
     pending = agent_tools.current_cases()
     if pending:
         updates["draft_cases"] = pending
     return updates
+
+
+def pending_all_ok(text: str) -> bool:
+    """write_cases 回执里自查是否通过（pass=True）。"""
+    return "pass=True" in str(text or "")
 
 
 def _route(state: CaseState, max_iterations: int) -> str:
@@ -284,7 +296,8 @@ def build_agent(max_iterations: int = DEFAULT_MAX_ITERATIONS):
     g.set_entry_point("model")
     g.add_conditional_edges("model", lambda s: _route(s, max_iterations),
                             {"tools": "tools", "retry": "model", END: END})
-    g.add_edge("tools", "model")
+    g.add_conditional_edges("tools", lambda s: END if s.get("written_ok") else "model",
+                            {END: END, "model": "model"})
     return g.compile()
 
 
