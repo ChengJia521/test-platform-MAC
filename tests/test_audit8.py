@@ -429,3 +429,17 @@ def test_编号跨模块同号不算重复():
     bad = same + [{"模块": "运踪授权", "用例编号": "UI-044", "用例标题": "【异常】重复"}]
     score2, ev2 = _f(bad)
     assert "编号重复 1 处" in "".join(ev2) and score2 == 0
+
+
+def test_a_quote_bad_known_corpus_放行实测文案():
+    """A 的「known」是调用方给的语料（需求原文/页面快照），不是写死的清单。
+
+    2026-12-01 冷链：弹窗占位符「请选择车牌颜色」在探针 msgs 与页面快照里都真实
+    存在，只按 known_texts（照抄清单，剔了背景块）判会把它们全报成编造。
+    """
+    from core.generator.audit8_dims import a_quote_bad
+
+    case = {"模块": "车辆", "用例编号": "UI-001", "前置条件": "", "测试步骤": "1、点击【新增】",
+            "预期结果": "1、页面提示「保存成功」\n2、页面提示「查无此文的编造提示」"}
+    bad = [q for _, q in a_quote_bad([case], "需求原文", "保存成功")]
+    assert bad == ["查无此文的编造提示"]

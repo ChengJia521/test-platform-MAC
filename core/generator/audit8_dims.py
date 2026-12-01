@@ -89,7 +89,7 @@ def _a(cases, requirement: str, project: str):
     """A 可溯源：控件名/数值/引号文案必须在需求或实测快照里有出处。"""
     if not str(requirement or "").strip():
         return 0, ["未提供需求基线，A 维度无法核对（提示词口径：按最差计分）"]
-    from core.generator import fact_audit, page_texts
+    from core.generator import fact_audit
 
     ev: list[str] = []
     res = fact_audit.audit(cases, requirement, project)
@@ -101,14 +101,29 @@ def _a(cases, requirement: str, project: str):
     # 引号文案单独核一遍：fact_audit 只管动作控件与数值，不管提示语。
     # 三种情况不算无出处：①需求原文有 ②探针实测采到过 ③本身就是测试输入值。
     known = ""
-    try:
-        known = "".join(page_texts.known_texts(project) or [])
-    except Exception:  # noqa: BLE001  没探针数据就只按原文核
+    try:  # 页面真值：静态/探针快照 DOM + state_probe 采到的动态文案
+        from core.ui import page_evidence
+        known = page_evidence.corpus(project)
+    except Exception:  # noqa: BLE001  没快照就只按需求原文核
         known = ""
     # 数据值 vs 断言文案分家（2026-11-15 缺陷校准 6 轮实证）：预期里的引号
     # 值若是**本用例自己前置/步骤里构造的数据**（「输入框取值为「上海冷链测试
     # 企业」」），它回显什么由执行人自己造，编不编造都不算缺陷出处问题；
     # 只有「页面对**外部来源**说了什么话」才要求出处。放行按形态判，不配词表。
+    hits = a_quote_bad(cases, requirement, known)
+    bad += len(hits)
+    for c, q in hits[:6]:
+        ev.append(f"{cid(c)}：文案「{q}」在需求原文与实测文案里都查不到")
+    return _grade(bad / max(len(cases), 1)), ev
+
+
+def a_quote_bad(cases, requirement: str, known: str) -> list[tuple[dict, str]]:
+    """A 维逐条命中：预期里引号文案查不到出处的 [(用例, 文案)]。
+
+    抽成函数是为了让返修脚本用**同一套放行判据**定位（`scripts/repair_six_dims.py`），
+    否则脚本自己写一份 allow-list，改判据时两边必然漂移。
+    """
+    out: list[tuple[dict, str]] = []
     for c in cases:
         own = str(c.get("前置条件") or "") + str(c.get("测试步骤") or "")
         for q in re.findall(r"「([^」]{2,})」", str(c.get("预期结果") or "")):
@@ -122,10 +137,8 @@ def _a(cases, requirement: str, project: str):
                 continue                    # 本用例自备的数据值（回显断言）
             if not re.search(r"[\u4e00-\u9fa5]", q):
                 continue                    # 非中文片段多半是输入值/字段名
-            bad += 1
-            if len(ev) < 6:
-                ev.append(f"{cid(c)}：文案「{q}」在需求原文与实测文案里都查不到")
-    return _grade(bad / max(len(cases), 1)), ev
+            out.append((c, q))
+    return out
 
 
 def _c(cases):
