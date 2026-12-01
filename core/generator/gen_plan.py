@@ -130,12 +130,15 @@ def _menu_for(project: str, prefix: str, chapters: dict, keys: list[str]) -> str
             if path:
                 return path
     blob = "\n".join(str((chapters.get(k) or {}).get("text") or "") for k in keys)
+    hits: list[str] = []
     for cand in _entry_names(blob):
         for seg in [cand] + [x.strip() for x in re.split(r"[-－—/｜|]", cand)]:
             path = menu_tree.path_of(project, seg) if len(seg) >= 2 else ""
-            if path:
-                return path
-    return ""
+            if path and path not in hits:
+                hits.append(path)
+    # 正文提到多个真机菜单（如「批量导出任务」同时写「仓库管理」「导出中心」）时
+    # 不替它挑一个：挂错页比留空更难查，留空由交付侧标「无独立页面入口」。
+    return hits[0] if len(hits) == 1 else ""
 
 
 def _fill_menus_by_name(project: str, units: list[dict]) -> None:
@@ -178,8 +181,11 @@ def _assign_menus(project: str, units: list[dict], chapters: dict) -> None:
         if u["menu"]:
             continue
         blob = "\n".join(blades.get(u["key"]) or [])
+        # 弱证据再加一道量：正文只顺带提一次的菜单不算入口（实测「批量导出任务」
+        # 因正文里「车辆管理、仓库管理等列表页」一句被挂到「仓库管理」，而它真正
+        # 反复出现 11 次的入口是「导出中心」）。≥3 次且唯一才认，否则留空。
         cand = [p for n, p in pairs
-                if len(n) >= 3 and n in blob and p not in used]
+                if len(n) >= 3 and blob.count(n) >= 3 and p not in used]
         if len(cand) == 1:
             u["menu"] = cand[0]
             used.add(cand[0])

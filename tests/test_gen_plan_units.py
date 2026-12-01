@@ -144,3 +144,22 @@ def test_fill_menus_by_unit_name(monkeypatch):
     assert units[0]["menu"] == "个人中心 > 使用反馈"
     assert units[1]["menu"] == ""
     assert units[2]["menu"] == "已占"
+
+
+def test_weak_menu_needs_repeated_mention(monkeypatch):
+    """正文只顺带提一次的菜单不算入口：4.40 曾被「车辆管理、仓库管理等列表页」挂错。"""
+    from core.generator import gen_plan
+    from core.ui import menu_tree
+
+    chapters = {
+        "4.40": {"title": "4.40 批量导出任务", "text": "", "path": ""},
+        "4.40.1": {"title": "（1）功能描述", "path": "4. 功能需求详述 > FR-SYS-006 批量导出任务",
+                   "text": "运营在车辆管理、仓库管理等列表页点击「导出」提交受理任务；"
+                           "文件生成完成后注册到导出中心。"},
+    }
+    monkeypatch.setattr(menu_tree, "paths",
+                        lambda p: [("仓库管理", "仓库管理"), ("导出中心", "导出中心")])
+    monkeypatch.setattr(menu_tree, "path_of", lambda p, m: "")
+    units = [{"key": "4.40", "keys": ["4.40", "4.40.1"], "name": "批量导出任务", "menu": ""}]
+    gen_plan._assign_menus("示例项目", units, chapters)
+    assert units[0]["menu"] == ""
