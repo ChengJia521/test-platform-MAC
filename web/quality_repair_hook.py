@@ -80,37 +80,25 @@ def maybe(jid: str, out: dict, requirement: str, project: str = "") -> None:
                             f"V3 {bf.get('V3',0)}→{af.get('V3',0)} "
                             f"V9 {bf.get('V9',0)}→{af.get('V9',0)}"
                             f"｜带【待确认】{len(pending)}行（需外部补信息，已登记台账 {n_registered}）"])
-        _gap_fill(jid, path, project, requirement)
+        _postprocess(jid, path, project, requirement)
     except Exception as e:  # noqa: BLE001  增益产物不该拖垮主生成
         _append_steps(jid, [f"[预期返修] 跳过：{type(e).__name__}: {e}"])
 
 
-def _gap_fill(jid: str, path: str, project: str, requirement: str) -> None:
-    """覆盖补录：把一条用例都没命中的需求点补成用例（2026-12-01）。
+def _postprocess(jid: str, path: str, project: str, requirement: str) -> None:
+    """落盘后处理（返修 → 覆盖补录 → 自检重拍），可重入。
 
-    根因是「一个单元一次成型」——模型对表格行/权限段/状态机段只挑一部分写，
-    剩下的永远没人写。返修只改已有用例的预期，补不了缺口，所以单开一轮。
-    开关：TESTPLATFORM_GAP_FILL=0 可关；失败只记日志。
+    原先三步内联在生成进程里，实测全量落盘后进程被杀，返修与补录一起丢，只能整轮
+    重跑 30 分钟。现在交给 scripts.postprocess 按阶段记账，进程死了单跑脚本就能续：
+    `python scripts/postprocess.py <xlsx> --project <项目>`。
+    开关：TESTPLATFORM_POSTPROCESS=0 关闭；失败只记日志，不拖垮主生成。
     """
-    if str(os.environ.get("TESTPLATFORM_GAP_FILL") or "").strip() == "0":
-        return
-    if not (project and requirement):
+    if str(os.environ.get("TESTPLATFORM_POSTPROCESS") or "").strip() == "0":
         return
     try:
-        from scripts.case_gap_fill import append_xlsx, fill, read_cases
+        from scripts.postprocess import run as _run
 
-        cases = read_cases(path)
-        new, stats = fill(project, requirement, cases)
-        if not new:
-            _append_steps(jid, [f"[覆盖补录] 无缺口或未补出：{stats.get('note') or stats}"])
-            return
-        append_xlsx(path, new)
-        try:
-            from scripts.refresh_selfcheck import refresh as _refresh
-            _refresh(path, project, requirement)
-        except Exception:  # noqa: BLE001  自检重拍失败不影响补录结果
-            _stamp_sheet(path, f"覆盖补录 {len(new)} 条，自检表未重算")
-        _append_steps(jid, [f"[覆盖补录] 补 {len(new)} 条｜未覆盖 "
-                            f"{stats.get('uncovered', '?')}→{stats.get('left', '?')}"])
+        for stage, msg in _run(path, project, requirement).items():
+            _append_steps(jid, [f"[后处理·{stage}] {msg}"])
     except Exception as e:  # noqa: BLE001
-        _append_steps(jid, [f"[覆盖补录] 跳过：{type(e).__name__}: {e}"])
+        _append_steps(jid, [f"[后处理] 跳过：{type(e).__name__}: {e}"])
