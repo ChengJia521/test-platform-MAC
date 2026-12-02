@@ -26,3 +26,9 @@ def test_预期句必须带可见细节且禁残句与填空():
     s1 = P.S1_FIELDS
     assert "每句必带可见细节" in s1
     assert "页面加载X" in s1 and "页面无报错提示" in s1
+
+
+def test_write_scene_carries_cleanup():
+    """写型场景要交代怎么把现场擦干净：I 维（清理完备）靠这句判。"""
+    from core.agents.case_agent import prompt
+    assert "写型场景末步带清理" in prompt.SYSTEM_PROMPT
