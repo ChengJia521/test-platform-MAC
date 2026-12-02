@@ -465,3 +465,14 @@ def test_fragment_without_visible_object_still_flagged():
     """补词只收状态形态：没有具体对象的残句仍要判退化，否则等于放松判据。"""
     for line in ("页面加载部门树形列表", "弹窗显示", "库容回填 100"):
         assert not audit8_judge._H_ENTITY.search(line), f"漏判残句：{line}"
+
+
+def test_B_quoted_enum_value_is_not_vague():
+    """引号里是产品原文/取值（「正常」「已启用」），不是评价词：
+    2026-12-02 全量稿里 5 条 B 维证据全栽在这上面，属判据假阳性。"""
+    ok = {"用例编号": "U1", "预期结果": "列表仅显示状态标签为「正常」的部门行"}
+    vague = {"用例编号": "U2", "预期结果": "页面正常显示"}
+    score, ev = audit8_judge._b([ok] * 10 + [vague] * 0)
+    assert score == 2, ev
+    score2, ev2 = audit8_judge._b([vague] * 10)
+    assert score2 == 0, ev2

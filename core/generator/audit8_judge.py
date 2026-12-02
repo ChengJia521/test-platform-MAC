@@ -33,6 +33,8 @@ _DEGENERATE = re.compile(
 # 断言实体 = 执行人能用眼睛核的具体东西；只有「符合需求/正常」的说法，改坏了
 # 这条用例照样绿。只认**可观测属性**（必填、枚举、默认值），不认容器名——
 # 「详情区渲染正常」正是最典型的不可判定句。
+_QUOTED = re.compile(r"「[^」]*」|【[^】]*】")
+
 _H_ENTITY = re.compile(
     r"「[^」]{2,}」"
     # 控件名是可观测的：图标在不在、是不是这个字，眼睛一扫就知道。
@@ -98,7 +100,10 @@ def _b(cases):
     for c in cases:
         for line in lines_of(c.get("预期结果", "")):
             core = re.sub(r"^[\d、.）)\s]+", "", line).strip()
-            hit, degen = _VAGUE.search(core), degenerate(line)
+            # 引号里是产品原文/取值枚举（「正常」「已启用」），不是评价词：
+            # 只在引号外的正文里找模糊词，否则「状态标签显示「正常」」会被判不可判定。
+            plain = _QUOTED.sub("", core)
+            hit, degen = _VAGUE.search(plain), degenerate(line)
             if not hit:
                 continue
             row = (f"{cid(c)}：「{core[:36]}」" +
