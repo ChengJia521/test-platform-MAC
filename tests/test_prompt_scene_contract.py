@@ -20,3 +20,9 @@ def test_字段表直译规则在契约里():
     s1 = P.S1_FIELDS
     assert "UI 控件" in s1 and "校验规则" in s1
     assert "不编控件名与文案" in s1
+
+
+def test_预期句必须带可见细节且禁残句与填空():
+    s1 = P.S1_FIELDS
+    assert "每句必带可见细节" in s1
+    assert "页面加载X" in s1 and "页面无报错提示" in s1
