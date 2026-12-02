@@ -139,7 +139,7 @@ def validate_precondition(data) -> list[str]:
     """前置导航：{"key_field": 控件名, "key_value": 键值, "query_button": 按钮,
     "wait_ms": 正整数}。`plate` 是 key_value 的历史别名，只为存量项目保留。
     `key_applies`（2026-12-02）：键值适用的模块关键词，不命中的模块不写这行
-    前置（避免"查船舶的页面标着车牌号"这类对象错配）。
+    前置（避免"另一类对象的页面标着本类对象键值"这类错配）。
     `data_pool`（2026-11-06）：数据池来源描述符，供 `pre_data` 做「前置数据与
     正文同源」核对；file/list_key/field 必填且为字符串，status 可选。"""
     if not isinstance(data, dict):
