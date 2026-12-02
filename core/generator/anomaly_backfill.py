@@ -19,7 +19,7 @@ from collections import Counter
 
 from core.generator import field_matrix as _fm
 
-__all__ = ["supplement", "backfill_module"]
+__all__ = ["supplement", "backfill_module", "gaps"]
 
 _ANOMALY_PREFIX = "【异常】"
 
@@ -44,6 +44,39 @@ def _case(title, module, menu, steps, expects, prio, note="", pre=""):
         "测试结果": "",
         "截图": "",
     }
+
+
+import re as _re
+
+_CTRL = _re.compile(r"[【\[]([^】\]\n]{1,20})[】\]]")
+_FIELD_VERBS = ("输入", "填写", "选择", "录入", "填")
+_SUBMIT_VERBS = ("提交", "保存", "新建", "创建", "发布", "导入")
+_ACTION_VERBS = _SUBMIT_VERBS + ("查询", "搜索", "筛选", "导出", "下载",
+                               "点击", "按")
+
+# (模块, 原因)：模块内找不到可用控件时，该条兜底不产出，登记为覆盖缺口。
+_GAPS: list[tuple[str, str]] = []
+
+
+def gaps() -> list[tuple[str, str]]:
+    """本次进程内因缺控件而未产出的兜底条（模块, 原因）。"""
+    return list(_GAPS)
+
+
+def _anchor(cases: list[dict], verbs: tuple[str, ...]) -> str:
+    """从本模块**已有用例正文**里取一个真实控件名（动词前缀限定用途）。
+
+    兜底用例的步骤不能凭空写「在文本输入框粘贴…」——那是任何页面都成立的废话。
+    已有用例的控件名来自需求原文/快照，取它来定位才是可执行的。
+    """
+    for c in cases or []:
+        txt = " ".join(str(c.get(k) or "") for k in ("测试步骤", "用例标题"))
+        for m in _CTRL.finditer(txt):
+            # 动词可能在控件名前面（点击【查询】）也可能在后面（【车牌号】输入）
+            head = txt[max(0, m.start() - 8):m.start()] + txt[m.end():m.end() + 8]
+            if any(v in head for v in verbs):
+                return m.group(1).strip()
+    return ""
 
 
 def _signals(text: str) -> dict:
@@ -73,8 +106,8 @@ def backfill_module(module: str, menu: str, cases: list[dict]) -> list[dict]:
     # —— 通用三件套（任何交互模块都成立）——
     out.append(_case(
         "【异常】接口调用超时或网络异常时给出错误提示", module, menu,
-        ["在页面发起一次操作（如查询/加载），使后端接口超时或网络中断（断开网络后操作）。",
-         "观察页面反馈。"],
+        [f"在「{module}」页通过【{_anchor(cases, _ACTION_VERBS) or _anchor(cases, _FIELD_VERBS) or module}】发起一次页面操作，使后端接口超时或网络中断（断开网络后操作）。",
+         "观察页面提示区域。"],
         ["页面出现错误/超时提示（具体文案以实测为准），未进入正常结果展示。",
          "未因超时导致页面崩溃或无响应；网络恢复后重试可正常完成。"],
         "P1",
