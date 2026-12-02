@@ -106,8 +106,8 @@ def boundary_cases(module: str, menu: str,
     成立的步骤，交付到执行人手里等于没写（2026-12-02 抽检实证）。
     """
     cs = list(cases or [])
-    field = _ab._anchor(cs, _ab._FIELD_VERBS)
-    submit = _ab._anchor(cs, _ab._ACTION_VERBS)
+    field = _ab._anchor(cs, _ab._FIELD_CTX)
+    submit = _ab._anchor(cs, _ab._ACTION_CTX)
     if not (field and submit):
         _ab._GAPS.append((module, "边界兜底未产出：本模块已有用例里没有可定位的"
                                  "字段/动作控件"))

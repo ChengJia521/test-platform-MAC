@@ -132,7 +132,7 @@ def statement(env: dict, project: str, body: str = "",
     key, val = pre.get("key_field"), pre.get("key_value")
     # 导航键属于某一类对象：项目配置 key_applies 声明它适用于哪些模块/正文关键词
     # （{key_applies: [词...]}）。不命中就先不写「已存在…」——2026-12-02 实测：
-    # 船舶查询模块的前置被写成「车牌号 = 云F03786D」，对象错配，执行人无从复现。
+    # 对象不同的模块沿用另一类对象的键字段，执行人按前置备不到数据、无从复现。
     applies = [str(t).strip() for t in (pre.get("key_applies") or [])
                if str(t).strip()]
     if applies and key:

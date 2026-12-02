@@ -19,5 +19,5 @@ def test_timeout_case_uses_module_control():
 
 def test_anchor_falls_back_to_field_control():
     cs = [_case("在【车牌号】输入云F03786D。")]
-    assert ab._anchor(cs, ab._ACTION_VERBS) == ""
-    assert ab._anchor(cs, ab._FIELD_VERBS) == "车牌号"
+    assert ab._anchor(cs, ab._ACTION_CTX) == ""
+    assert ab._anchor(cs, ab._FIELD_CTX) == "车牌号"

@@ -195,16 +195,29 @@ _PRE_EXIST = re.compile(
 _GENERIC_PRE = "本用例所需数据取环境中现有数据，执行前按页面实际可选项选择对象"
 
 
-def pre_scope_ok(case: dict) -> bool:
+def pre_scope_ok(case: dict, project: str = "") -> bool:
     """前置「环境中已存在 键 = 值 的记录」里的值，正文真用到了吗。
 
     只查控件名（上一节）查不出这类缺陷：前置句里一个【】都没有，但执行人按
-    前置准备的是一条对象错配的数据（2026-12-02 实测：船舶查询前置写着车牌号）。
+    前置准备的是一条对象错配的数据（2026-12-02 实测：不同对象的模块共用同一键字段）。
     """
     pre = str(case.get("前置条件") or "")
     m = _PRE_EXIST.search(pre)
     if not m:
         return True
+    # 项目声明了导航键的适用范围且本模块命中 → 对象类型是对的，保留具体值
+    # （写明环境里确有这条数据，比「取环境中现有数据」对执行人更有用）。
+    if project:
+        try:
+            from core.generator import pre_data
+            cfg = pre_data._cfg(project, "precondition.json") or {}
+            applies = [str(t) for t in (cfg.get("key_applies") or []) if str(t)]
+            hay = str(case.get("模块") or "") + str(case.get("页面菜单") or "")
+            if applies and m.group(1).strip() == str(cfg.get("key_field") or "") \
+                    and any(t in hay for t in applies):
+                return True
+        except Exception:                # noqa: BLE001  配置坏了按严格口径判
+            pass
     body = str(case.get("测试步骤") or "") + str(case.get("预期结果") or "")
     vals = [v.strip() for v in re.split(r"[、,，]", m.group(2) or "") if v.strip()]
     return (not vals) or any(v in body for v in vals)
@@ -225,7 +238,7 @@ def apply(cases: list[dict], requirement: str = "", project: str = "",
     stat = {"checked": 0, "rewritten": 0, "ghosts": {}}
     for case in cases or []:
         stat["checked"] += 1
-        if not pre_scope_ok(case):
+        if not pre_scope_ok(case, g.project):
             # 降级不删除：前置句换成不承诺具体数据的那句，用例仍可执行。
             stat["pre_downgraded"] = stat.get("pre_downgraded", 0) + 1
             case = dict(case)
