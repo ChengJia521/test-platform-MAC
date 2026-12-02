@@ -19,6 +19,8 @@ from __future__ import annotations
 import json
 
 from core.generator import design_methods as _dm
+import os
+
 from core.generator import req_structure
 
 # ---------------------------------------------------------------------------
@@ -178,7 +180,7 @@ def build_prompt(
     # ---- user：动态层
     parts = [f"## 主需求章节 {chapter_title}\n{chapter_text}"]
     # 有字段表/数值规则时补一段结构化要素（取不到就不加，绝不猜字段）
-    struct = req_structure.render(chapter_text)
+    struct = "" if os.environ.get("REQ_STRUCTURE_OFF") else req_structure.render(chapter_text)
     if struct:
         parts.append(struct)
     for num, title, text in related:

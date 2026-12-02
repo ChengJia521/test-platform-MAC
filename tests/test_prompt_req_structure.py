@@ -19,3 +19,9 @@ def test_prompt_carries_extracted_fields():
 def test_prompt_unchanged_when_no_structure():
     _sys, user = case_prompt.build_prompt("车辆查询", "用户在页面输入条件查询结果。", [], [], ["用例编号"], {})
     assert "结构化要素" not in user
+
+
+def test_switch_off_keeps_prompt_plain(monkeypatch):
+    monkeypatch.setenv("REQ_STRUCTURE_OFF", "1")
+    _sys, user = case_prompt.build_prompt("车辆查询", TABLE, [], [], ["用例编号"], {})
+    assert "结构化要素" not in user
