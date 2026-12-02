@@ -73,3 +73,16 @@ def test_dangling_lookalike_noun_not_flagged():
         c = _case(expect)
         assert "E5" not in check_case(c), (expect, check_case(c))
 
+
+
+def test_vague_word_inside_quotes_not_flagged():
+    # 「正常」是状态枚举值（页面真实取值），写在「」里不算模糊词
+    for expect in ["1、列表行「状态」标签显示「正常」",
+                   "1、页面提示「运行正常」，记录状态变为「已启用」"]:
+        c = _case(expect)
+        assert "E2" not in check_case(c), (expect, check_case(c))
+
+
+def test_vague_word_outside_quotes_still_flagged():
+    c = _case("1、页面正常显示列表")
+    assert "E2" in check_case(c), check_case(c)

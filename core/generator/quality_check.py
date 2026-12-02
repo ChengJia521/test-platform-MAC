@@ -26,6 +26,8 @@ from core.generator.case_validity import _DANGLE, _LAND, _lines, _strip_tail  # 
 # case_validity 统一口径）。「上传成功」带不到值时就是诚实的最低判据；真正
 # 的垃圾预期（整句没有任何可观测落点）由下面的落点检查兜住——同一把尺子，
 # 不允许两处判据各说各话。
+_QUOTED = re.compile(r"「[^」]*」|【[^】]*】")
+
 VAGUE_WORDS = (
     # 状态/展示类「正常」家族（覆盖词序颠倒：正常显示 / 显示正常）
     "正常显示", "显示正常", "界面正常", "功能正常", "页面正常", "表现正常",
@@ -77,7 +79,7 @@ def check_case(case: dict) -> dict[str, str]:
         issues["E1"] = "预期为空"
     else:
         ls = _lines(expected)
-        if any(w in expected for w in VAGUE_WORDS):
+        if any(w in _QUOTED.sub("", expected) for w in VAGUE_WORDS):
             issues["E2"] = "含模糊词"
         else:
             # 落点检查与 case_validity（V1-V10）同一把尺子：整条预期里
