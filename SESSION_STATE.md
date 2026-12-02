@@ -879,3 +879,14 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - **纠正**：商数改后缺边界模块是 **10 个**（不是先前说的 4 个）——audit 的 `_e()` 证据只列前 5 条，
   我按截断的证据报了 4。清单已落 `data/projects/商用大数据/cases/ui/【商用大数据】-UI测试用例-20261202-交付说明.md`。
 - 用户定调（m03752）：接受 E=1，不补假边界；真需要就人工补。
+
+## 2026-12-02 18:52 #1 控件自造硬闸落地
+
+- `scripts/repair_six_dims.py` 抽出 `write_delivery(path, wb, cases, loc, idx)`（`260b664`）。
+- `scripts/postprocess.py` 新增 `controls` 阶段（`306747d`）：读 `fact_audit.audit(...).bad_controls`，
+  把无出处的 `【控件】` 降级成「控件」+ 备注「需求未列，以实测为准」，**用例不删**；
+  `strip_bad_controls()` 纯函数 + `tests/test_control_gate.py`（3 例）。
+- 商数实测：`[controls] 降级控件 1 处（上传文件）`，A 维 1→2，总分 15→16（16/20 有条件交付）。
+  备份 `data/_backup/商用大数据-控件闸前-*.xlsx`。
+- 现状剩余：B=1（「正常」模板句 5 处）、E=1（缺边界 10 模块）、H=1（5 句无可观测实体）、
+  I=1（UI-004 写型用例没交代清理）——I 维本次才出现，原因未追。
