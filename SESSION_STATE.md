@@ -826,3 +826,24 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 - 两次修复尝试均失败并已回滚：①模型批量重写 103 条，闸门只放行 40（39%），其余输出仍带空话；②删 94 条兜底后边界用例归零、audit 掉到 17/20（J=0），再补 34 条字段级边界时写入路径不一致（文件只落 11 行、计数对不上）。
 - 现文件已还原为 1084 条 / V 码 0 / audit 20/20（备份 `data/_backup/冷链物流综合平台-质量返修前-20261202-162023.xlsx`）。
 - 下一步（待用户定口径）：按模块人工过筛，字段级重写（PRD 字段表驱动），每模块 1 条真边界 + 修填充行，逐模块验收。
+
+## 2026-12-02 18:20 补录层两类"贴着判据走"的缺陷：四步根治（已提交）
+
+**问题**（商数全量 149 条实测）：①前置整片写「数据起始状态：环境中已存在 车牌号 = 云F03786D 的记录」，船舶模块也套车牌号 → 对象错配、执行人备不到数据；②兜底用例步骤写死「清空页面必填项后执行提交操作。/观察页面反馈。」→ 任何页面都成立、无法定位控件。
+
+**根因**：`pre_data.statement()` 无条件套项目导航键；`quality_close.boundary_cases`/`anomaly_backfill._case` 的步骤是模板常量，不取本模块真实控件。
+
+**四步**（用户 m03468「全部按照你的建议来」，均经 subagent 独立复核后定稿）
+1. `8d8f692` `pre_data.statement()`：项目 `precondition.json` 的可选 `key_applies` 命中「模块+页面菜单」才写键值行，否则降级为「本用例所需数据取环境中现有数据，执行前按页面实际可选项选择对象」；跳过项记 `scope_skipped()`（内部统计，不进用例正文）。
+2. `a6e086c` `fact_guard.pre_scope_ok()`：前置里 `环境中已存在 X = Y 的记录` 的 Y 必须在本条步骤/预期出现，否则 `apply()` 降级（不删除、不改写待澄清）。`[approved]` 豁免理由：与 `fact_guard.py:16`「查不到就待澄清、不删除」同向。
+3. `712443d` `anomaly_backfill`：新增 `_FIELD_CTX/_ACTION_CTX` 正则 + `_anchor()` 从本模块已有用例取真实控件名，超时兜底第一步落到该控件；取不到记 `gaps()`。
+4. `3c6df4a` `quality_close.boundary_cases(module, menu, cases)`：字段/动作控件同法取，取不到就不产出并登记缺口；步骤改为「将【字段】清空后点击【提交】」。
+- 配套：`9810c7f` `core/registry_schema.py` 收录 `key_applies`（字符串数组校验）+ `tests/test_registry_schema.py`；`c050856` prompt 恢复「禁照抄需求整句」；`4fb4b4c` 三张动词元组表改语言正则（过 `test_no_new_hardcoded_vocab` 的 342 账）；`d125e64` `web/case_jobs.py` 归档三函数拆到 `web/case_job_archive.py`（486→400 行）。
+- 商数配置（不入库）：`data/projects/商用大数据/config/precondition.json` 加 `"key_applies": ["车辆","多车"]`。
+
+**验证**（本轮实跑）
+- 静态（`/tmp/verify_gate.py`）：商数 149 条/15 模块 → 可定位边界模块 15/15、前置对象错配 40（全为船舶类，会走降级）；冷链 1084 条/45 模块 → 0 错配，不受影响。
+- 实跑 `gen_cases.py --project 商用大数据 --chapters 3.1.2.1`（120.6s，产物 `…-UI测试用例-20261202-3.1.2.xlsx`，23 条）：前置含车牌号 **0**、旧写死模板 **0**、前置对象错配 **0**、兜底句 **1**；前置实际写成「本用例所需数据取环境中现有数据，执行前按页面实际可选项选择对象」。
+- `pytest tests -q`：**2680 passed, 1 failed, 2 skipped**；唯一失败 `test_ui_element_names.py::test_time_span_within_limit_asserts_both_values`（`('weak' == 'value')`）与 `git stash` 后一致，属存量问题，非本轮改动。
+
+**未做**：未重跑商数/冷链全量（无授权）；未真机执行；`audit8` 分数不作交付依据（本轮只认"能不能照做"）。
