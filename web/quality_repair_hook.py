@@ -47,7 +47,26 @@ def maybe(jid: str, out: dict, requirement: str, project: str = "") -> None:
         cases = read_cases(path)
         if not cases:
             return
-        res = repair(cases, requirement)
+        # 返修是逐批调模型的，冷链实测 135 条跑了十几分钟，期间任务日志
+        # 一动不动，看上去就是卡死（2026-12-02 因此被手动 kill，白跑一轮）。
+        # 起个看门狗，每分钟报一次「还在跑、跑到哪了」，进程结束自动失效。
+        import threading
+        import time as _time
+        _stop = threading.Event()
+        _t0 = _time.time()
+
+        def _beat() -> None:
+            while not _stop.wait(60):
+                _append_steps(jid, [f"[预期返修] 仍在进行：已 "
+                                    f"{(_time.time() - _t0) / 60:.0f} 分钟"
+                                    f"（{len(cases)} 条候选，逐批调模型）"])
+
+        _append_steps(jid, [f"[预期返修] 开始：{len(cases)} 条用例，逐批调模型改写"])
+        threading.Thread(target=_beat, daemon=True).start()
+        try:
+            res = repair(cases, requirement)
+        finally:
+            _stop.set()
         if not res.get("changed"):
             _append_steps(jid, [f"[预期返修] 跳过：{res.get('note') or '无需返修'}"])
             return
