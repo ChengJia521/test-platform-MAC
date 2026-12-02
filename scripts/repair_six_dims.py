@@ -103,6 +103,17 @@ def _requirement(project: str) -> str:
                                  with_deps=True)
 
 
+def write_delivery(path: str, wb, cases, loc, idx) -> None:
+    """把改过的用例写回原 sheet（编号只改内容不改顺序）。"""
+    for c in cases:
+        sheet, row = loc[id(c)]
+        ws, col = wb[sheet], idx[sheet]
+        for h in STANDARD_COLS:
+            if h in col:
+                ws.cell(row, col[h] + 1, c.get(h))
+    wb.save(path)
+
+
 def _is_case_sheet(ws) -> bool:
     h = [c.value for c in ws[1]]
     return ID_COL in h and all(c in h for c in STANDARD_COLS)
@@ -398,13 +409,7 @@ def main() -> int:
         bak = os.path.join("data/_backup", "%s-六维返修前-%s.xlsx"
                            % (a.project, time.strftime("%Y%m%d-%H%M%S")))
         shutil.copy2(a.xlsx, bak)
-        for c in cases:
-            sheet, row = loc[id(c)]
-            ws, col = wb[sheet], idx[sheet]
-            for h in STANDARD_COLS:
-                if h in col:
-                    ws.cell(row, col[h] + 1, c.get(h))
-        wb.save(a.xlsx)
+        write_delivery(a.xlsx, wb, cases, loc, idx)
         print(f" 已写回 {a.xlsx}\n 备份 {bak}")
     else:
         print(" DRY-RUN（未写回）")
