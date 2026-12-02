@@ -26,3 +26,11 @@ def test_control_not_in_that_case_is_ignored():
     cases = [_case("A", "1.点击【确定】")]
     assert strip_bad_controls(cases, [("A", "上传文件")]) == []
     assert cases[0]["测试步骤"] == "1.点击【确定】"
+
+
+def test_anchor_accepts_corner_brackets():
+    """交付稿里「」与【】都在用，只认【】会让一半模块取不到锚点。"""
+    from core.generator import anomaly_backfill as ab
+    cs = [{"测试步骤": "1、在「查询时段」输入框输入一个值。2、点击【查询】。", "用例标题": "x"}]
+    assert ab._anchor(cs, ab._FIELD_CTX) == "查询时段"
+    assert ab._anchor(cs, ab._ACTION_CTX) == "查询"
