@@ -476,3 +476,10 @@ def test_B_quoted_enum_value_is_not_vague():
     assert score == 2, ev
     score2, ev2 = audit8_judge._b([vague] * 10)
     assert score2 == 0, ev2
+
+
+def test_file_header_and_geo_words_count_as_observable():
+    """2026-12-02 实测：表头列/经纬度/详情页是眼睛能核的落点，不该被判残句。"""
+    assert not audit8_judge.degenerate("第 1 组文件字段规则的表头列依次为：车牌号、车牌颜色。")
+    assert not audit8_judge.degenerate("定位时间更新，地图图标同步移动到新经纬度。")
+    assert not audit8_judge.degenerate("联动进入该对象的详情页。")
