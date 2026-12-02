@@ -131,6 +131,7 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         from core.agents.case_agent.prompt import needs_dual_doc
         from core.generator.batch_split import scope_for_generation, split_units
 
+        _backup_partial_run(jid, project, kind)
         job = get(jid) or {}
         doc, ver = str(job.get("doc") or ""), str(job.get("ver") or "")
         diff = str(job.get("diff") or "")
@@ -234,6 +235,29 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
                 draft_file=out.get("file", ""))
     except Exception as e:  # noqa: BLE001
         _finish(jid, status="error", error=f"{type(e).__name__}: {e}")
+
+
+def _backup_partial_run(jid: str, project: str, kind: str) -> None:
+    """单章/子集重跑前，把同名的全日稿挪到 -备份-<ts>.xlsx。
+
+    自动名只有「项目-类型-日期」，子集重跑会整份覆盖当天的全量稿
+    （2026-12-02 实测：--units 4.7 覆盖了 1084 条的全量实验稿）。原文
+    已挪走就不再动，失败只记日志——备份是增益，不许拖垮生成。
+    """
+    job = get(jid) or {}
+    if not (job.get("keys") or job.get("units")):
+        return
+    from core import store
+    dest = os.path.join(store.sub_dir(project, f"cases/{kind}"),
+                        store.case_filename(project, store.today(), kind) + ".xlsx")
+    if not os.path.exists(dest):
+        return
+    ts = time.strftime("%Y%m%d-%H%M%S")
+    try:
+        os.replace(dest, dest.replace(".xlsx", f"-备份-{ts}.xlsx"))
+        _append_steps(jid, [f"[备份] 子集重跑前，已把同日稿挪到 -备份-{ts}.xlsx"])
+    except OSError as e:
+        _append_steps(jid, [f"[备份] 跳过：{e}"])
 
 
 def _run_batches(jid: str, chunks: list[dict], project: str, kind: str,
