@@ -14,6 +14,33 @@ from core.generator import trace_units
 _style = _dv.style
 
 
+def _flows_from_cases(cases: list[dict]) -> list[list]:
+    """PRD 没有流程表时，用落盘用例的步骤序列反推一条主流程（每模块一条）。
+
+    只搬运用例里已有的操作与预期，不补新断言；预期行不足时写「待确认」。
+    """
+    from core.ui.assertion_tokens import split_expect
+    from core.ui.automatable import split_steps
+    rows: list[list] = []
+    seen: set[str] = set()
+    for c in cases or []:
+        mod = str(c.get("模块") or "").strip()
+        if not mod or mod in seen:
+            continue
+        seen.add(mod)
+        steps = [x for x in split_steps(str(c.get("测试步骤") or "")) if x.strip()]
+        exps = [x.strip() for x in split_expect(str(c.get("预期结果") or "")) if x.strip()]
+        if not steps:
+            continue
+        tree = "\n".join(
+            f"{i}. {st.strip()} → {exps[i - 1] if i <= len(exps) else '（预期待确认）'}"
+            for i, st in enumerate(steps, 1))
+        rows.append([f"F-{len(rows) + 1:02d}", f"{mod}（由用例步骤反推）", mod, tree])
+        if len(rows) >= 40:
+            break
+    return rows
+
+
 # ---------------------------------------------------------------- ① 核心流程
 def sheet_flow(wb, meta: dict, cases: list[dict]) -> list[dict]:
     """Step 2：F-xx 直接取被认领用例的 V3.2 号，与评审表/模块 sheet 同号。
@@ -33,7 +60,9 @@ def sheet_flow(wb, meta: dict, cases: list[dict]) -> list[dict]:
             tree = (tree + "\n" if tree else "") + "（本流程未认领到同名检查点，需补用例）"
         rows.append([fid, f.get("title") or "", f.get("module") or "", tree])
     if not rows:
-        rows = [["—", "本项目 PRD 未抽到主流程表，未产出核心流程", "—", "—"]]
+        rows = _flows_from_cases(cases)
+    if not rows:
+        rows = [["—", "本项目 PRD 未抽到主流程表，本批用例也不足两条，未产出核心流程", "—", "—"]]
     ws = wb.create_sheet("核心流程")
     cols = ("流程编号", "名称", "所属模块", "步骤树（操作 → 预期）")
     for r, row in enumerate(rows, 2):
