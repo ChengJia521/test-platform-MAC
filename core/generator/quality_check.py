@@ -118,17 +118,20 @@ def check_batch(cases: list[dict]) -> dict:
     """Check a whole batch. Returns a summary for the save page."""
     flagged: list[dict] = []
     by_rule: dict[str, int] = {}
-    seen_t: dict[str, int] = {}   # T-xx 编号 -> 首次出现的行号
+    seen_t: dict[tuple, int] = {}   # (模块, T-xx) -> 首次出现的行号
     for i, case in enumerate(cases):
         issues = check_case(case)
         # prompt 要求 T-xx 全批不重复，模型不守约时这里兜底提示。
         m = T_TITLE.match(str(case.get("用例标题", "")))
         if m:
             no = str(case["用例标题"]).split()[0].split("：")[0].split(":")[0]
-            if no in seen_t:
-                issues.setdefault("T2", f"编号重复（与第{seen_t[no]+1}条）")
+            # T-xx 是模块内的待澄清编号（F 维也是按模块判重）：跨模块同号
+            # （各部门各自的 T-01）不该算重复，2026-12-02 全量稿因此误报 80 条。
+            key = (str(case.get("模块") or ""), no)
+            if key in seen_t:
+                issues.setdefault("T2", f"编号重复（与第{seen_t[key]+1}条）")
             else:
-                seen_t[no] = i
+                seen_t[key] = i
         if issues:
             flagged.append({"idx": i, "title": str(case.get("用例标题", f"#{i+1}")),
                             "issues": issues})

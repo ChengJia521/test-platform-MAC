@@ -86,3 +86,18 @@ def test_vague_word_inside_quotes_not_flagged():
 def test_vague_word_outside_quotes_still_flagged():
     c = _case("1、页面正常显示列表")
     assert "E2" in check_case(c), check_case(c)
+
+
+def test_T2_跨模块同号不算重复():
+    """T-xx 是模块内待澄清编号，与 F 维同口径；跨模块同号误报 80 条实测。"""
+    from core.generator.quality_check import check_batch
+
+    def c(title, mod):
+        return {"用例标题": title, "模块": mod, "测试步骤": "1、点击【查询】",
+                "预期结果": "1、列表显示 3 行",
+                "前置条件": "账号 admin；环境 https://x；路径 菜单"}
+
+    cases = [c("T-01：缺取值", "A"), c("T-01：缺取值", "B"), c("T-01：缺取值", "A")]
+    flagged = [x for x in check_batch(cases).get("flagged", [])
+               if "T2" in x.get("issues", {})]
+    assert len(flagged) == 1, flagged
