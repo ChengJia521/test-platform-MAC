@@ -97,19 +97,34 @@ def observable_backfill(cases: list[dict]) -> int:
     return fixed
 
 
-def boundary_cases(module: str, menu: str) -> list[dict]:
-    """两条通用边界用例（空值 / 超长），断言可观测、不编造文案与阈值。"""
+def boundary_cases(module: str, menu: str,
+                   cases: list[dict] | None = None) -> list[dict]:
+    """两条通用边界用例（空值 / 超长），断言可观测、不编造文案与阈值。
+
+    控件取自本模块**已有用例**（`_ab._anchor`）；取不到就一条都不产出，并在
+    `_ab.gaps()` 登记覆盖缺口——「在文本输入框粘贴超长内容」这种任何页面都
+    成立的步骤，交付到执行人手里等于没写（2026-12-02 抽检实证）。
+    """
+    cs = list(cases or [])
+    field = _ab._anchor(cs, _ab._FIELD_VERBS)
+    submit = _ab._anchor(cs, _ab._ACTION_VERBS)
+    if not (field and submit):
+        _ab._GAPS.append((module, "边界兜底未产出：本模块已有用例里没有可定位的"
+                                 "字段/动作控件"))
+        return []
+
     def mk(title, steps, expects):
         return _ab._case(title, module, menu, steps, expects, "P1",
                          note="通用边界兜底；具体校验文案与阈值以实测为准。")
 
     return [
         mk(_BOUNDARY_PREFIX + "必填项为空时提交被拦截",
-           ["清空页面必填项后执行提交操作。", "观察页面反馈。"],
+           [f"将【{field}】清空后点击【{submit}】。", "观察页面提示。"],
            ["页面出现必填校验提示，未产生新的提交结果。",
             "页面未崩溃，填写合法值后再次提交，页面提示提交成功。"]),
         mk(_BOUNDARY_PREFIX + "输入超长内容时长度被限制",
-           ["在文本输入框粘贴明显超出常规长度的内容。", "执行提交并观察反馈。"],
+           [f"在【{field}】输入超出常规长度的内容后点击【{submit}】。",
+            "观察页面提示。"],
            ["输入被截断或出现长度限制提示。",
             "页面未崩溃，未产生异常的提交结果。"]),
     ]
@@ -137,7 +152,7 @@ def close(cases: list[dict]) -> tuple[list[dict], dict]:
         added_anomaly.extend(_ab.backfill_module(module, menu, cs))
         # 边界：本模块无【边界】才补通用两条
         if not any(str(c.get("用例标题") or "").startswith(_BOUNDARY_PREFIX) for c in cs):
-            added_boundary.extend(boundary_cases(module, menu))
+            added_boundary.extend(boundary_cases(module, menu, cs))
 
     # 新生成的兜底用例做预期可观测化，避免"正常/成功"模糊结论触发 B 维度退化
     for c in added_anomaly + added_boundary:

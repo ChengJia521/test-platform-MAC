@@ -69,7 +69,9 @@ def test_existing_cleanup_word_not_duplicated():
 
 # ------------------------------------------------------------- boundary_cases
 def test_boundary_cases_shape_and_no_business_words():
-    got = qc.boundary_cases("某模块", "某菜单")
+    got = qc.boundary_cases(
+        "某模块", "某菜单",
+        [{"测试步骤": "1、在【输入框】输入 1 后点击【查询】。"}])
     assert len(got) == 2
     for c in got:
         assert c["用例标题"].startswith("【边界】")
@@ -82,9 +84,11 @@ def test_boundary_cases_shape_and_no_business_words():
 # ---------------------------------------------------------------------- close
 def test_close_backfills_boundary_anomaly_cleanup_and_keeps_input():
     cases = [
-        _mk("查询模块", "【正向】默认加载"),
+        _mk("查询模块", "【正向】默认加载",
+            steps=("1、在【输入框】输入 1 后点击【查询】。",),
+            expects=("1、显示查询结果列表。",)),
         _mk("写入模块", "【正向】新增记录",
-            steps=("1、点击提交。",), expects=("1、提示成功。",)),
+            steps=("1、在【名称】输入 A 后点击【提交】。",), expects=("1、提示成功。",)),
     ]
     snapshot = [dict(c) for c in cases]
     out, rep = qc.close(cases)
