@@ -18,7 +18,7 @@ import json
 import os
 import sys
 
-STAGES = ("repair", "gapfill", "refresh")
+STAGES = ("repair", "gapfill", "refresh", "note")
 
 
 def _state_path(path: str) -> str:
@@ -86,7 +86,42 @@ def _stage_refresh(path: str, project: str, req: str, model: str | None) -> str:
     return f"自检 {refresh(path, project, req)} 行"
 
 
-_HANDLERS = {"repair": _stage_repair, "gapfill": _stage_gapfill, "refresh": _stage_refresh}
+def boundary_gaps(cases: list[dict]) -> list[tuple[str, int]]:
+    """缺边界用例的模块（模块名, 条数）。
+
+    口径与 `audit8_dims._e` 一致：**≥3 条用例的模块**才计缺口，2 条的小模块
+    本就不可能三类俱全，逐个数会制造假缺口。
+    """
+    mods: dict[str, list[dict]] = {}
+    for c in cases:
+        mods.setdefault(str(c.get("模块") or ""), []).append(c)
+    return sorted(((m, len(cs)) for m, cs in mods.items()
+                   if m and len(cs) >= 3
+                   and not any("【边界】" in str(c.get("用例标题") or "") for c in cs)),
+                  key=lambda x: x[1])
+
+
+def _stage_note(path: str, project: str, req: str, model: str | None) -> str:
+    """交付说明：把「机器不编、需人补」的缺口写在稿子旁边，别让分数替它说话。"""
+    from scripts.repair_six_dims import read_delivery
+
+    cases = read_delivery(path)[1]
+    gaps = boundary_gaps(cases)
+    lines = [f"# 交付说明 · {os.path.basename(path)}", "",
+             "## 待补边界清单（机器不编，需人工补）", ""]
+    lines += [f"- `{m}`（{n} 条）——缺【边界】用例：先按页面真实控件定阈值/上限/空值组合"
+              for m, n in gaps] or ["- 无（每个模块都有边界用例）"]
+    lines += ["", "## 说明", "",
+              "- 边界/异常只落到本模块真实控件；取不到控件时**不产出**用例，因此 E 覆盖维可能为 1。",
+              "- 预期结果里的「状态/文案」取自需求原文或快照，需求未给的写「以实测为准」。", ""]
+    dest = os.path.splitext(path)[0] + "-交付说明.md"
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    return f"缺边界模块 {len(gaps)} 个 → {os.path.basename(dest)}"
+
+
+_HANDLERS = {"repair": _stage_repair, "gapfill": _stage_gapfill, "refresh": _stage_refresh,
+             "note": _stage_note}
 
 
 def run(path: str, project: str = "", requirement: str = "", model: str | None = None,
