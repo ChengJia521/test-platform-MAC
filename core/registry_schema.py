@@ -138,15 +138,24 @@ def validate_env_profile(data) -> list[str]:
 def validate_precondition(data) -> list[str]:
     """前置导航：{"key_field": 控件名, "key_value": 键值, "query_button": 按钮,
     "wait_ms": 正整数}。`plate` 是 key_value 的历史别名，只为存量项目保留。
+    `key_applies`（2026-12-02）：键值适用的模块关键词，不命中的模块不写这行
+    前置（避免"查船舶的页面标着车牌号"这类对象错配）。
     `data_pool`（2026-11-06）：数据池来源描述符，供 `pre_data` 做「前置数据与
     正文同源」核对；file/list_key/field 必填且为字符串，status 可选。"""
     if not isinstance(data, dict):
         return ["precondition 必须是对象"]
-    _ok_keys = ("key_field", "key_value", "plate", "query_button", "wait_ms", "data_pool")
+    _ok_keys = ("key_field", "key_value", "plate", "query_button", "wait_ms",
+                "data_pool", "key_applies")
     errs = ["%s 必须是字符串" % k for k in ("key_field", "key_value", "plate",
             "query_button") if k in data and not isinstance(data[k], str)]
     if "wait_ms" in data and not (_is_int(data["wait_ms"]) and data["wait_ms"] > 0):
         errs.append("wait_ms 必须是正整数")
+    ka = data.get("key_applies")
+    if isinstance(ka, list):
+        errs += ["key_applies[%d] 必须是非空字符串" % i for i, t in enumerate(ka)
+                 if not isinstance(t, str) or not t.strip()]
+    elif "key_applies" in data:
+        errs.append("key_applies 必须是字符串数组（导航键适用的模块关键词）")
     if "plate" in data and "key_value" not in data:
         errs.append("plate 是历史别名，请改用 key_value（同一个值，语义与领域无关）")
     dp = data.get("data_pool")
