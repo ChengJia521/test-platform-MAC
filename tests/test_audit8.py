@@ -443,3 +443,25 @@ def test_a_quote_bad_known_corpus_放行实测文案():
             "预期结果": "1、页面提示「保存成功」\n2、页面提示「查无此文的编造提示」"}
     bad = [q for _, q in a_quote_bad([case], "需求原文", "保存成功")]
     assert bad == ["查无此文的编造提示"]
+
+
+def test_visible_state_words_count_as_entity():
+    """界面状态词（冻结/移除/回显/下拉/仅显示/置顶/为 N）是能肉眼核的事实，
+    2026-12-02 全量审计里有 12 句这样的可判定句被误判成残句。"""
+    observable = [
+        "车牌号码列冻结。",
+        "解绑后该行从列表移除，仅移除绑定关系。",
+        "仓库主档信息自动回显。",
+        "车牌号下拉加载已绑定车辆候选。",
+        "列表仅显示符合条件的任务。",
+        "序号置顶。",
+        "下属用户数为 0。",
+    ]
+    for line in observable:
+        assert not audit8_judge.degenerate(line), f"误判为退化：{line}"
+
+
+def test_fragment_without_visible_object_still_flagged():
+    """补词只收状态形态：没有具体对象的残句仍要判退化，否则等于放松判据。"""
+    for line in ("页面加载部门树形列表", "弹窗显示", "库容回填 100"):
+        assert not audit8_judge._H_ENTITY.search(line), f"漏判残句：{line}"
