@@ -73,8 +73,22 @@ def _fmt_ids(ids: list[str]) -> str:
     return f"{ids[0]} ~ {ids[-1]}（{len(ids)} 条）"
 
 
+def cited_chapters(cases: list[dict]) -> set[str]:
+    """本批用例「需求依据/备注」里点到的章节号（3.1.1.1.1 这类）。
+
+    用于区分两种 0 条：本批根本没生成该单元 vs 生成了但模块名没对齐。
+    """
+    seen: set[str] = set()
+    for c in cases or []:
+        for text in (c.get("备注"), c.get("需求依据"), c.get("诉求依据")):
+            for num in re.findall(r"\d+(?:\.\d+){1,}", str(text or "")):
+                seen.add(num)
+    return seen
+
+
 def build_rows(units: list[dict], module_ids: dict[str, list[str]],
-               unit_texts: dict[str, str], case_texts: dict[str, str]) -> list[list]:
+               unit_texts: dict[str, str], case_texts: dict[str, str],
+               cited: set[str] | None = None) -> list[list]:
     """功能单元 + 落盘编号 → 追溯行（一个单元一行）。
 
     units: [{key, name}]（gen_plan.build 的 units）
@@ -117,7 +131,10 @@ def build_rows(units: list[dict], module_ids: dict[str, list[str]],
         ids = [i for m in mine for i in (module_ids.get(m) or [])]
         notes = [f"「{m}」{why[m]}" for m in mine if why.get(m) != _NAME_OK]
         if not mine:
-            notes = ["本单元没有产出用例（未被生成，或模块名完全对不上）"]
+            hit = sorted(k for k in (cited or set())
+                         if k == key or k.startswith(key + "."))
+            notes = ([f"本批用例引用了本单元章节 {hit[0]}，但模块名未对齐，需人工确认"]
+                     if hit else ["本批用例未引用本单元（本批未生成该单元）"])
         rows.append([key, str(u.get("name") or "") or key,
                      "、".join(mine) or "—", _fmt_ids(ids), len(ids),
                      "；".join(notes) or "按模块名同名对齐"])
@@ -152,7 +169,8 @@ def rows_for(project: str, cases: list[dict], module_ids: dict[str, list[str]]) 
             continue
         blob = " ".join(str(c.get(k) or "") for k in _TEXT_COLS)
         case_texts[mod] = (case_texts[mod] + "\n" + blob) if mod in case_texts else blob
-    return build_rows(units, module_ids, unit_texts, case_texts)
+    return build_rows(units, module_ids, unit_texts, case_texts,
+                      cited_chapters(cases or []))
 
 
 def demo() -> None:
