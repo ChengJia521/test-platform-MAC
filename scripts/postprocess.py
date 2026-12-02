@@ -18,7 +18,7 @@ import json
 import os
 import sys
 
-STAGES = ("repair", "gapfill", "refresh", "note")
+STAGES = ("repair", "controls", "gapfill", "refresh", "note")
 
 
 def _state_path(path: str) -> str:
@@ -67,6 +67,47 @@ def _stage_repair(path: str, project: str, req: str, model: str | None) -> str:
         q._write_xlsx(path, path, res["cases"])
     return (f"V3 {bf.get('V3', 0)}→{af.get('V3', 0)}｜V9 {bf.get('V9', 0)}→{af.get('V9', 0)}"
             f"｜改 {res.get('changed', 0)} 条")
+
+
+def strip_bad_controls(cases: list[dict], bad: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """需求与快照里都没有的【控件】不留方括号：降级成普通文字 + 备注标明以实测为准。
+
+    保留用例不删——控件名查无实据不代表场景不存在（页面上真有这个上传控件，
+    只是 PRD 没把它登记进字段表），删掉会丢覆盖。
+    """
+    by_title = {str(c.get("用例标题") or ""): c for c in cases}
+    fixed: list[tuple[str, str]] = []
+    for title, name in bad:
+        c = by_title.get(title)
+        if not c:
+            continue
+        step = str(c.get("测试步骤") or "")
+        if f"【{name}】" not in step:
+            continue
+        c["测试步骤"] = step.replace(f"【{name}】", f"「{name}」")
+        note = str(c.get("备注") or "").strip()
+        mark = f"控件「{name}」需求未列，以实测为准"
+        if mark not in note:
+            c["备注"] = f"{note}；{mark}" if note else mark
+        fixed.append((title, name))
+    return fixed
+
+
+def _stage_controls(path: str, project: str, req: str, model: str | None) -> str:
+    """控件自造硬闸：收尾前把查无实据的控件降级（检测在 fact_audit，此前只报不拦）。"""
+    from core.generator import fact_audit
+    from scripts.repair_six_dims import read_delivery, write_delivery
+
+    if not req.strip():
+        return "未核对：没有需求原文（查无实据会变成假阳，宁可不判）"
+    wb, cases, loc, idx = read_delivery(path)
+    bad = fact_audit.audit(cases, req, project).get("bad_controls") or []
+    fixed = strip_bad_controls(cases, bad)
+    if not fixed:
+        return "无自造控件"
+    write_delivery(path, wb, cases, loc, idx)
+    names = "、".join(sorted({n for _, n in fixed}))
+    return f"降级控件 {len(fixed)} 处（{names}）"
 
 
 def _stage_gapfill(path: str, project: str, req: str, model: str | None) -> str:
@@ -120,7 +161,7 @@ def _stage_note(path: str, project: str, req: str, model: str | None) -> str:
     return f"缺边界模块 {len(gaps)} 个 → {os.path.basename(dest)}"
 
 
-_HANDLERS = {"repair": _stage_repair, "gapfill": _stage_gapfill, "refresh": _stage_refresh,
+_HANDLERS = {"repair": _stage_repair, "controls": _stage_controls, "gapfill": _stage_gapfill, "refresh": _stage_refresh,
              "note": _stage_note}
 
 
