@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -111,6 +112,17 @@ def create(project: str, kind: str, requirement: str,
     而不是按普通流程另存新文件。
     """
     jid = _jid()
+    # 同一项目同一类型的全量生成不允许并行：两轮都会写同一个自动名
+    # （项目-类型-日期），后到的整份覆盖先到的，且两边都以为自己成功了
+    # （2026-12-02 实际踩到，只能靠归档兜底，兜不住用户在页面上看到的条数）。
+    if not keys and not (regen_ctx or None):
+        for other in _running_same(project, kind):
+            _new_job(jid, project=project, kind=kind, keys=[], unit_titles={},
+                     type="full", cases=[], quality=None)
+            _finish(jid, status="error",
+                    error=f"「{project}」已有一轮 {kind} 生成在进行中（{other}），"
+                          f"同时跑会互相覆盖交付文件，等它结束再点生成。")
+            return jid
     ctx = regen_ctx or None
     _new_job(jid, project=project, kind=kind, keys=list(keys or []),
              unit_titles=dict(unit_titles or {}),
@@ -199,6 +211,11 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
                                 f"model={model or 'unknown'} "
                                 f"count={out.get('count', 0)}"])
         _append_steps(jid, _p0_lines(out.get("cases") or [], project))
+        # 章节子集生成：文件名带上章节名，别和全量稿同名互相覆盖。
+        _scoped = _scoped_name(str(out.get("file") or ""), get(jid) or {})
+        if _scoped != str(out.get("file") or ""):
+            _append_steps(jid, [f"[文件] 子集产物已按章节命名：{os.path.basename(_scoped)}"])
+            out["file"] = _scoped
         # **0 条产出不算成功**（2026-11-03 实测）：主模型偶尔只回一段说明、
         # 一个工具都不调就收尾，草稿 0 条。此时报 status=done 会让用户拿到
         # 空文件却看到"生成成功"——比报错更难查。判成 error 并说清原因。
@@ -237,6 +254,74 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         _finish(jid, status="error", error=f"{type(e).__name__}: {e}")
 
 
+def _running_same(project: str, kind: str) -> list[str]:
+    from web.job_store import _JOBS
+    return [j for j, job in _JOBS.items()
+            if job.get("status") == "running"
+            and str(job.get("project") or "") == project
+            and str(job.get("kind") or "") == kind]
+
+
+def _scoped_name(path: str, job: dict) -> str:
+    """章节子集生成的文件名带上章节名，别和全量稿同名。
+
+    自动名只有「项目-类型-日期」，单章实验稿和全量稿长得一模一样，
+    用户根本分不出哪份是哪个（2026-12-02 覆盖事故的根因之一）。
+    """
+    if not path or not os.path.exists(path):
+        return path
+    keys = [str(k) for k in (job.get("keys") or []) if str(k).strip()]
+    if not keys:
+        return path
+    titles = {str(k): str(v) for k, v in (job.get("unit_titles") or {}).items()}
+    names: list[str] = []
+    for k in keys:
+        unit = ".".join(k.split(".")[:-1]) if "." in k else k
+        name = titles.get(unit) or titles.get(k) or unit
+        if name and name not in names:
+            names.append(name)
+    if not names:
+        return path
+    tag = "、".join(names[:2]) + (f"等{len(names)}章" if len(names) > 2 else "")
+    tag = re.sub(r'[\\/:*?"<>|]', "", tag)[:40]
+    base, ext = os.path.splitext(path)
+    dest = f"{base}-{tag}{ext}"
+    i = 2
+    while os.path.exists(dest):
+        dest = f"{base}-{tag}-{i}{ext}"
+        i += 1
+    try:
+        os.replace(path, dest)
+        for side in (".postprocess.json", ".sixdims.json"):
+            if os.path.exists(path + side):
+                os.replace(path + side, dest.replace(".xlsx", "") + side)
+        return dest
+    except OSError:
+        return path
+
+
+def _prune_archives(dest: str, keep_days: int = 7, floor: int = 5) -> None:
+    """归档无限增长：只删 7 天前、且同名前缀还剩至少 floor 份的那些。"""
+    base, ext = os.path.splitext(dest)
+    pat = re.compile(re.escape(base) + r"-备份-\d{8}-\d{6}" + re.escape(ext) + "$")
+    folder = os.path.dirname(dest) or "."
+    try:
+        olds = sorted((os.path.getmtime(os.path.join(folder, f)), f)
+                      for f in os.listdir(folder) if pat.match(f))
+    except OSError:
+        return
+    cutoff = time.time() - keep_days * 86400
+    for mtime, f in olds:
+        if len(olds) <= floor:
+            break
+        if mtime < cutoff:
+            try:
+                os.remove(os.path.join(folder, f))
+                olds.pop(0)
+            except OSError:
+                pass
+
+
 def _backup_same_day_draft(jid: str, project: str, kind: str) -> None:
     """单章/子集重跑前，把同名的全日稿挪到 -备份-<ts>.xlsx。
 
@@ -250,11 +335,18 @@ def _backup_same_day_draft(jid: str, project: str, kind: str) -> None:
     if not os.path.exists(dest):
         return
     ts = time.strftime("%Y%m%d-%H%M%S")
+    archived = dest.replace(".xlsx", f"-备份-{ts}.xlsx")
     try:
-        os.replace(dest, dest.replace(".xlsx", f"-备份-{ts}.xlsx"))
+        os.replace(dest, archived)
+        # 记账文件跟着稿走：只剩主稿、记账描述的是另一份内容时，
+        # 比没有记账更容易骗人（2026-12-02 覆盖事故后留下了假账）。
+        for side in (".postprocess.json", ".sixdims.json"):
+            if os.path.exists(dest + side):
+                os.replace(dest + side, archived.replace(".xlsx", "") + side)
         _append_steps(jid, [f"[备份] 重跑前，已把同日稿挪到 -备份-{ts}.xlsx"])
     except OSError as e:
         _append_steps(jid, [f"[备份] 跳过：{e}"])
+    _prune_archives(dest)
 
 
 def _run_batches(jid: str, chunks: list[dict], project: str, kind: str,
