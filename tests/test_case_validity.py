@@ -193,3 +193,31 @@ def test_selfcheck_rows_validity_all_pass():
     good = _case()
     rows = dict(sheets.selfcheck_rows({"M": [good]}, [good]))
     assert "四问全部通过" in rows["成立性核对（V1-V10）"]
+
+
+def test_v11_只有访问URL的用例不成立():
+    """UI-510/534 形态：1 步、只有「访问 URL」、1 条预期，V1/V2 全放行。"""
+    c = _case(**{
+        "测试步骤": "1、访问「https://zsl-dev.example.com/operationmanagement/coldchain/goodsCategory」",
+        "预期结果": "1、页面显示「商品分类」列表页",
+    })
+    assert "V11" in judge(c)
+
+
+def test_v11_URL写在前置不算违规():
+    """把入口 URL 挪进前置、步骤里真点，是合法形态。"""
+    c = _case(**{
+        "前置条件": "1. 账号：运营（权限）\n2. 数据：已配置 1 个分类\n"
+                    "3. 环境：测试环境 Chrome\n4. 入口：https://zsl-dev.example.com/x",
+        "测试步骤": "1、点击【新增】\n2、输入名称「冷链分类A」",
+        "预期结果": "1、弹出「新增分类」弹窗\n2、输入框显示「冷链分类A」",
+    })
+    assert "V11" not in judge(c)
+
+
+def test_v11_URL步骤后再操作不算违规():
+    c = _case(**{
+        "测试步骤": "1、访问「https://zsl-dev.example.com/x」\n2、点击【查询】",
+        "预期结果": "1、进入「商品分类」页\n2、列表显示 1 条记录",
+    })
+    assert "V11" not in judge(c)

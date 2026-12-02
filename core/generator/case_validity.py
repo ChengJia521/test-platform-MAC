@@ -101,6 +101,27 @@ def _lines(text: str) -> list[str]:
     return out
 
 
+_URL = re.compile(r"https?://|www\.")
+_OP_VERB = re.compile(r"点击|输入|选择|上传|下载|提交|勾选|填|切换|查看|修改|删除|"
+                      r"导出|导入|查询|保存|设置|拖|滚动|刷新|双击|发起|清空|全选")
+
+
+def _url_only_case(steps: list[str]) -> bool:
+    """整条用例的每一步都只是「访问某个 URL」：没有界面操作，执行人无动作可做。
+
+    判据故意收得很窄（要求**每一步**都含 URL 且无操作动词），只为零误报：
+    把 URL 写进前置、步骤里点按的用例不受影响；带登录/查询等动作的也不受影响。
+    """
+    if not steps:
+        return False
+    for s in steps:
+        if not _URL.search(s):
+            return False
+        if _OP_VERB.search(_URL.sub("", s)):
+            return False
+    return True
+
+
 def _key(case: dict) -> tuple[str]:
     """重复覆盖键 = 规范化后的完整标题（去掉【分类】前缀与空白）。
 
@@ -124,6 +145,7 @@ RULES = {
     "V8": "与另一条用例重复覆盖",
     "V9": "预期直接照抄需求原文",
     "V10": "预期含悬空断言（变更动词后缺目标态/宾语，无法判 PASS/FAIL）",
+    "V11": "整条用例只有访问 URL，没有可执行操作（不是可执行场景）",
 }
 
 
@@ -132,6 +154,8 @@ def judge(case: dict, requirement: str = "") -> list[str]:
     bad: list[str] = []
     steps = _lines(case.get("测试步骤"))
     expects = _lines(case.get("预期结果"))
+    if _url_only_case(steps):
+        bad.append("V11")
     if len(steps) != len(expects):
         bad.append("V1")
     for s in steps:
