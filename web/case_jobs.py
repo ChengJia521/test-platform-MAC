@@ -303,7 +303,8 @@ def _scoped_name(path: str, job: dict) -> str:
 def _prune_archives(dest: str, keep_days: int = 7, floor: int = 5) -> None:
     """归档无限增长：只删 7 天前、且同名前缀还剩至少 floor 份的那些。"""
     base, ext = os.path.splitext(dest)
-    pat = re.compile(re.escape(base) + r"-备份-\d{8}-\d{6}" + re.escape(ext) + "$")
+    pat = re.compile(re.escape(os.path.basename(base)) + r"-备份-\d{8}-\d{6}"
+                     + re.escape(ext) + "$")
     folder = os.path.dirname(dest) or "."
     try:
         olds = sorted((os.path.getmtime(os.path.join(folder, f)), f)
