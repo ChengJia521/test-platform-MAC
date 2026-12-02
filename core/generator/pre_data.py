@@ -30,7 +30,16 @@ from __future__ import annotations
 import json
 import os
 
-__all__ = ["pool_values", "pick_used", "data_statement"]
+__all__ = ["pool_values", "pick_used", "data_statement", "scope_skipped"]
+
+# 因对象作用域不匹配而未写「环境中已存在…」的记录：(项目, 模块, 键字段)。
+# 生成侧据此把降级情况统计进自检页，而不是把「待确认」塞进用例正文。
+_SCOPE_SKIPPED: list[tuple[str, str, str]] = []
+
+
+def scope_skipped() -> list[tuple[str, str, str]]:
+    """本次进程内被作用域规则降级的前置记录（只读快照）。"""
+    return list(_SCOPE_SKIPPED)
 
 
 def _cfg(project: str, name: str) -> dict:
@@ -121,6 +130,16 @@ def statement(env: dict, project: str, body: str = "",
             return f"环境中已有「{k}」数据（{v}）" if v else f"环境中已有「{k}」数据"
     pre = _cfg(project, "precondition.json")
     key, val = pre.get("key_field"), pre.get("key_value")
+    # 导航键属于某一类对象：项目配置 key_applies 声明它适用于哪些模块/正文关键词
+    # （{key_applies: [词...]}）。不命中就先不写「已存在…」——2026-12-02 实测：
+    # 船舶查询模块的前置被写成「车牌号 = 云F03786D」，对象错配，执行人无从复现。
+    applies = [str(t).strip() for t in (pre.get("key_applies") or [])
+               if str(t).strip()]
+    if applies and key:
+        hay = str(module or body or "")
+        if not any(t in hay for t in applies):
+            _SCOPE_SKIPPED.append((project, str(module or ""), key))
+            return "本用例所需数据取环境中现有数据，执行前按页面实际可选项选择对象"
     used = pick_used(project, body)
     if key and used:
         # 正文用的值必须与前置准备的数据同一条（99 条前置写 A 车、正文查 B 车
