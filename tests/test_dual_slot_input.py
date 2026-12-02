@@ -216,7 +216,8 @@ def test_run_keeps_all_selected_chapters(tmp_root, monkeypatch):
 
     monkeypatch.setattr(app.case_jobs, "create", fake_create)
     html = app.view_cases_run(
-        _F({"project": "多选", "kind": "ui"}, lists={"chapter": picked}))
+        _F({"project": "多选", "kind": "ui", "scope_mode": "pick"},
+           lists={"chapter": picked}))
     assert captured["keys"] == picked                    # 勾选原样带到 job
     assert f"已选 <b>{len(picked)}</b> 个章节" in html     # 页面如实显示条数
     for k in picked:
@@ -243,7 +244,7 @@ def test_run_chapter_mode_default_unchanged(tmp_root, monkeypatch):
     captured = {}
     monkeypatch.setattr(app.case_jobs, "create",
         lambda p, k, req, keys=None, **kw: captured.update(req=req) or "jTEST")
-    app.view_cases_run(_F({"project": "默认", "kind": "ui"},
+    app.view_cases_run(_F({"project": "默认", "kind": "ui", "scope_mode": "pick"},
                           lists={"chapter": ["1.1"]}))
     assert captured["req"] == app._build_requirement(["1.1"], A, "")
     assert app.BASELINE_LABEL not in captured["req"]
@@ -256,7 +257,8 @@ def test_run_chapter_mode_manual_background(tmp_root, monkeypatch):
     monkeypatch.setattr(app.case_jobs, "create",
         lambda p, k, req, keys=None, **kw: captured.update(
             req=req, keys=list(keys or [])) or "jTEST")
-    app.view_cases_run(_F({"project": "跨章", "kind": "ui", "background": "1.3"},
+    app.view_cases_run(_F({"project": "跨章", "kind": "ui", "background": "1.3",
+                           "scope_mode": "pick"},
                           lists={"chapter": ["1.1"]}))
     r = captured["req"]
     assert captured["keys"] == ["1.1"]                    # 只有重点章节进 keys
@@ -276,10 +278,25 @@ def test_run_chapter_mode_with_deps_brings_referenced(tmp_root, monkeypatch):
     captured = {}
     monkeypatch.setattr(app.case_jobs, "create",
         lambda p, k, req, keys=None, **kw: captured.update(req=req) or "jTEST")
-    app.view_cases_run(_F({"project": "依赖", "kind": "ui", "with_deps": "1"},
+    app.view_cases_run(_F({"project": "依赖", "kind": "ui", "with_deps": "1",
+                           "scope_mode": "pick"},
                           lists={"chapter": ["2.1"]}))
     r = captured["req"]
     assert app.BASELINE_LABEL in r
     base = r[r.index(app.BASELINE_LABEL):r.index(app.CHANGE_LABEL)]
     assert "【2.2" in base and "字段说明正文" in base    # 被引章节作背景
     assert "【2.1" in r[r.index(app.CHANGE_LABEL):]      # 勾选章节是重点
+
+
+def test_run_scope_all_generates_every_chapter(tmp_root, monkeypatch):
+    """生成范围选「全量」：keys 传空（产物名不带章节后缀），需求含所有章节。"""
+    _put_baseline(A, "全量")
+    captured = {}
+    monkeypatch.setattr(app.case_jobs, "create",
+        lambda p, k, req, keys=None, **kw: captured.update(keys=list(keys or []), req=req) or "jTEST")
+    html = app.view_cases_run(_F({"project": "全量", "kind": "ui",
+                                  "scope_mode": "all"}, lists={"chapter": []}))
+    assert captured["keys"] == []
+    assert "<b>全量</b>" in html
+    for k in A:
+        assert f"【{k} " in captured["req"]

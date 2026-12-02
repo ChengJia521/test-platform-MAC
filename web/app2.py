@@ -400,6 +400,12 @@ def view_cases(params):
         doc_block += f"""
 <div class="sec-title">完整需求 · {esc(a_name or '已解析章节')}
 <span class="hint">（{len(a_ch)} 章，{purpose}）</span></div>
+<div class="bar"><b>生成范围</b>：
+<label><input type="radio" name="scope_mode" value="all" checked
+onchange="scopeMode(this.value)"> 全量（本项目所有章节）</label>
+<label><input type="radio" name="scope_mode" value="pick"
+onchange="scopeMode(this.value)"> 单章 / 只跑勾选的章节</label>
+<span class="hint" id="scopeHint">全量：一次跑完所有章节，耗时长；单章：先跑勾的几章看效果</span></div>
 <div class="bar">
 <button class="btn sm gray" type="button" onclick="selAll(true)">全选</button>
 <button class="btn sm gray" type="button" onclick="selAll(false)">全不选</button>
@@ -540,6 +546,17 @@ a.step:hover{{text-decoration:none;border-color:#00f0ff}}
 .file-row.pending{{opacity:.7}}
 </style>
 <script>
+function scopeMode(v){{
+  var all = v === 'all';
+  document.querySelectorAll('.chks [name=chapter]').forEach(function(c){{
+    c.disabled = all; if(all) c.checked = false;
+  }});
+  var h = document.getElementById('scopeHint');
+  if(h) h.textContent = all
+    ? '全量：一次跑完所有章节，耗时长（几十条到上千条）'
+    : '单章：只跑勾选的章节，产物文件名会带章节名，不会覆盖全量稿';
+  upd();
+}}
 function selAll(on){{
   document.querySelectorAll('.chks [name=chapter]').forEach(function(c){{c.checked=on}});
   upd();
@@ -549,7 +566,10 @@ function upd(){{
   var el=document.getElementById('selInfo');
   if(el) el.textContent='已选 '+n+' 个章节';
 }}
-document.addEventListener('DOMContentLoaded',upd);
+document.addEventListener('DOMContentLoaded',function(){{
+  var r=document.querySelector('[name=scope_mode]:checked');
+  if(r) scopeMode(r.value);
+}});
 document.querySelectorAll('.chks [name=chapter]').forEach(function(c){{
   c.addEventListener('change',upd);
 }});
@@ -746,9 +766,18 @@ def view_cases_run(form):
 
     picked = form.getlist("chapter") or form.getlist("bchapter") or []
     keys = [k for k in picked if k in a_ch]
-    if not keys and a_ch:
-        keys = list(a_ch)[:1]        # 一个都没勾时默认第一章，与旧行为一致
-    if (b_text or "").strip():
+    # 生成范围：全量 = 所有章节，产物名不带章节后缀；单章 = 只跑勾选的章节。
+    # 默认全量（原先"一个没勾就只跑第一章"曾让人以为跑的是全量）。
+    full_scope = ((form.getfirst("scope_mode") or "all").strip() == "all"
+                  and bool(a_ch) and not (b_text or "").strip())
+    if full_scope:
+        keys = []
+    elif not keys and a_ch:
+        keys = list(a_ch)[:1]        # 选了"单章"却一个没勾：默认第一章
+    if full_scope:
+        requirement = _compose(list(a_ch), a_ch, extra, "", background=[],
+                               with_deps=False)
+    elif (b_text or "").strip():
         # A+B：章节作背景、变更作重点，沿用历史拼法，不改重点角色
         requirement = _build_requirement(keys, a_ch, extra, b_text)
     else:
@@ -768,7 +797,8 @@ def view_cases_run(form):
                            diff=diff)
     titles = "、".join(f"{k} {a_ch.get(k, {}).get('title', '')}" for k in keys)
 
-    scope = (f"已选 <b>{len(keys)}</b> 个章节：{esc(titles)}" if keys
+    scope = ("<b>全量</b>：本项目全部 %d 个章节" % len(a_ch) if full_scope
+             else f"已选 <b>{len(keys)}</b> 个章节：{esc(titles)}" if keys
              else "只按<b>本次变更内容</b>生成（未选章节）")
     if diff:
         scope += " · 已识别代码变更，按变更面定向加压"
