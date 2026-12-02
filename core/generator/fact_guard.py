@@ -190,6 +190,26 @@ def to_pending(case: dict, ghosts: list[str]) -> dict:
     return out
 
 
+_PRE_EXIST = re.compile(
+    r"环境中(?:已存在|已有)\s*([^=＝，。\n]{1,12})\s*[=＝]\s*([^，。\n]{1,60}?)\s*的记录")
+_GENERIC_PRE = "本用例所需数据取环境中现有数据，执行前按页面实际可选项选择对象"
+
+
+def pre_scope_ok(case: dict) -> bool:
+    """前置「环境中已存在 键 = 值 的记录」里的值，正文真用到了吗。
+
+    只查控件名（上一节）查不出这类缺陷：前置句里一个【】都没有，但执行人按
+    前置准备的是一条对象错配的数据（2026-12-02 实测：船舶查询前置写着车牌号）。
+    """
+    pre = str(case.get("前置条件") or "")
+    m = _PRE_EXIST.search(pre)
+    if not m:
+        return True
+    body = str(case.get("测试步骤") or "") + str(case.get("预期结果") or "")
+    vals = [v.strip() for v in re.split(r"[、,，]", m.group(2) or "") if v.strip()]
+    return (not vals) or any(v in body for v in vals)
+
+
 def apply(cases: list[dict], requirement: str = "", project: str = "",
           guard: FactGuard | None = None,
           allowed: list[str] | None = None) -> tuple[list[dict], dict]:
@@ -205,6 +225,12 @@ def apply(cases: list[dict], requirement: str = "", project: str = "",
     stat = {"checked": 0, "rewritten": 0, "ghosts": {}}
     for case in cases or []:
         stat["checked"] += 1
+        if not pre_scope_ok(case):
+            # 降级不删除：前置句换成不承诺具体数据的那句，用例仍可执行。
+            stat["pre_downgraded"] = stat.get("pre_downgraded", 0) + 1
+            case = dict(case)
+            case["前置条件"] = _PRE_EXIST.sub(_GENERIC_PRE,
+                                              str(case.get("前置条件") or ""))
         ghosts = g.check(case)
         if not ghosts:
             out.append(case)
@@ -216,4 +242,5 @@ def apply(cases: list[dict], requirement: str = "", project: str = "",
     return out, stat
 
 
-__all__ = ["FactGuard", "action_refs", "apply", "to_pending"]
+__all__ = ["FactGuard", "action_refs", "apply", "pre_scope_ok",
+           "to_pending"]
