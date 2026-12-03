@@ -1,4 +1,8 @@
-"""文件体量闸：`core/` 与 `web/` 下每个 .py 都 ≤400 行（单文件上限的机械保证）。
+"""文件体量闸：`core/`、`web/` 与 `scripts/`（不含 archive/）每个 .py 都 ≤400 行
+（单文件上限的机械保证）。
+
+2026-12-03 扫描根加入 `scripts/`：盲区里藏着 `repair_six_dims.py`（425 行），
+拉进来才看得见。`scripts/archive/` 是一次性交付的归档区，不再当活代码约束。
 
 为什么要有它：约定「单文件上限」此前只写在文档里，靠自觉。结果 `selectors.py`
 悄悄长到 449 行、`recon_collect.py` 480 行、`script_steps.py` 365 行——都是改了几次
@@ -24,6 +28,7 @@ LIMIT = 400
 # 每次改动都要改测试，反而没人愿意动它。
 DEBT = {
     "web/app2.py": 3800,                 # 各页面 view 全在一个文件，拆的顺序见 SESSION_STATE
+    "scripts/repair_six_dims.py": 420,   # 六维返修一次性脚本：五段串行返修 + CLI，拆了会断开调用方路径
 }
 
 
@@ -34,10 +39,12 @@ def _lines(p: str) -> int:
 
 def _py_files() -> list[str]:
     out: list[str] = []
-    for pkg in ("core", "web"):
-        for dirpath, _dirs, files in os.walk(os.path.join(ROOT, pkg)):
+    for pkg in ("core", "web", "scripts"):
+        for dirpath, dirs, files in os.walk(os.path.join(ROOT, pkg)):
             if "__pycache__" in dirpath:
                 continue
+            if pkg == "scripts" and "archive" in dirs:
+                dirs.remove("archive")
             for fn in files:
                 if fn.endswith(".py"):
                     out.append(os.path.join(dirpath, fn))
