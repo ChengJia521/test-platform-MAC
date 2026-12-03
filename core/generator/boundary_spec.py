@@ -248,12 +248,18 @@ def plan(module: str, menu: str, cases: list[dict],
     cases = list(cases or [])
     act = _action(cases)
     fields = _rs.parse(chapter_text or "").get("fields") or []
+    src = "字段表"
+    if not fields:
+        # 表头认不出（各项目字段表列名不统一）时退到正文：只认带必填标记、
+        # 枚举取值或格式/长度约束的句子，宁缺不滥造。
+        fields = _rs.scan_fields(chapter_text or "")
+        src = "正文约束"
     has_limit = bool(_LIMIT.search(chapter_text or ""))
     if not fields and not has_limit:
         return [], [f"{module}：本章既无字段表也无数量上限规则，未生成边界"]
     if not act:
         return [], [f"{module}：模块内取不到动作控件，未生成边界"]
-    note = ("边界条件取自 PRD 字段表；只校验提示元素存在，不校验提示文案；"
+    note = (f"边界条件取自 PRD {src}；只校验提示元素存在，不校验提示文案；"
             "本条不产生业务数据，执行后清除已填内容并还原。")
     out, gaps, seen = [], [], set()
     for f in fields:

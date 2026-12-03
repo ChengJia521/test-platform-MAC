@@ -225,6 +225,9 @@ def main(argv=None) -> int:
     base = list(cases)  # 原有行：write_delivery 只认这些 id
     chapters = chapter_scope.load_chapters(a.project)
     mods = list(dict.fromkeys(str(c.get("模块") or "") for c in cases))
+    by_mod: dict[str, list[dict]] = {}
+    for c in cases:
+        by_mod.setdefault(str(c.get("模块") or ""), []).append(c)
     cases_text = {}
     for m, mine in by_mod.items():
         cases_text[m] = " ".join(
