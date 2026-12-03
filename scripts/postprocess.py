@@ -18,7 +18,7 @@ import json
 import os
 import sys
 
-STAGES = ("repair", "controls", "gapfill", "refresh", "note")
+STAGES = ("repair", "controls", "wording", "gapfill", "refresh", "note")
 
 
 def _state_path(path: str) -> str:
@@ -110,6 +110,48 @@ def _stage_controls(path: str, project: str, req: str, model: str | None) -> str
     return f"降级控件 {len(fixed)} 处（{names}）"
 
 
+def strip_bad_wordings(cases: list[dict], bad: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """需求里查无实据的页面提示文案去掉引号 + 备注标明以实测为准。
+
+    保留用例不删：场景可能真实存在，只是文案没写进 PRD。去掉引号是为了不让
+    执行人把编造的文案当「必须逐字匹配」的验收条件。
+    """
+    by_title = {str(c.get("用例标题") or ""): c for c in cases}
+    fixed: list[tuple[str, str]] = []
+    for title, word in bad:
+        c = by_title.get(title)
+        if not c:
+            continue
+        quoted = f"「{word}」"
+        hit = [k for k in ("测试步骤", "预期结果") if quoted in str(c.get(k) or "")]
+        if not hit:
+            continue
+        for k in hit:
+            c[k] = str(c[k]).replace(quoted, word)
+        note = str(c.get("备注") or "").strip()
+        mark = f"提示文案「{word}」需求未列，以实测为准"
+        if mark not in note:
+            c["备注"] = f"{note}；{mark}" if note else mark
+        fixed.append((title, word))
+    return fixed
+
+
+def _stage_wording(path: str, project: str, req: str, model: str | None) -> str:
+    """文案自造硬闸：需求原文没有的提示文案不许用引号锁死。"""
+    from core.generator import fact_audit
+    from scripts.repair_six_dims import read_delivery, write_delivery
+
+    if not req.strip():
+        return "未核对：没有需求原文（宁可不判）"
+    wb, cases, loc, idx = read_delivery(path)
+    bad = fact_audit.bad_wordings(cases, req)
+    fixed = strip_bad_wordings(cases, bad)
+    if not fixed:
+        return "无自造文案"
+    write_delivery(path, wb, cases, loc, idx)
+    return f"去引号 {len(fixed)} 处（" + "、".join(sorted({w for _, w in fixed})[:4]) + "）"
+
+
 def _stage_gapfill(path: str, project: str, req: str, model: str | None) -> str:
     from scripts.case_gap_fill import append_xlsx, fill, read_cases
 
@@ -161,7 +203,8 @@ def _stage_note(path: str, project: str, req: str, model: str | None) -> str:
     return f"缺边界模块 {len(gaps)} 个 → {os.path.basename(dest)}"
 
 
-_HANDLERS = {"repair": _stage_repair, "controls": _stage_controls, "gapfill": _stage_gapfill, "refresh": _stage_refresh,
+_HANDLERS = {"repair": _stage_repair, "controls": _stage_controls, "wording": _stage_wording,
+             "gapfill": _stage_gapfill, "refresh": _stage_refresh,
              "note": _stage_note}
 
 
