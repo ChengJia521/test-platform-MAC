@@ -8,7 +8,7 @@
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
 > 最近更新：2026-12-03（前置章注入两轮 A/B 证伪、整体回滚 `b7edfb4`，见文末「前置章」段）；2026-11-25（prompt 内容不改——两轮真机 A/B 证伪；长度口径统一到 §0.5 token 闸，基线红灯销项，见文末新「第一句话」）；2026-11-24（跨角色全链路目标完成 ✅；**主用例质量闭环目标也已完成 ✅**：两份交付 xlsx 原地修复写回，用并集基线（章节库全文∪补充需求文件）审计，冷链/商数均 18/20 zeros=[]、非豁免维度 B/C/D/F/G/I 全 2/2、无 0 分项。差的 2 分经独立复审 m03923 逐条举证属产品文案/业务口径/范围约束/业务本质——冷链 A 的 231400 是平台侧 bug 已修 `20462a4`，其余非平台能确定性修，维持 18/20 不刷分；audit8 verdict=conditional 因门槛≥19 是自造指标。详见下方「主用例质量闭环」段；**system prompt 质量优化已交付 ✅**，见下方专段；2026-11-23 补记：商数模块补全已成功（新交付 26sheet/312条/全链路20，commit `1ffaabd` 修 gen_plan 深度不齐）；冷链「13模块0用例」「44条需补用例」经三层实测均为命名映射假象无需补；生成侧质量优化（V3空壳句71条/V9照抄53条）列为新会话任务，见 §四十。）
 
-## ✅ 2026-12-03 编号分配收敛 + 追加用例原子重拍派生页（commit 5ffd2d0）
+## ✅ 2026-12-03 编号分配收敛 + 追加用例原子重拍派生页（commit 5ffd2d0 / a406d07 / 94912cb）
 
 - **编号唯一实现**：`core/agents/case_agent/case_ids.py::next_case_ids(wb, prefix, n, also)`。
   放同包新模块而非 spec_io.py（后者 396/400 行）。四处调用点统一：`boundary_fill._append_rows`、
@@ -21,12 +21,14 @@
   ——保留用例 sheet（表头前 5 列判据，别用「首格是编号」，会把评审表误判成用例表）、删掉全部
   派生页再按 (cases, meta) 重写；待澄清清单原样回灌，T-xx 不重编；缺页则不保存。
   `boundary_fill` / `case_gap_fill` 末尾自动调，`postprocess` 透传 project。
-- **实测**（商数 12 章副本）：31 sheet 不变；用例评审表 312→337（补齐 25 条补录用例）；
-  连跑两次页签+行数完全一致（幂等）；重号 0。结构映射/需求追溯表 11→5 行——粒度跟随当前
-  `gen_plan` units，比生成期粗，属已知取舍。
-- **闸**：`tests/test_case_ids.py` 含 `next_case_ids` 四条边界、`append_xlsx` 邻接号段最小复现、
-  全仓交付稿重号 ratchet（存量 154 组 / 33 份，只许减，修一份下调一次）。
-- 全量 pytest：2742 passed / 1 failed（`test_ui_element_names.py::test_time_span_within_limit_asserts_both_values`，
+  冷链 1220 行评审表、商数 337 行；连跑两次幂等。
+- **存量清零**：8 份历史稿 154 组重号已 `check_case_ids.py --fix` 逐份回写（备份
+  `-重编编号前-*`）；20 份带结构映射的稿子已重拍派生页（备份 `-重拍派生页前-20261203-*`）。
+  全仓 33 份交付稿 **0 重号**，测试从 ratchet 154 收紧到 0。
+- **闸**：`tests/test_case_ids.py` 8 条——`next_case_ids` 四条边界、`append_xlsx` 邻接号段最小
+  复现、全仓 0 重号、结构映射/追溯覆盖（两份当前交付件 0 漏；3 份 20261202 历史稿 39 条
+  生成期单元粒度缺口按 ratchet 锁）、`boundary_fill` 直跑可 import core。
+- 全量 pytest：2744 passed / 1 failed（`test_ui_element_names.py::test_time_span_within_limit_asserts_both_values`，
   上一轮同一测试已红，属 core/generator 断言机，与本轮无关）。
 
 ## ✅ 2026-12-03 交付稿跨 sheet 重号：根因定位、闸已落、两份历史稿已回写
