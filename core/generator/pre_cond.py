@@ -63,6 +63,14 @@ def _cfg(project: str, name: str) -> dict:
 
 
 def _account(env: dict) -> str:
+    """账号与角色一句话。
+
+    字段口径（2026-12-03 修）：accounts 里 `role` 是角色、`user` 是登录名，两者语义不同。
+    - 只有 role：原样用（商数 `role=user_001` 这类把登录名填在 role 里的项目靠这条）
+    - 只有 user：用 user（冷链只写 user 也能读出账号，否则 D 维账号项恒缺）
+    - 两者都有：`user（role）`，登录名在前、角色在括注——执行人先要能登进去
+    - note 不提供角色（冷链的 note 是权限情况描述），只在名字后括注补充说明
+    """
     accts = env.get("accounts") or []
     if isinstance(accts, dict):
         accts = [accts]
@@ -71,9 +79,21 @@ def _account(env: dict) -> str:
         if not isinstance(a, dict):
             continue
         role = str(a.get("role") or "").strip()
+        user = str(a.get("user") or a.get("username") or "").strip()
         note = str(a.get("note") or "").strip()
-        if role:
-            parts.append(role + (f"（{note}）" if note else ""))
+        if user and role:
+            name = f"{user}（{role}）"
+        else:
+            name = user or role
+        if not name:
+            continue
+        # 名字里已带括注时 note 用逗号接，避免「admin（平台运营）（实测可见…）」双括号
+        if not note:
+            parts.append(name)
+        elif "（" in name:
+            parts.append(f"{name}，{note}")
+        else:
+            parts.append(f"{name}（{note}）")
     return "；".join(parts)
 
 
