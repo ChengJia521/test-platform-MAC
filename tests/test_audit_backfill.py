@@ -135,3 +135,24 @@ def test_placeholder_gets_replaced_not_duplicated(monkeypatch, pre, expect):
     text = out[0]["前置条件"]
     assert expect in text and "未登记" not in text
     assert text.count("账号与角色") == 1
+
+
+def test_apply_false_only_reports_and_keeps_cases(monkeypatch):
+    """主链路契约：apply=False 时只出统计，cases 原对象原样返回（不改内存、不改盘）。"""
+    _fixtures(monkeypatch)
+    cases = [_case("缺账号", _rows(account=False)), _case("写型", _rows(), step="1. 新增一条用户。")]
+    snap = [dict(c) for c in cases]
+    out, stat = ab.backfill(cases, project="假项目", apply=False)
+    assert out is cases                       # 同一个 list 对象，不是拷贝
+    assert cases == snap                      # 逐条相等
+    assert stat["D"]["filled"] > 0 and stat["changed"] > 0   # 统计照算
+
+
+def test_main_chain_does_not_write_back():
+    """守卫：主链路与 boundary_fill 都不许再调 persist（否则又是两把尺子写同一列）。"""
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[1]
+    for rel in ("web/case_jobs.py", "scripts/boundary_fill.py"):
+        src = (root / rel).read_text(encoding="utf-8")
+        assert "audit_backfill.persist" not in src, rel
+        assert "apply=False" in src, rel

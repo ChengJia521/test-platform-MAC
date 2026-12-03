@@ -1,5 +1,18 @@
 # -*- coding: utf-8 -*-
-"""audit8 扣分项确定性回灌（R4，2026-12-03）：按审计 D/I 口径把缺的文本要素补进用例。
+"""audit8 D/I 缺口的**旁路兜底检测**（R4，2026-12-03 定位下调后）：只报告，不改盘。
+
+## 定位（2026-12-03 真跑后下调，别再把这里当提分机制）
+
+- **正常生成链路已由 `pre_cond.enrich` 覆盖，本模块在正常链路上基本不产出。**
+  `core/agents/case_agent/spec_io.py` 落盘时调 `pre_cond.enrich(cases)`，D 维四要素
+  在回灌之前就已补全；实测（商数 3 章 53 条）回灌「D 补 153」是在未增强的内存副本
+  上重复计算，落盘文件 D 已是 2/2，净收益 0。`quality_close.fix_cleanup` 同理覆盖 I。
+- 它真正的价值在**旁路**：`scripts/boundary_fill`、`scripts/case_gap_fill`、以及未来
+  任何绕过 `spec_io.write_workbook` 直接写 xlsx 的脚本。那些路径不过 pre_cond，若真
+  产出缺 D/I 的条目，日志里要留痕让人介入——所以 `web/case_jobs` 与 `boundary_fill`
+  一律传 `apply=False`，只取统计，不写文件、不改内存。
+- 两套逻辑写同一列（persist vs pre_cond）是"两把尺子并行"的隐患，已在本轮撤掉主链路
+  与 boundary_fill 的写盘调用。`persist()` 保留给确实需要复算的离线场景。
 
 ## 为什么需要这一层
 
@@ -153,8 +166,12 @@ def _cleanup_note(case: dict) -> str:
 
 
 def backfill(cases: list[dict], project: str = "",
-             requirement: str = "") -> tuple[list[dict], dict]:
-    """按 audit8 的 D/I 判据确定性补全缺失要素，返回 (新 cases, 统计)。
+             requirement: str = "", apply: bool = True) -> tuple[list[dict], dict]:
+    """按 audit8 的 D/I 判据算缺失要素，返回 (cases, 统计)。
+
+    apply=True（默认）：返回补全后的新列表（不改入参 dict）。
+    apply=False：**原样返回传入的 cases 对象**，只算统计——主链路与 boundary_fill
+    都用这个模式做"只检测不改盘"，避免内存与文件不一致、也避免与 pre_cond 抢同一列。
 
     不改 audit8 判据、不调模型；补不出内容就不补（宁缺不编）。幂等：已经补全的
     用例再跑一次不会有任何变化（判据与补齐用的是同一把尺子）。
@@ -193,7 +210,7 @@ def backfill(cases: list[dict], project: str = "",
         if new != case:
             stat["changed"] += 1
         out.append(new)
-    return out, stat
+    return (out if apply else cases), stat
 
 
 def summary(stat: dict) -> str:
@@ -216,6 +233,11 @@ def _index(cases: list[dict]) -> dict:
 
 def persist(path: str, cases: list[dict]) -> int:
     """把补全后的「前置条件/备注」就地写回交付稿，返回被写的行数。
+
+    ⚠️ **默认不应在生成主链路调用**（web/case_jobs._work / scripts/boundary_fill 都不调）。
+    原因：落盘时 `pre_cond.enrich` 已经写过前置列，这里再写一遍就是同一列两套逻辑
+    并行——输出撞巧相近，但重编号/去重自愈等只存在于 pre_cond 一侧，谁赢谁丢。
+    只在离线复算（把别的脚本产出的稿子拿来补一遍）时才用。
 
     只动这两列：版式、编号、其它列一字不改（原地写回的先例：scripts/repair_six_dims
     的 write_delivery 会连「模块」列一起写，单 sheet 交付稿上会把模块名刷成 sheet 名，
