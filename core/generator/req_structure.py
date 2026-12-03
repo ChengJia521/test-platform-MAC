@@ -126,3 +126,56 @@ def render(text: str, limit: int = 1400) -> str:
         parts.extend(f"- {r}" for r in st["rules"])
     out = "\n".join(parts)
     return out if len(out) <= limit else out[:limit].rsplit("\n", 1)[0] + "\n…（截断）"
+
+
+# ---- 无字段表时的正文降级：从叙述句里抽字段规格 ----
+_DECL = re.compile(
+    r"(?<![\w\u4e00-\u9fa5])([\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z0-9]{1,11})"
+    r"\s*[（(](必填|必选|可选|选填)[）)]")
+_KV = re.compile(
+    r"^\s*[-*\d.、]*\s*([\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z0-9]{1,11})"
+    r"\s*[：:]\s*([^\n。；]{2,60})$")
+_ENUM = re.compile(r"^[^\s/、,，]{1,10}(?:[/、,，][^\s/、,，]{1,10}){1,5}$")
+_CONSTRAINT = re.compile(r"位|字符|长度|格式|数字|字母|上限|范围|≤|>=|之间")
+
+
+def scan_fields(text: str) -> list[dict]:
+    """从正文抽字段规格，供没有字段表（表头认不出）的章节降级使用。
+
+    只认三种强信号：`名称(必填)`、`名称：值1/值2`、`名称：含格式或长度约束的说明`。
+    同一名称在本章出现 >= 2 次才收——「取值」「示例」这类引导词只出现一次，
+    按出现次数过滤比维护停用词表稳（词表会随项目漂移，且共享层不许写业务词）。
+    """
+    seen: dict[str, dict] = {}
+    counts: dict[str, int] = {}
+
+    def slot(name: str) -> dict:
+        return seen.setdefault(name, {"name": name, "control": "", "required": "",
+                                      "value": "", "check": "", "default": "", "desc": ""})
+
+    for ln in (text or "").splitlines():
+        s = ln.strip()
+        if not s or _cells(ln):
+            continue
+        for m in _DECL.finditer(s):
+            name = m.group(1)
+            counts[name] = counts.get(name, 0) + 1
+            f = slot(name)
+            f["required"] = "是"
+            if m.group(2) in ("必选", "可选", "选填"):
+                f["control"] = "下拉"
+        m = _KV.match(s)
+        if not m:
+            continue
+        name, val = m.group(1), m.group(2).strip()
+        counts[name] = counts.get(name, 0) + 1
+        f = slot(name)
+        # 先判约束再判枚举：「5位/6位」这种是长度格式，不是可选值
+        if _CONSTRAINT.search(val):
+            f["check"] = f["check"] or val
+        elif _ENUM.match(val):
+            f["control"] = f["control"] or "下拉"
+            f["value"] = val
+    out = [f for name, f in seen.items()
+           if counts.get(name, 0) >= 2 and (f["required"] or f["value"] or f["check"])]
+    return out[:20]
