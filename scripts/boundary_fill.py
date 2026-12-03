@@ -1,0 +1,117 @@
+# -*- coding: utf-8 -*-
+"""按 PRD 字段表给交付稿补边界用例（原地写回，先备份）。
+
+用法：
+  python -m scripts.boundary_fill <xlsx> --project 项目名 [--dry]
+
+只做三件事：模块→章节映射、调 `core.generator.boundary_spec.plan`、幂等追加。
+已有同名用例跳过；产不出的原因（缺口）打印出来，不写进稿子。
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import sys
+import time
+from pathlib import Path
+
+from core.generator import boundary_spec as bs
+from core.generator import chapter_scope
+from scripts.repair_six_dims import read_delivery, write_delivery
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[\s\-/—、（）()【】「」]", "", str(s or ""))
+
+
+def map_chapters(modules: list[str], chapters: dict) -> dict[str, str]:
+    """模块名 → 章节 key；按归一化后的标题互相包含匹配，一对一优先。"""
+    out: dict[str, str] = {}
+    for m in modules:
+        k = _norm(m)
+        if not k:
+            continue
+        best = None
+        for key, ch in chapters.items():
+            t = _norm(ch.get("title"))
+            if not t:
+                continue
+            if t == k:
+                best = key
+                break
+            if best is None and (k in t or t in k) and min(len(k), len(t)) >= 6:
+                best = key
+        if best:
+            out[m] = best
+    return out
+
+
+def _append_rows(wb, loc, idx, first, new_cases) -> None:
+    """新用例没有行号，直接写在 sheet 末尾；编号按现有最大号续编。"""
+    from core.agents.case_agent.spec_def import ID_COL, STANDARD_COLS as COLS
+
+    sheet = loc[id(first)][0]
+    ws, col = wb[sheet], idx[sheet]
+    nums = [int(str(ws.cell(r, col[ID_COL] + 1).value or "0").split("-")[-1])
+            for r in range(2, ws.max_row + 1)
+            if str(ws.cell(r, col[ID_COL] + 1).value or "").startswith("UI-")]
+    nxt = max(nums or [0])
+    for c in new_cases:
+        nxt += 1
+        c[ID_COL] = f"UI-{nxt:03d}"
+        row = ws.max_row + 1
+        for h in COLS:
+            if h in col:
+                ws.cell(row, col[h] + 1, c.get(h))
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("xlsx")
+    ap.add_argument("--project", required=True)
+    ap.add_argument("--dry", action="store_true")
+    a = ap.parse_args(argv)
+
+    wb, cases, loc, idx = read_delivery(a.xlsx)
+    base = list(cases)  # 原有行：write_delivery 只认这些 id
+    chapters = chapter_scope.load_chapters(a.project)
+    mods = list(dict.fromkeys(str(c.get("模块") or "") for c in cases))
+    mapping = map_chapters(mods, chapters)
+
+    added, gaps = 0, []
+    for mod, key in mapping.items():
+        mine = [c for c in cases if str(c.get("模块") or "") == mod]
+        menu = next((str(c.get("页面菜单") or "") for c in mine if c.get("页面菜单")), mod)
+        new, g = bs.plan(mod, menu, mine, str(chapters[key].get("text") or ""))
+        gaps.extend(g)
+        have = {str(c.get("用例标题") or "") for c in cases}
+        for c in new:
+            if c["用例标题"] in have:
+                continue
+            cases.append(c)
+            have.add(c["用例标题"])
+            added += 1
+    unmapped = [m for m in mods if m not in mapping]
+    for m in unmapped:
+        gaps.append(f"{m}：未找到对应章节，未生成边界")
+
+    print(f"模块 {len(mods)}｜映射到章节 {len(mapping)}｜未映射 {len(unmapped)}｜新增 {added} 条")
+    for g in gaps:
+        print("  缺口:", g)
+    if a.dry or not added:
+        return 0
+
+    bak = Path(a.xlsx).with_name(
+        Path(a.xlsx).stem + f"-补边界前-{time.strftime('%Y%m%d-%H%M%S')}" + Path(a.xlsx).suffix)
+    shutil.copy2(a.xlsx, bak)
+    write_delivery(a.xlsx, wb, base, loc, idx)
+    _append_rows(wb, loc, idx, base[0], [c for c in cases if c not in base])
+    wb.save(a.xlsx)
+    print("备份:", bak)
+    print("写回:", a.xlsx)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
