@@ -20,6 +20,27 @@ def _mark_unclear(case: dict, note: str) -> bool:
     return True
 
 
+_ADVISORY_RE = re.compile(
+    r"[；;]?\s*(?:" + re.escape(_UNCLEAR) + r")?[^；;]*"
+    r"(?:未在需求入口声明|未在需求「触发方式（入口）」里声明)[^；;]*")
+
+
+def strip_advisories(cases: list[dict]) -> int:
+    """删掉旧的入口告警（守卫自己写的句式），其余备注一个字不动（2026-12-03）。
+
+    守卫改成认真机顶级菜单后，存量交付稿里那批「未在需求入口声明」的告警已经
+    不成立了（商数稿 86 条，占 25%）；不删的话回写之后仍留着过期的平台自检话。
+    """
+    n = 0
+    for c in cases:
+        old = str(c.get("备注") or "")
+        new = _ADVISORY_RE.sub("", old).strip().strip("；; ")
+        if new != old:
+            c["备注"] = new
+            n += 1
+    return n
+
+
 def _unclear_pending(cases: list[dict], requirement: str,
                      project: str = "") -> tuple[list[dict], list[tuple[dict, str]]]:
     """预期不可判定 / 名字查无实据 → 逐条标进备注 + 按类登记追问（2026-12-01）。

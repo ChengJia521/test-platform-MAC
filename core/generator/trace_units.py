@@ -98,7 +98,7 @@ def build_rows(units: list[dict], module_ids: dict[str, list[str]],
     case_texts: {模块名: 该模块全部用例正文拼串（标题+步骤+预期）}
     unit_titles: {单元 key: [该单元覆盖章节的标题/菜单名]}——模块名与章节标题同名时
         直接归属，不靠相似度。章节标题是需求自己写的功能名，比词袋余弦稳：
-        2026-12-03 实测商数 21 个模块里 14 个只靠相似度永远归不进 4 个粗单元。
+        2026-12-03 实测某稿 21 个模块里 14 个只靠相似度永远归不进 4 个粗单元。
     """
     units = list(units or [])
     mods = list(module_ids or {})
@@ -112,7 +112,7 @@ def build_rows(units: list[dict], module_ids: dict[str, list[str]],
         k = by_name.get(_norm(m))
         if k:
             owner[m], why[m] = k, _NAME_OK
-    # 章节标题对齐：模块名就是需求里那节的功能名（长名还会带上「-轨迹信息导出」这类
+    # 章节标题对齐：模块名就是需求里那节的功能名（还可能带「-某信息导出」这类
     # 子功能后缀，所以用包含关系），不必等词袋相似度。
     titles = {k: v for k, v in (unit_titles or {}).items() if v}
     if titles:
