@@ -28,7 +28,8 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s\-/—、（）()【】「」]", "", str(s or ""))
 
 
-def resolve_texts(modules: list[str], chapters: dict) -> dict[str, str]:
+def resolve_texts(modules: list[str], chapters: dict,
+                  cases_text: dict[str, str] | None = None) -> dict[str, str]:
     """模块名 → 章节正文。优先级：path 末段（最可靠）→ 标题 → 正文指认。
 
     已解析章节自带 `path`（如「4. 功能需求详述 > FR-UCA-001 基础信息」），末段
@@ -41,14 +42,18 @@ def resolve_texts(modules: list[str], chapters: dict) -> dict[str, str]:
         if tail:
             groups.setdefault(tail, []).append(key)
     for m in modules:
-        k = _norm(m)
+        # 模块名可能自带分组层级（「车辆查询 > 实时位置」），逐段参与比对
+        names = [_norm(x) for x in re.split(r"[>＞]", m)]
         for tail, keys in groups.items():
             t = _norm(tail)
-            if t and (t == k or (min(len(t), len(k)) >= 4 and (k in t or t in k))):
+            if not t:
+                continue
+            if any(n and (t == n or (min(len(t), len(n)) >= 4 and (n in t or t in n)))
+                   for n in names):
                 out[m] = "\n".join(str(chapters[x].get("text") or "") for x in keys)
                 break
     rest = [m for m in modules if m not in out]
-    return _resolve_by_then_text(rest, out, chapters)
+    return _resolve_by_then_text(rest, out, chapters, cases_text or {})
 
 
 def _leaf(path: str) -> str:
@@ -57,7 +62,48 @@ def _leaf(path: str) -> str:
     return _MOD_NO.sub("", tail).strip()
 
 
-def _resolve_by_then_text(modules: list[str], out: dict, chapters: dict) -> dict:
+def _resolve_by_field_evidence(modules, out, chapters, parents, used, cases_text) -> None:
+    """路径/标题都没有模块名时，用**字段名证据**认领章节组。
+
+    模块的用例正文里如果反复出现某章节组字段表里的字段名，那组就是它的。
+    不需要人工映射表，也不需要模型猜：命中数达不到阈值就当缺口，不硬配。
+    """
+    from core.generator import req_structure as _rs
+
+    group_fields: list[tuple[str, list[str], str]] = []
+    for par, keys in parents.items():
+        body = "\n".join(str(chapters[x].get("text") or "") for x in keys)
+        try:
+            fields = _rs.parse(body).get("fields") or []
+        except Exception:
+            fields = []
+        names = [str(f.get("name") or "").strip() for f in fields]
+        names = [n for n in names if len(n) >= 2]
+        if names:
+            group_fields.append((par, names, body))
+    if not group_fields:
+        return
+    for m in modules:
+        text = cases_text.get(m) or ""
+        if not text:
+            continue
+        ranked = []
+        for par, names, body in group_fields:
+            if par in used:
+                continue
+            ranked.append((sum(text.count(n) for n in names), par, body))
+        ranked.sort(key=lambda x: x[0], reverse=True)
+        if not ranked or ranked[0][0] < 1:
+            continue
+        # 只命中一处字段名也算证据，但必须唯一领先，并列就当缺口不硬配
+        if len(ranked) > 1 and ranked[0][0] == ranked[1][0]:
+            continue
+        used.add(ranked[0][1])
+        out[m] = ranked[0][2]
+
+
+def _resolve_by_then_text(modules: list[str], out: dict, chapters: dict,
+                          cases_text: dict[str, str]) -> dict:
     """剩下的模块才用标题匹配、再兜底正文指认。
 
     ① 章节标题就是模块名（有的项目一章一模块）→ 标题归一化后相等/互相包含；
@@ -68,7 +114,11 @@ def _resolve_by_then_text(modules: list[str], out: dict, chapters: dict) -> dict
     parents: dict[str, list[str]] = {}
     for key, ch in chapters.items():
         parents.setdefault(str(key).rsplit(".", 1)[0], []).append(key)
+    if cases_text:
+        _resolve_by_field_evidence(modules, out, chapters, parents, used, cases_text)
     for m in modules:
+        if m in out:
+            continue
         k = _norm(m)
         if not k:
             continue
@@ -138,7 +188,12 @@ def main(argv=None) -> int:
     base = list(cases)  # 原有行：write_delivery 只认这些 id
     chapters = chapter_scope.load_chapters(a.project)
     mods = list(dict.fromkeys(str(c.get("模块") or "") for c in cases))
-    mapping = resolve_texts(mods, chapters)
+    cases_text = {}
+    for m, mine in by_mod.items():
+        cases_text[m] = " ".join(
+            f"{c.get('用例标题') or ''} {c.get('测试步骤') or ''} {c.get('预期结果') or ''}"
+            for c in mine)
+    mapping = resolve_texts(mods, chapters, cases_text)
 
     added, gaps = 0, []
     for mod, key in mapping.items():
