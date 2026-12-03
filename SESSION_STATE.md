@@ -26,6 +26,33 @@
 - 2026-12-02 18:52 #1 控件自造硬闸落地
 - 2026-12-02 19:20 商数稿 B/H/I 全清（19/20 可交付）
 
+## ✅ 2026-12-03 R4 降级：回灌只检测不改盘（本段为最新结论，压过下面 R4 段）
+
+**结论：回灌在正常生成链路上的提分收益为 0，已降级为旁路检测。** 三条证据：① 离线实验——
+`spec_io.write_workbook` 里的 `pre_cond.enrich` 作用于 `repair.dedup_titles` 的副本，**不回写
+调用方 list**，所以 `_work` 里回灌看到的 `out["cases"]` 还是模型原文，而落盘文件四要素齐全；
+② A/B 对照——把 `backfill` 打成空实现重跑单章，D 缺项仍 `{账号0,数据0,环境0,入口0}`，audit
+D 早就是 2/2；③ 真跑三次（商数 3 章 53 条 / 单章 26 条 / 冷链 4.5 章 24 条）：D 补 153、76、71
+条全部落在**内存副本**上，交付文件分数与自检页一致（19/20），前后无差。
+
+**改动**：`backfill()` 增 `apply: bool = True`；`web/case_jobs._work` 与
+`scripts/boundary_fill` 一律 `apply=False`——`cases` 原样返回、文件不写，日志改
+`[审计回灌·检测] {summary}`。`persist()` 保留但 docstring 标注"默认不应在生成主链路调用"，
+理由是没有谁愿意两套逻辑写同一列（pre_cond 有重编号/去重自愈，persist 没有，谁赢谁丢）。
+`_resnap_selfcheck` 保留：它服务的是 `_maybe_repair_quality` 改预期列后的重拍，与回灌无关。
+
+**顺带修的真 bug**：`pre_cond._account` 只读 `accounts[].role`，冷链只写 `user` 会读空。
+现口径：只有 role 用 role、只有 user 用 user、两者都有写 `user（role）`、note 用逗号接
+（避免 `admin（平台运营）（实测可见…）` 双括号）。`tests/test_pre_cond_account.py` 四形态 + 冷链真配置。
+
+**实测数字**：全量 `pytest tests` → 2754 passed / 1 failed（`test_ui_element_names`，HEAD 既有）/ 2 skipped；
+新增 `tests/test_pre_cond_account.py` 5 条、`test_audit_backfill` 补 2 条守卫（apply=False 不改内存、
+主链路不许再调 persist）；两份交付稿 `check_case_ids` 仍 0 重号。
+
+**遗留**：① 回灌现在只产出日志，若旁路真出缺口需人看日志介入（无自动改盘，这是刻意的）；
+② `data/eval/verify_r4/` 的本轮验证产物未清（`data/` gitignore，可随时删）；
+③ AGENTS.md §0.2 新增第 3 条（禁用前缀 glob 动 `data/projects/`，源自两次事故）。
+
 ## ✅ 2026-12-03 R4：audit8 D/I 确定性回灌 + 交付稿判定改目录约定 + 结构映射棘轮定性
 
 - **① 回灌**：新增 `core/generator/audit_backfill.py`（245 行，纯函数
