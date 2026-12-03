@@ -39,3 +39,19 @@ def test_one_unit_takes_split_modules():
 def test_no_knowledge_base_returns_empty():
     assert tu.rows_for("", [{}], {"M": ["UI-001"]}) == []
     assert tu.rows_for("不存在的项目", [{}], {"M": ["UI-001"]}) == []
+
+
+def test_chapter_title_aligns_module_under_coarse_unit():
+    """章节功能名与模块名同名 → 直接归单元，不等词袋相似度（2026-12-03 商数 63 条孤儿）。"""
+    units = [{"key": "3.1", "name": "条件查询"}, {"key": "3.2", "name": "组件功能需求"}]
+    mods = {"单一船舶实时位置轨迹可视化": ["UI-206"], "地图组件（前端）": ["UI-080"]}
+    texts = {"3.1": "查询条件与结果展示", "3.2": "地图组件渲染与接口"}
+    cases = {"单一船舶实时位置轨迹可视化": "完全不相干的一句话",
+             "地图组件（前端）": "也完全不相干"}
+    titles = {"3.1": ["车辆实时位置查询", "单一船舶实时位置轨迹可视化"],
+              "3.2": ["地图组件（前端）"]}
+    rows = {r[0]: r for r in tu.build_rows(units, mods, texts, cases,
+                                           unit_titles=titles)}
+    assert "单一船舶实时位置轨迹可视化" in rows["3.1"][2], rows["3.1"]
+    assert "地图组件（前端）" in rows["3.2"][2], rows["3.2"]
+    assert not [r for r in rows.values() if r[1] == "（无对应功能单元）"]

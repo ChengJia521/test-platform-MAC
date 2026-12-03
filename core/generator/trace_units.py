@@ -88,13 +88,17 @@ def cited_chapters(cases: list[dict]) -> set[str]:
 
 def build_rows(units: list[dict], module_ids: dict[str, list[str]],
                unit_texts: dict[str, str], case_texts: dict[str, str],
-               cited: set[str] | None = None) -> list[list]:
+               cited: set[str] | None = None,
+               unit_titles: dict[str, list[str]] | None = None) -> list[list]:
     """功能单元 + 落盘编号 → 追溯行（一个单元一行）。
 
     units: [{key, name}]（gen_plan.build 的 units）
     module_ids: {模块名: [用例编号]}（spec_io 落盘时记的真实编号，顺序即 sheet 顺序）
     unit_texts: {单元 key: 正文}
     case_texts: {模块名: 该模块全部用例正文拼串（标题+步骤+预期）}
+    unit_titles: {单元 key: [该单元覆盖章节的标题/菜单名]}——模块名与章节标题同名时
+        直接归属，不靠相似度。章节标题是需求自己写的功能名，比词袋余弦稳：
+        2026-12-03 实测商数 21 个模块里 14 个只靠相似度永远归不进 4 个粗单元。
     """
     units = list(units or [])
     mods = list(module_ids or {})
@@ -108,6 +112,26 @@ def build_rows(units: list[dict], module_ids: dict[str, list[str]],
         k = by_name.get(_norm(m))
         if k:
             owner[m], why[m] = k, _NAME_OK
+    # 章节标题对齐：模块名就是需求里那节的功能名（长名还会带上「-轨迹信息导出」这类
+    # 子功能后缀，所以用包含关系），不必等词袋相似度。
+    titles = {k: v for k, v in (unit_titles or {}).items() if v}
+    if titles:
+        for m in mods:
+            if m in owner:
+                continue
+            nm = _norm(m)
+            if len(nm) < 3:
+                continue
+            best_len, best_key, best_raw = 0, "", ""
+            for k, ts in titles.items():
+                for t in ts:
+                    tn = _norm(t)
+                    if (len(tn) >= 3 and (tn == nm or tn in nm or nm in tn)
+                            and len(tn) > best_len):
+                        best_len, best_key, best_raw = len(tn), k, str(t)
+            if best_key:
+                owner[m] = best_key
+                why[m] = f"模块名与章节功能名「{best_raw}」对齐"
     for m in mods:
         if m in owner:
             continue
@@ -169,8 +193,13 @@ def rows_for(project: str, cases: list[dict], module_ids: dict[str, list[str]]) 
             continue
         blob = " ".join(str(c.get(k) or "") for k in _TEXT_COLS)
         case_texts[mod] = (case_texts[mod] + "\n" + blob) if mod in case_texts else blob
+    unit_titles = {}
+    for u in units:
+        ts = [str((chapters.get(k) or {}).get("title") or "") for k in u.get("keys") or []]
+        ts += [_m.strip() for _m in str(u.get("menu") or "").split(">")]
+        unit_titles[u["key"]] = [t for t in ts if t]
     return build_rows(units, module_ids, unit_texts, case_texts,
-                      cited_chapters(cases or []))
+                      cited_chapters(cases or []), unit_titles)
 
 
 def demo() -> None:
