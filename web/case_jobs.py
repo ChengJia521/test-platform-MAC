@@ -166,8 +166,8 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
             out = graph.run(chunks[0]["text"] if chunks else requirement,
                             project=project, kind=kind,
                             doc=doc, ver=ver, diff_text=diff,
-                            unit=(chunks[0].get("unit", "") if chunks else ""),
-                            fact_source=requirement, on_step=lambda e: _append_steps(jid, e))
+                            fact_source=requirement,
+                            on_step=lambda entries: _append_steps(jid, entries))
         else:
             out = _run_batches(jid, chunks, project, kind, doc, ver, diff,
                                fact_source=requirement)
@@ -303,7 +303,7 @@ def _run_batches(jid: str, chunks: list[dict], project: str, kind: str,
                + unit_evidence.block(project, ch))
         try:
             part = graph.run(req, project=project, kind=kind, doc=doc, ver=ver,
-                             chunk=i, diff_text=diff, fact_source=fact_source, unit=u["unit"],
+                             chunk=i, diff_text=diff, fact_source=fact_source,
                              on_step=lambda entries, w=where: _append_steps(
                                  jid, [f"{w} {e}" for e in entries]))
         except Exception as e:  # noqa: BLE001  单块失败不拖垮其他块
