@@ -199,15 +199,20 @@ def _append_rows(wb, loc, idx, first, new_cases) -> None:
     from core.agents.case_agent.spec_def import ID_COL, STANDARD_COLS as COLS
 
     fallback = loc[id(first)][0]
+    # 编号必须全工作簿唯一（2026-12-03）：只扫目标 sheet 会与别的 sheet 撞号，
+    # 实测商数稿 25 个重复、冷链 137 个，同号出现在两个模块里无法引用。
+    next_no = max([int(str(wb[s].cell(r, idx[s][ID_COL] + 1).value).split("-")[-1])
+                   for s in wb.sheetnames if s in idx
+                   for r in range(2, wb[s].max_row + 1)
+                   if str(wb[s].cell(r, idx[s][ID_COL] + 1).value or "").startswith("UI-")]
+                  or [0])
     for c in new_cases:
         sheet = str(c.get("模块") or "")
         if sheet not in wb.sheetnames or sheet not in idx:
             sheet = fallback
         ws, col = wb[sheet], idx[sheet]
-        nums = [int(str(ws.cell(r, col[ID_COL] + 1).value).split("-")[-1])
-                for r in range(2, ws.max_row + 1)
-                if str(ws.cell(r, col[ID_COL] + 1).value or "").startswith("UI-")]
-        c[ID_COL] = f"UI-{max(nums or [0]) + 1:03d}"
+        next_no += 1
+        c[ID_COL] = f"UI-{next_no:03d}"
         row = ws.max_row + 1
         for h in COLS:
             if h in col:

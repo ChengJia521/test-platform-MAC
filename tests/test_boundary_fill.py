@@ -38,3 +38,27 @@ def test_field_evidence_maps_module_without_path_or_titled_module():
     got = resolve_texts(["待办事项", "工单派发"], chapters, cases_text)
     assert "待办标题" in got["待办事项"] and "派发对象" not in got["待办事项"]
     assert "派发对象" in got["工单派发"]
+
+
+def test_appended_ids_are_unique_across_sheets():
+    """补录编号取全工作簿最大号（2026-12-03）：只扫目标 sheet 会与别 sheet 撞号。"""
+    from openpyxl import Workbook
+
+    from core.agents.case_agent.spec_def import ID_COL, STANDARD_COLS
+    from scripts.boundary_fill import _append_rows
+
+    wb = Workbook()
+    wb.remove(wb.active)
+    col = {h: i for i, h in enumerate(STANDARD_COLS)}
+    idx = {}
+    for name, ids in (("模块甲", ["UI-001", "UI-002"]), ("模块乙", ["UI-001", "UI-005"])):
+        ws = wb.create_sheet(name)
+        for h, i in col.items():
+            ws.cell(1, i + 1, h)
+        for r, cid in enumerate(ids, start=2):
+            ws.cell(r, col[ID_COL] + 1, cid)
+        idx[name] = col
+    first = {"模块": "模块甲"}
+    new = [{"模块": "模块乙", "用例编号": ""}]
+    _append_rows(wb, {id(first): ["模块甲"]}, idx, first, new)
+    assert new[0][ID_COL] == "UI-006", new[0][ID_COL]      # 全簿最大是 005
