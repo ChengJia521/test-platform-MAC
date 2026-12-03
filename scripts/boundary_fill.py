@@ -48,18 +48,22 @@ def map_chapters(modules: list[str], chapters: dict) -> dict[str, str]:
 
 
 def _append_rows(wb, loc, idx, first, new_cases) -> None:
-    """新用例没有行号，直接写在 sheet 末尾；编号按现有最大号续编。"""
+    """新用例没有行号：按「模块」写进同名 sheet 末尾，编号按该 sheet 最大号续编。
+
+    交付稿是「一个模块一个 sheet」，全塞进第一个 sheet 会让模块列与页签对不上。
+    """
     from core.agents.case_agent.spec_def import ID_COL, STANDARD_COLS as COLS
 
-    sheet = loc[id(first)][0]
-    ws, col = wb[sheet], idx[sheet]
-    nums = [int(str(ws.cell(r, col[ID_COL] + 1).value or "0").split("-")[-1])
-            for r in range(2, ws.max_row + 1)
-            if str(ws.cell(r, col[ID_COL] + 1).value or "").startswith("UI-")]
-    nxt = max(nums or [0])
+    fallback = loc[id(first)][0]
     for c in new_cases:
-        nxt += 1
-        c[ID_COL] = f"UI-{nxt:03d}"
+        sheet = str(c.get("模块") or "")
+        if sheet not in wb.sheetnames or sheet not in idx:
+            sheet = fallback
+        ws, col = wb[sheet], idx[sheet]
+        nums = [int(str(ws.cell(r, col[ID_COL] + 1).value).split("-")[-1])
+                for r in range(2, ws.max_row + 1)
+                if str(ws.cell(r, col[ID_COL] + 1).value or "").startswith("UI-")]
+        c[ID_COL] = f"UI-{max(nums or [0]) + 1:03d}"
         row = ws.max_row + 1
         for h in COLS:
             if h in col:
