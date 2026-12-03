@@ -41,4 +41,16 @@ def test_missing_control_is_gap_and_no_field_no_case():
     assert out == []
     assert any("取不到动作控件" in g for g in gaps)
     out2, gaps2 = bs.plan("空章节", "空", CASES, "")
-    assert out2 == [] and any("未解析出字段表" in g for g in gaps2)
+    assert out2 == [] and any("既无字段表也无数量上限规则" in g for g in gaps2)
+
+
+def test_case_shape_passes_audit_dimensions():
+    """D 维四要素 / B 维无模糊词 / I 维写型有清理交代——新用例不能拉低既有分。"""
+    out, _ = bs.plan("示例模块", "示例菜单", CASES, CH)
+    assert out
+    for c in out:
+        pre = c["前置条件"]
+        for word in ("账号", "数据起始状态", "环境", "进入"):
+            assert word in pre
+        assert "正常" not in c["预期结果"]
+        assert "清理" in c["备注"] or "还原" in c["备注"]

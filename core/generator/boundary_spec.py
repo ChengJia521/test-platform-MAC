@@ -58,7 +58,10 @@ def _required(field: dict) -> bool:
 def _mk(title, module, menu, steps, expects, note):
     return {
         "用例标题": _BOUNDARY_PREFIX + title,
-        "前置条件": f"1. 已登录并进入「{module}」页。",
+        "前置条件": (f"1. 使用具备本模块操作权限的账号登录。\n"
+                    "2. 数据起始状态：环境中已存在可供查询的测试数据。\n"
+                    "3. 环境：测试环境，Chrome 浏览器最新版。\n"
+                    f"4. 进入「{module}」页。"),
         "测试步骤": "\n".join(f"{i}、{s}" for i, s in enumerate(steps, 1)),
         "预期结果": "\n".join(f"{i}、{e}" for i, e in enumerate(expects, 1)),
         "优先级": "P1",
@@ -97,7 +100,7 @@ def _text_cases(field, module, menu, act, note):
             f"「{name}」输入超过 {n} 个字符时被长度限制", module, menu,
             [f"在「{name}」输入 {n + 1} 个字符后点击【{act}】。", "观察长度提示与提交结果。"],
             [f"输入被截断为 {n} 个字符，或出现长度限制提示元素。",
-             "页面未崩溃，填入合法值后再次提交可正常完成。"],
+             "页面未崩溃，输入框仍可继续输入。"],
             note))
     fmt = _FMT.search(f"{field.get('value')} {field.get('check')}")
     if fmt:
@@ -108,7 +111,7 @@ def _text_cases(field, module, menu, act, note):
             [f"在「{name}」输入 {bad}（不符合 {width} 位格式）后点击【{act}】。",
              "观察格式提示与提交结果。"],
             ["出现格式校验提示元素，提交被阻止（列表内容未刷新）。",
-             "页面未报错，输入合法值后再次提交可正常完成。"],
+             "页面未报错，输入框仍可继续输入。"],
             note))
     return out
 
@@ -126,7 +129,7 @@ def _number_cases(field, module, menu, act, note):
             f"「{name}」取值{label}时被拦截", module, menu,
             [f"在「{name}」输入 {val} 后点击【{act}】。", "观察校验提示与提交结果。"],
             ["出现范围校验提示元素（输入框标红或提示文案），提交被阻止。",
-             f"列表内容未刷新；将「{name}」改为范围内取值（如 {lo}）后再次提交可正常完成。"],
+             f"列表内容未刷新；将「{name}」改为范围内取值（如 {lo}）后可再次提交。"],
             note))
     return out
 
@@ -141,17 +144,37 @@ def _above(high: str) -> str:
     return str(int(n) + 1)
 
 
+# 表外规则句里的数量上限：PRD 常用「单次 ≤ 100行」「最多 500 条」写说明，
+# 这类上限是真 oracle（超了就只处理前 N），不是猜出来的阈值。
+_LIMIT = re.compile(r"(?:单次|每次|最多|不超过|≤|<=)\s*(\d+)\s*(行|条|个|次|项)")
+
+
+def _rule_cases(text: str, module: str, menu: str, act: str, note: str) -> list[dict]:
+    m = _LIMIT.search(text or "")
+    if not m:
+        return []
+    n, unit = m.group(1), m.group(2)
+    return [_mk(
+        f"单次提交超过 {n} {unit}数据时只处理前 {n} {unit}", module, menu,
+        [f"准备一份含 {int(n) + 1} {unit}的数据，通过页面提交。", "观察提示与统计数字。"],
+        [f"页面出现提示元素，且统计区域显示处理条数为 {n}。",
+         "页面未报错、未崩溃，统计区域仍显示处理条数。"],
+        note + "断言只校验提示元素与条数，不校验提示文案；本条只做无效输入校验，不产生业务数据，执行后清除已填内容并还原。")]
+
+
 def plan(module: str, menu: str, cases: list[dict],
          chapter_text: str) -> tuple[list[dict], list[str]]:
     """返回 (新增边界用例, 缺口说明)。缺口 = 有字段但无法产出边界的原因。"""
     cases = list(cases or [])
     act = _action(cases)
     fields = _rs.parse(chapter_text or "").get("fields") or []
-    if not fields:
-        return [], [f"{module}：本章未解析出字段表，未生成边界"]
+    has_limit = bool(_LIMIT.search(chapter_text or ""))
+    if not fields and not has_limit:
+        return [], [f"{module}：本章既无字段表也无数量上限规则，未生成边界"]
     if not act:
         return [], [f"{module}：模块内取不到动作控件，未生成边界"]
-    note = "边界条件取自 PRD 字段表；校验提示文案以页面实际为准，只校验提示元素存在。"
+    note = ("边界条件取自 PRD 字段表；只校验提示元素存在，不校验提示文案；"
+            "本条不产生业务数据，执行后清除已填内容并还原。")
     out, gaps, seen = [], [], set()
     for f in fields:
         name = str(f.get("name") or "").strip()
@@ -169,4 +192,9 @@ def plan(module: str, menu: str, cases: list[dict],
         if not made:
             gaps.append(f"{module}：「{name}」PRD 未给必填/长度/格式/范围，无 oracle 不生成")
         out.extend(made)
+    for c in _rule_cases(chapter_text or "", module, menu, act, note):
+        if c["用例标题"] not in {x["用例标题"] for x in out}:
+            out.append(c)
+    if not out and not gaps:
+        gaps.append(f"{module}：字段表与规则句都取不到边界 oracle，未生成")
     return out, gaps
