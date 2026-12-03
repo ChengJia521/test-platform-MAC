@@ -24,6 +24,7 @@ from web.job_store import (  # noqa: F401
 from web.ui_agent_jobs import _AGENT_LOCK, _AGENT_WAIT, create_ui_agent  # noqa: F401
 # 确定性补充层拆在 case_supplement（只算规则不碰调度），按老名字转出。
 from web.case_supplement import supplement_matrix as _supplement_matrix  # noqa: F401
+from web.case_batches import run_batches
 from web.case_job_archive import (  # noqa: F401  按老名字转出，测试取用不变
     backup_same_day_draft as _backup_same_day_draft,
     prune_archives as _prune_archives,
@@ -200,7 +201,10 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
                                        # 才能把「单单元上限 × 单元数」当总预算。
                                        # 单元数按**功能**算，不按块数算：
                                        # 一个功能切成 4 块也只是 1 个功能的预算
-                                       "units": len({c["unit"] for c in chunks})})
+                                       "units": len({c["unit"] for c in chunks}),
+                                       # 部分失败要落进「说明与覆盖自检」，评审打开
+                                       # 文件就能看到哪几个单元没产出
+                                       "missing_units": out.get("missing_units") or []})
         timings = out.get("timings") or []
         llm_elapsed = float(out.get("llm_elapsed") or 0)
         # 耗时留痕：一行汇总（模型名取最后一次调用的），供和网关单请求超时窗口比对。
@@ -247,11 +251,28 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         # 预期结果返修：就地改写 V3(无落点)/V9(照抄) 的预期为可判定断言。
         # 失败只记日志不改主结构；注意它就地改了 out["cases"] 与交付文件的预期列。
         _maybe_repair_quality(jid, out, requirement, project)
-        _finish(jid, status="done", cases=out.get("cases") or [],
+        # 返修钩子就地改了预期列与交付文件：上面那次 quality 是返修**前**算的，
+        # 不回炉会报一个对不上文件的数（2026-12-03 评审）。audit8 与全集覆盖也在这里
+        # 算：它们描述的是「用户最终拿到的那批用例」，不是中途草稿。
+        missing = out.get("missing_units") or []
+        try:
+            from core.generator.quality_check import check_batch
+            quality = check_batch(out.get("cases") or []) or quality
+        except Exception:  # noqa: BLE001  自检是附加信息，不该拖垮生成
+            pass
+        if missing:
+            _append_steps(jid, ["[部分失败] 下列功能单元本次未产出用例："
+                                + _missing_text(missing)
+                                + "。其余模块可交付，请补齐或重跑这些单元"])
+        _finish(jid, status="partial" if missing else "done",
+                cases=out.get("cases") or [],
                 count=out.get("count", 0), quality=quality,
                 end_reason=out.get("end_reason", ""),
                 elapsed=llm_elapsed, timings=timings,
-                draft_file=out.get("file", ""))
+                draft_file=out.get("file", ""),
+                missing_units=missing,
+                audit=_audit_line(out.get("cases") or [], requirement, project),
+                coverage=_coverage_line(out.get("cases") or [], requirement, project))
     except Exception as e:  # noqa: BLE001
         _finish(jid, status="error", error=f"{type(e).__name__}: {e}")
 
@@ -264,124 +285,59 @@ def _running_same(project: str, kind: str) -> list[str]:
             and str(job.get("kind") or "") == kind]
 
 
-def _run_batches(jid: str, chunks: list[dict], project: str, kind: str,
-                 doc: str, ver: str, diff: str = "",
-                 fact_source: str = "") -> dict:
-    """分批并发生成，全部完成后按原逻辑合并重写。
+# 分批并发生成拆在 case_batches（合并/去重/落盘），按老名字转出。
+_run_batches = run_batches
 
-    并发为什么安全：每块的落库结果与上下文都放在线程局部（`tools_io`），
-    各块写自己的临时 xlsx，互不覆盖；合并只在所有块返回后进行。
-    合并口径与串行版完全一致：按块序拼 cases → 统一 normalize → 重写最后一份，
-    其余临时文件删掉，避免归档目录留一堆半成品。
 
-    diff 每块都给：变更面属于整份需求的实现侧上下文，不按章节切分；
-    文本预算仅 ~700 字符，N 块的重复注入成本可接受。
+def _unit_label(m: dict) -> str:
+    """功能单元名（分块时带上 1of4 之类的块序，否则同单元多块看不出漏了哪块）。"""
+    unit = str(m.get("unit") or "未命名单元")
+    parts = int(m.get("parts") or 1)
+    return unit if parts <= 1 else f"{unit}（{m.get('part')}of{parts}）"
+
+
+def _missing_text(missing: list[dict], limit: int = 10) -> str:
+    names = "、".join(_unit_label(m) for m in missing[:limit])
+    return names + (f" 等 {len(missing)} 块" if len(missing) > limit else "")
+
+
+def _audit_line(cases: list[dict], requirement: str, project: str) -> dict:
+    """交付结论（audit8 十维，纯正则，毫秒级）：给页面和日志一个可复核的数。
+
+    页面必须标「参考分，非交付依据」——门槛 19 是自造指标（见 SESSION_STATE
+    2026-11-22），不能拿它当交付判据。
     """
-    from core.agents.case_agent import graph, spec
+    try:
+        from core.generator import audit8
+        res = audit8.audit(cases, requirement or "", project or "")
+        return {"summary": res["summary"], "score": res["score"],
+                "verdict": res["verdict"]}
+    except Exception as e:  # noqa: BLE001  审计是附加信息，不该拖垮生成
+        return {"summary": f"未审计（{type(e).__name__}: {e}）"}
 
-    total = len(chunks)
-    workers = min(batch_workers(), total)
-    _append_steps(jid, [f"[分批生成] 章节拆为 {total} 批，并发 {workers} 路生成后合并"])
 
-    from core.generator import quota
+def _coverage_line(cases: list[dict], requirement: str, project: str) -> dict:
+    """全集需求点覆盖：分母来自完整需求原文，与交付稿自检表同一口径。
 
-    def _one(i: int) -> dict:
-        u = chunks[i - 1]
-        ch = u["text"]
-        where = f"[批{i}]"
-        _append_steps(jid, [f"{where} 开始（{u['unit'] or '未命名单元'}"
-                            f"{'/' + str(u['part']) + 'of' + str(u['parts']) if u['parts'] > 1 else ''}"
-                            f"，{len(ch)} 字符）"])
-        # 配额按单元算再摊到块：整单元 cap 条，块内不许超 ceil(cap/parts)。
-        cap = quota.per_unit(project)
-        per = max(3, -(-cap // max(1, u["parts"])))
-        # 本单元页面证据（字段/控件类型）拼在本块正文后：枚举值已由
-        # page_facts_ctx 全局注入，这里补的是「这一页有哪些字段」。
-        # A/B 实测（4.2/4.17 各 25 条）：待确认 17→9、15→10，无报错兜底 10→0。
-        from core.generator import unit_evidence
-        req = (ch + _batch_hint(per, u["unit"], u["part"], u["parts"])
-               + unit_evidence.block(project, ch))
-        try:
-            part = graph.run(req, project=project, kind=kind, doc=doc, ver=ver,
-                             chunk=i, diff_text=diff, fact_source=fact_source,
-                             on_step=lambda entries, w=where: _append_steps(
-                                 jid, [f"{w} {e}" for e in entries]))
-        except Exception as e:  # noqa: BLE001  单块失败不拖垮其他块
-            _append_steps(jid, [f"{where} 失败：{type(e).__name__}: {e}"])
-            return {"chunk": i, "cases": [], "file": "", "timings": [],
-                    "llm_elapsed": 0.0, "end_reason": "error", "quality": None}
-        _append_steps(jid, [f"{where} 完成 {part.get('count', 0)} 条"
-                            f"（模型 {float(part.get('llm_elapsed') or 0):.1f}s）"])
-        return {"chunk": i, "cases": part.get("cases") or [],
-                "file": part.get("file") or "", "timings": part.get("timings") or [],
-                "llm_elapsed": float(part.get("llm_elapsed") or 0),
-                "end_reason": part.get("end_reason") or "", "quality": part.get("quality")}
-
-    t0 = time.time()
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        parts = list(ex.map(_one, range(1, total + 1)))
-    wall = time.time() - t0
-
-    cases, timings, files, llm_elapsed = [], [], [], 0.0
-    end_reason, quality, errors = "", None, 0
-    for p in parts:                       # ex.map 保序 = 块序，合并顺序与串行一致
-        cases.extend(p["cases"])
-        timings.extend(p["timings"])
-        llm_elapsed += p["llm_elapsed"]
-        if p["file"]:
-            files.append(p["file"])
-        if p["end_reason"] == "error":
-            errors += 1
-        elif p["end_reason"]:
-            end_reason = end_reason or p["end_reason"]
-        if p["quality"] is not None:      # 兜底：整批算不出来时至少有一块的数
-            quality = p["quality"]
-    # 各块的 quality 只能当兜底——它是**单块**的 total/clean，直接返回会让
-    # 页面报「12/12 条合规」而交付文件里有 96 条。合并后用整批重算一遍，
-    # 顺带把跨块的 T-xx 重号也检出来（单块内看不到）。
-    if total > 1:
-        try:
-            from core.generator.quality_check import check_batch
-            quality = check_batch(cases)
-        except Exception:  # noqa: BLE001  自检是附加信息，不该拖垮生成
-            pass
-        # 跨块只检编号重号，挡不住整行复制（2026-11-06 实测：写盘给重名补后缀，
-        # 产出「X」与「X（模块名）」一对）：合并后按「分组+归一标题」保先删后。
-        # 措辞变体的合并不在这里做，取舍见 case_dedup 模块 docstring。
-        try:
-            from core.generator import case_dedup
-            cases, removed = case_dedup.dedup(cases)
-            if removed:
-                _append_steps(jid, [f"[跨块去重] {case_dedup.summary(cases, removed)}："
-                                    + "、".join((r["no"] or "?") + "≡" + (r["by"] or "?")
-                                                for r in removed[:8])
-                                    + ("…" if len(removed) > 8 else "")])
-        except Exception as e:  # noqa: BLE001  去重是增益，坏了交人工审核兜底
-            _append_steps(jid, [f"[跨块去重] 跳过：{type(e).__name__}: {e}"])
-    _append_steps(jid, [f"[分批生成] 并发完成：墙钟 {wall:.1f}s，"
-                        f"各块模型耗时合计 {llm_elapsed:.1f}s（串行下界）"
-                        + (f"，{errors} 块失败" if errors else "")])
-
-    path = files[-1] if files else ""
-    if path and cases:
-        spec.write_workbook(spec.normalize(cases), path, kind,
-                            meta={"source_doc": doc, "version": ver,
-                                  "project": project,
-                                  # 分批合并后的文件也要能做核对：用**完整需求原文**
-                                  # （fact_source），不是各块切片拼起来的改动段——
-                                  # 双文档模式下基线正文压根不在 chunks 里，拿切片当
-                                  # 「出处」会把基线里的真实内容判成臆造（2026-11-03）。
-                                  "requirement": fact_source or "\n".join(
-                                      c["text"] for c in chunks)})
-        # 逐批 os.remove 会触发平台批量删除保护（实测 49 批挂起），改走归档。
-        # 排除 path 本身：各块落库共用自动名时 files 里全是同一路径，
-        # 若把它也归档，第一个 move 就把刚写好的合并文件搬走（2026-11-22）。
-        from core.agents.case_agent import batch_archive
-        batch_archive.archive([f for f in files[:-1] if f != path])
-    return {"cases": cases, "count": len(cases), "quality": quality,
-            "end_reason": "error" if errors == total else end_reason,
-            "timings": timings, "llm_elapsed": llm_elapsed, "file": path,
-            "batch_wall": round(wall, 1), "batch_workers": workers}
+    是**交付后核对**，不是 G9 门禁（门禁仍按片段判，见 tools_gate._points 的
+    刷分陷阱注释）；口径必须与 sheets_selfcheck 的「需求点覆盖（账本）」一致，
+    否则页面与文件里两个数。
+    """
+    try:
+        from core.generator import traceability
+        points = traceability.extract_points(requirement or "")
+        if not points:
+            return {}
+        res = traceability.check(points, cases, soft=0.15, project=project or "")
+        denom = res["total_points"] - int(res.get("boundary_count") or 0)
+        return {"covered_points": res["covered_points"],
+                "denom": denom or res["total_points"],
+                "total_points": res["total_points"],
+                "uncovered": len(res["uncovered"]),
+                "weak": len(res.get("weak_covered") or []),
+                "coverage": res["coverage"]}
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {e}"}
 
 
 def _p0_lines(cases: list[dict], project: str = "") -> list[str]:
