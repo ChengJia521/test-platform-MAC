@@ -62,11 +62,22 @@ def _level(chapters: dict) -> int:
     叶子深度齐时，功能层是父层（D-1）；深度不齐时，浅叶子本身就是功能层（min）。
     深度不齐仍取 D-1 会把并列的同级功能并进一个单元，使整类功能永远生成不出来
     （真机踩过）。纯结构判据：不认业务词，也不认具体章节号。
+
+    父章正文现在也入库（`load_chapters` 只丢空章）。有父章时功能层就是父章所在层
+    （父章即功能单元，叶子挂在它下面）；否则退回叶子深度推断。老基线没有
+    is_parent 字段，照旧全量参与。
     """
     only = [k for k in chapters if (chapters.get(k) or {}).get("title_only")]
     if only:
         return min(_depth(k) for k in only)
-    depths = {_depth(k) for k in chapters}
+    parents = {_depth(k) for k, v in chapters.items()
+               if (v or {}).get("is_parent") and _depth(k) > 1}
+    if parents:
+        return min(parents)
+    depths = {_depth(k) for k, v in chapters.items()
+              if not (v or {}).get("is_parent") and _depth(k) > 1}
+    if not depths:
+        depths = {_depth(k) for k in chapters}
     if not depths:
         return 1
     shallowest = min(depths)
@@ -316,7 +327,12 @@ def build(project: str) -> dict:
                                         "先在 web 端上传需求或改用 --prd 整份生成"}
     lv = _level(chapters)
     prefixes: list[str] = []
-    for k in chapters:
+    # 功能层之上的章（一级分区、全局前置章）不建单元：父章正文现在也入库，建单元
+    # 会把整片功能并成一个。前置章正文留给全局上下文。
+    for k, v in chapters.items():
+        d, par = _depth(k), bool((v or {}).get("is_parent"))
+        if d < lv or (not par and d == lv):
+            continue
         p = func_of(k, chapters, lv)
         if p and p not in prefixes:
             prefixes.append(p)

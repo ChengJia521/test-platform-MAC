@@ -247,15 +247,17 @@ def parse_prd(path: str) -> dict[str, Chapter]:
 def load_chapters(path: str, min_depth: int | None = None) -> dict[str, dict]:
     """Return non-empty leaf chapters as plain dicts, deepest first.
 
-    min_depth 不传时按文件类型定：docx 取 3（规格说明书层级深，只要叶子章节）；
-    md/txt 取 1——它们常见只有 "1" / "1.1" 两级，按 3 过滤会一个章节不剩。
+    默认不按深度过滤，只靠 is_empty 丢空章：docx 取 3 时实测会整章丢掉模块父章
+    （「4.11 FR-AUTH-005 用户管理」这类，正文写着权限与值域）和术语/角色/业务流程
+    等前置章，冷链一份 PRD 就丢 71 章 22608 字。层级信息仍由 path 保留。
     """
     raw = parse_prd(path)
     if min_depth is None:
-        min_depth = 1 if os.path.splitext(path)[1].lower() in _TXT_EXT else 3
-    # 父级标题（如「4.1 仓库管理」）本身被 min_depth 滤掉，但叶子章节正文里往往
+        min_depth = 1
+    # 父级标题（如「4.1 仓库管理」）以前被 min_depth 滤掉，叶子章节正文里往往
     # 不提模块名——按模块名检索时命中不到它自己的章节。带上祖先标题路径。
     titles = {n: c.title for n, c in raw.items()}
+    parents = {k.rsplit(".", 1)[0] for k in raw if "." in k}
     out: dict[str, dict] = {}
     for number, ch in raw.items():
         # "0" 是 _flat_chapter 的整篇兜底章节，本身没有层级，深度过滤对它无意义
@@ -272,6 +274,7 @@ def load_chapters(path: str, min_depth: int | None = None) -> dict[str, dict]:
             "text": ch.render(),
             "table_count": len(ch.tables),
             "body_len": len(ch.render()),
+            "is_parent": number in parents,
         }
     return dict(sorted(out.items(), key=lambda kv: [int(x) for x in kv[0].split(".")]))
 

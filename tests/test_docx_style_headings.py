@@ -4,7 +4,7 @@
 1. 文档全篇无数字编号、只靠 Heading 样式分层（引言/编写目的/货物基础数据）时，
    按样式级别生成编号 1 / 1.1 / 1.1.1（继承父级、同级递增）；
 2. 编号标题文档行为不变：显式编号优先，不会因样式再生成一套重复章节；
-3. load_chapters 的 min_depth=3 过滤对生成编号同样生效（1 级大标题不留）。
+3. load_chapters 只丢空章、不按深度丢（父章正文含权限/值域，丢了模型就看不到）。
 """
 
 from __future__ import annotations
@@ -50,8 +50,8 @@ def test_style_headings_without_numbers_get_generated_numbers(tmp_path):
     assert raw["2.1"].title == "范围"
 
     leaf = dp.load_chapters(path)
-    # 只留 3 级叶子：1.1/1.2/2/2.1 被 min_depth=3 过滤
-    assert list(leaf) == ["1.2.1", "1.2.2"]
+    # 只丢空章：1 引言与 1.2 项目概况、2 项目概况二本身无正文 → 不收；1.1/2.1 有正文收
+    assert list(leaf) == ["1.1", "1.2.1", "1.2.2", "2.1"]
     assert leaf["1.2.1"]["title"] == "项目背景"
 
 
