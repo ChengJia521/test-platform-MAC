@@ -1,4 +1,4 @@
-2026-12-01 会话恢复指南（SESSION_STATE）
+2026-12-03 会话恢复指南（SESSION_STATE）
 
 > **用途**：DSH 会话过长后开新会话，读本文件即可恢复上下文。
 > **给新会话的第一句话**：`读 test-platform/SESSION_STATE.md，继续开发`
@@ -21,13 +21,13 @@
 
 商数新稿（`【商用大数据】-UI测试用例-20261203-1、2等12章.xlsx`，336 条）：audit 19/20 可交付、残口全 0、仅 E=1（3 模块 PRD 无字段表/上限规则，已记交付说明）。测试 2724 passed，唯一失败为存量 `test_ui_element_names`。
 
-## ⏳ 待议（2026-12-03）：前置章怎么进 prompt
+## ✅ 已落地（2026-12-03）：前置章怎么进 prompt
 
-- **口径未定，等用户拍板**：全量注入（约 1.1 万 token/模块，太贵）／只取三类信号封顶 800 字（已实现）／按需检索（提及本模块的段落）。
-- 已实现未接线：`core/generator/global_context.py` 的 `pick(chapters, module, fields, limit=800)` —— 只留术语定义（「名称：解释」）与约束句（必须/禁止/上限…），按模块相关度排序；冷链实测 25 个全局章 → 796 字 / 18 行。提交 `5bcf513`。
-- 父章/前置章正文已入库（`6c83aa8`）：docx 不再按深度丢，冷链 425→496 章、找回 22608 字；`is_parent` 字段 + `gen_plan` 层级/单元判据已适配，单元数仍 43。
-- **未做**：`data/kb/prd_baseline_chapters/*.json` 未重解析（仍是 425 章），所以 `global_context.pick` 在真实项目上还读不到前置章；重解析后需再验一次片段质量。
-- 改 prompt 要过 §0.5 双层闸：形式闸（token 增量 + 测试全绿）+ 真机 A/B（质量唯一证据），A/B 由用户决定跑不跑。
+- **口径（用户 m00337 定「最优解」后批准实现）**：只注两类不可推导信息——1.6 术语按本章文本命中（2-gram 子串包含）+ 2.1 角色整章，封顶 900 字/单元；流程已由 `chain_matrix` 覆盖、约束随单元章节下发、验收交给 audit8。
+- **实现**：`core/generator/global_context.py` 新增 `prelude_from_chapters()` / `prelude()`（配置读 `data/projects/<项目>/config/chapter_scope.json` 的 `prelude={"terms":"1.6","roles":"2.1","limit":900}`，无配置/无命中返回 ""）；`graph_run.py` 的 `_instruction` 追加「【全局前置口径】」段、`run_impl` 接 `unit` 并 log 注入行；`graph.py` 的 `run()` 透传 `unit`；`web/case_jobs.py` 单块路与批量路都传 `unit`。提交 `e161f08`（片段器+单测）、`975e93f`（接线，[approved]）。
+- **验证**：相关单测 38 passed；全量 2726 passed / 1 failed（`test_ui_element_names.py::test_time_span_within_limit_asserts_both_values`，日期依赖，代码未动）；`verify_generality` 双域绿；`ci_gate` 生成审计 0 违规/可判定率 79.8% 过，全量通过率因 runs 无 result.json 环境性失败。烟测：4.2.6 单元注入 895 字（5 术语+角色），空 prelude 时提示词不变。
+- **A/B（3 单元两臂，单样本、未锁 temperature，只作参考）**：4.2 授权 16/16 打平；4.13 车辆管理 OFF 18 vs ON 14（ON 丢 D/E/I 分项、少 2 条）；4.33 轨迹追踪 OFF 17 vs ON 16。无提升、两单元略降 → 按 §0.5 回滚默认注入：已删冷链 `prelude` 配置，机制保留（配置开启即用，默认零改动）。截断落整行 `9e9c8df`。
+- **未入库**：`data/projects/冷链物流综合平台/config/chapter_scope.json` 被 gitignore；`data/kb` 已 496 章（旧「425 章」描述过时）。临时 A/B 项目 ABTEST-OFF/ON 待清理。
 
 ---
 
