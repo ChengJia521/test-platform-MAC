@@ -46,3 +46,18 @@ def test_anchor_skips_dimension_tags():
     ]
     got = ab._anchor(cases, ab._FIELD_CTX)
     assert got and got != "正向"
+
+
+def test_action_anchor_not_taken_by_input_value():
+    """动作锚点必须落在按钮上，不能被同句的输入值抢走。
+
+    实测（2026-12-03 商数稿）：步骤「在【车牌号】输入框输入「云F03786D」，点击【查询】」
+    曾抽成「云F03786D」，兜底用例写成「点击【云F03786D】」，执行人无法照着点。
+    """
+    from core.generator import anomaly_backfill as ab
+
+    cases = [{"模块": "m", "用例标题": "【正向】查询",
+              "测试步骤": "在【车牌号】输入框输入「云F03786D」，点击【查询】",
+              "预期结果": "显示结果"}]
+    assert ab._anchor(cases, ab._ACTION_CTX) == "查询"
+    assert ab._anchor(cases, ab._FIELD_CTX) == "车牌号"
