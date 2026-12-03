@@ -82,7 +82,10 @@ def prelude_from_chapters(chapters: dict, cfg: dict, unit: str = "",
               "供判断权限与口径，勿逐条照抄）\n")
     if limit <= len(header):
         return ""
-    return header + block[: limit - len(header)]
+    body = block[: limit - len(header)]
+    if len(block) > len(body) and "\n" in body:
+        body = body.rsplit("\n", 1)[0]  # 不把一行术语/角色截成半句
+    return header + body
 
 
 def prelude(project: str, unit: str = "", text: str = "") -> str:

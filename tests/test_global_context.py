@@ -73,3 +73,14 @@ def test_prelude_limit_caps_output():
                                    text="车辆")
     assert out and "车辆" in out
     assert len(out) <= 120, len(out)
+
+
+def test_prelude_truncates_on_whole_line():
+    ch = {"1.6": {"title": "术语", "is_parent": False, "text":
+                  "| 术语 | 定义 |\n|---|---|\n| 车辆 | 机动车。 |\n| 车牌 | 号牌。 |"},
+          "2.1": {"title": "角色", "is_parent": False, "text": "平台运营：稽查。"}}
+    cfg = {"terms": "1.6", "roles": "2.1", "limit": 900}
+    full = gc.prelude_from_chapters(ch, cfg, text="车辆")
+    header, first = full.splitlines()[0], full.splitlines()[1]
+    out = gc.prelude_from_chapters(ch, {**cfg, "limit": len(header) + 1 + len(first)}, text="车辆")
+    assert out == header + "\n" + first, out
