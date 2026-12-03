@@ -34,3 +34,15 @@ def test_anchor_accepts_corner_brackets():
     cs = [{"测试步骤": "1、在「查询时段」输入框输入一个值。2、点击【查询】。", "用例标题": "x"}]
     assert ab._anchor(cs, ab._FIELD_CTX) == "查询时段"
     assert ab._anchor(cs, ab._ACTION_CTX) == "查询"
+
+
+def test_anchor_skips_dimension_tags():
+    """【正向】是维度前缀不是控件：宽括号后必须跳过它，取到真实控件。"""
+    from core.generator import anomaly_backfill as ab
+
+    cases = [
+        {"测试步骤": "1、在【正向】输入框里填写内容，点击【查询】。", "用例标题": "【正向】查询"},
+        {"测试步骤": "1、在「查询时段」输入时间，点击【查询】。", "用例标题": "【正向】按时间查询"},
+    ]
+    got = ab._anchor(cases, ab._FIELD_CTX)
+    assert got and got != "正向"

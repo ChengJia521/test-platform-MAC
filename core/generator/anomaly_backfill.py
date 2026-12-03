@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections import Counter
 
 from core.generator import field_matrix as _fm
+from core.generator.dimensions import DIMENSIONS as _DIMENSIONS
 
 __all__ = ["supplement", "backfill_module", "gaps"]
 
@@ -72,6 +73,11 @@ def gaps() -> list[tuple[str, str]]:
     return list(_GAPS)
 
 
+# 维度前缀（【正向】【异常】…）不是控件名：宽括号后它们也会被括号正则抓到，
+# 直接拿来当锚点会写出「在【正向】输入…」这种执行不了的步骤。
+_TAGS = {v[0] for v in _DIMENSIONS.values()}
+
+
 def _anchor(cases: list[dict], pat) -> str:
     """从本模块**已有用例正文**里取一个真实控件名（正则限定上下文用途）。
 
@@ -80,10 +86,11 @@ def _anchor(cases: list[dict], pat) -> str:
     """
     for c in cases or []:
         txt = " ".join(str(c.get(k) or "") for k in ("测试步骤", "用例标题"))
+        tags = set(_TAGS) | set(_re.findall(r"【([^】]{1,8})】", str(c.get("用例标题") or "")))
         m = pat.search(txt)
         if m:
             name = (m.group(1) or m.group(2) or "").strip()
-            if name:
+            if name and name not in tags:
                 return name
     return ""
 
