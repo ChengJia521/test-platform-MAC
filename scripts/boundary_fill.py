@@ -18,6 +18,9 @@ from pathlib import Path
 
 from core.generator import boundary_spec as bs
 from core.generator import chapter_scope
+
+# path 末段的功能编号前缀（FR-UCA-001 / UC-01 / 3.1 之类），剥掉才是模块名
+_MOD_NO = re.compile(r"^(?:[A-Z]{2,}[-_]?[A-Z0-9-]*\s+|\d+[.、]\s*)")
 from scripts.repair_six_dims import read_delivery, write_delivery
 
 
@@ -26,13 +29,41 @@ def _norm(s: str) -> str:
 
 
 def resolve_texts(modules: list[str], chapters: dict) -> dict[str, str]:
-    """模块名 → 章节正文。两种项目结构都要吃得下：
+    """模块名 → 章节正文。优先级：path 末段（最可靠）→ 标题 → 正文指认。
+
+    已解析章节自带 `path`（如「4. 功能需求详述 > FR-UCA-001 基础信息」），末段
+    就是模块名；标题常被拆成「（1）功能描述」，正文又会被统计表污染，都不如它稳。
+    """
+    out: dict[str, str] = {}
+    groups: dict[str, list[str]] = {}
+    for key, ch in chapters.items():
+        tail = _leaf(str(ch.get("path") or ""))
+        if tail:
+            groups.setdefault(tail, []).append(key)
+    for m in modules:
+        k = _norm(m)
+        for tail, keys in groups.items():
+            t = _norm(tail)
+            if t and (t == k or (min(len(t), len(k)) >= 4 and (k in t or t in k))):
+                out[m] = "\n".join(str(chapters[x].get("text") or "") for x in keys)
+                break
+    rest = [m for m in modules if m not in out]
+    return _resolve_by_then_text(rest, out, chapters)
+
+
+def _leaf(path: str) -> str:
+    """path 末段剥掉功能编号（FR-UCA-001 / UC-01 / F03 之类）只留名字。"""
+    tail = path.rsplit(">", 1)[-1].strip()
+    return _MOD_NO.sub("", tail).strip()
+
+
+def _resolve_by_then_text(modules: list[str], out: dict, chapters: dict) -> dict:
+    """剩下的模块才用标题匹配、再兜底正文指认。
 
     ① 章节标题就是模块名（有的项目一章一模块）→ 标题归一化后相等/互相包含；
     ② 章节被拆成「功能描述/字段与业务规则」等碎片，标题里没有模块名（另一种项目
        结构）→ 在正文里找模块名，取提及次数最多的那一组父章节，拼回整段正文。
     """
-    out: dict[str, str] = {}
     used: set[str] = set()
     parents: dict[str, list[str]] = {}
     for key, ch in chapters.items():
