@@ -16,6 +16,9 @@ import sys
 import time
 from pathlib import Path
 
+# 直跑 `python scripts/boundary_fill.py` 时仓库根不在 sys.path（-m 才在）
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from core.generator import boundary_spec as bs
 from core.generator import chapter_scope
 
