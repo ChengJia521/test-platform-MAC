@@ -278,12 +278,11 @@ def main(argv=None) -> int:
     r = refresh_derived(a.xlsx, a.project)
     print("派生页重拍:", "ok" if r.get("ok") else r)
     # 本脚本自己写盘（repair_six_dims.write_delivery），不过 spec_io.write_workbook，
-    # 所以 pre_cond.enrich / quality_close 两道都不生效 —— 补边界正是交付稿 D/I 缺口
-    # 的来源。这里补同一把尺子的文本回灌（audit8 判据），补不出就不补。
-    fixed, stat = audit_backfill.backfill(cases, project=a.project)
-    if stat["changed"]:
-        audit_backfill.persist(a.xlsx, fixed)
-    print("审计回灌:", audit_backfill.summary(stat))
+    # 所以 pre_cond.enrich / quality_close 两道都不生效。但补边界模板自带四要素，
+    # 实测产出不缺 D/I —— 这里**只检测、不改盘**：真缺了说明是真异常，留日志给人看，
+    # 不自动改（自动改会跟 pre_cond 抢同一列，两把尺子并行）。
+    _, stat = audit_backfill.backfill(cases, project=a.project, apply=False)
+    print("审计回灌·检测:", audit_backfill.summary(stat))
     return 0
 
 

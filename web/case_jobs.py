@@ -205,23 +205,20 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
                                        # 部分失败要落进「说明与覆盖自检」，评审打开
                                        # 文件就能看到哪几个单元没产出
                                        "missing_units": out.get("missing_units") or []})
-        # R4（2026-12-03）：按 audit8 的 D/I 判据确定性回灌缺失的文本要素。位置在
-        # 补层之后（补层会合并/改写用例行）、最终落盘之前——落在后面补的内容就进
-        # 不了交付稿。persist 只回写「前置条件/备注」两列，版式与编号一字不动。
-        # **顺序约束（别换）**：回灌必须在「预期结果返修」之前跑。回灌是纯确定性、
-        # 毫秒级、不依赖模型；返修要调模型且可能整段失败。放前面，返修挂了也留着
-        # 已补齐的文本；放后面则会因为返修失败把确定性的收益一起丢掉。
+        # R4（2026-12-03，当日下调）：audit8 D/I 缺口**只检测不改盘**。正常链路的四要素
+        # 由 spec_io.write_workbook 里的 pre_cond.enrich 在落盘时补齐，回灌拿到的内存
+        # 副本还是模型原文，改了也只会让内存与文件不一致、并和 pre_cond 抢同一列。
+        # 所以传 apply=False：cases 原样不动，只留 stat 供人看旁路（boundary_fill 等）
+        # 有没有真出缺口。
         try:
             from core.generator import audit_backfill
-            out["cases"], _bf = audit_backfill.backfill(
-                out.get("cases") or [], project=project, requirement=requirement)
-            if _bf["changed"]:
-                _path = str(out.get("file") or "")
-                if _path and os.path.exists(_path):
-                    audit_backfill.persist(_path, out["cases"])
-                _append_steps(jid, [f"[审计回灌] {audit_backfill.summary(_bf)}"])
-        except Exception as e:  # noqa: BLE001  回灌失败不该拖垮已成功的生成
-            _append_steps(jid, [f"[审计回灌] 跳过：{type(e).__name__}: {e}"])
+            _bf_cases, _bf = audit_backfill.backfill(
+                out.get("cases") or [], project=project,
+                requirement=requirement, apply=False)
+            assert _bf_cases is out.get("cases")      # 只检测：不允许换掉内存用例
+            _append_steps(jid, [f"[审计回灌·检测] {audit_backfill.summary(_bf)}"])
+        except Exception as e:  # noqa: BLE001  检测失败不该拖垮已成功的生成
+            _append_steps(jid, [f"[审计回灌·检测] 跳过：{type(e).__name__}: {e}"])
         timings = out.get("timings") or []
         llm_elapsed = float(out.get("llm_elapsed") or 0)
         # 耗时留痕：一行汇总（模型名取最后一次调用的），供和网关单请求超时窗口比对。
