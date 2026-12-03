@@ -21,6 +21,22 @@
 
 商数新稿（`【商用大数据】-UI测试用例-20261203-1、2等12章.xlsx`，336 条）：audit 19/20 可交付、残口全 0、仅 E=1（3 模块 PRD 无字段表/上限规则，已记交付说明）。测试 2724 passed，唯一失败为存量 `test_ui_element_names`。
 
+## ✅ 2026-12-03 生成链路评审落地（6 条意见的采纳部分）
+
+只读评审后**部分采纳**，已落地 4 处（全在 web 层，不动判据）：
+
+| 改动 | 位置 | 效果 |
+|---|---|---|
+| 部分失败一等状态 `partial` | `web/case_batches.py::run_batches` 收集 `missing_units`（异常块 + 0 条块）→ `web/case_jobs.py::_work` 判 `status="partial"` | 4 块里 1 块失败不再报 done；结果页黄条点名未产出的功能单元（带 `1of2` 块序），交付稿自检表加「未生成单元」行 |
+| 页面显示交付结论 + 全集覆盖 | `_work` 在返修钩子**之后**算 `audit8` 与 `traceability.check`（完整需求原文，soft=0.15，与自检表同口径） | 文案标「参考分，非交付依据」；覆盖显示 `covered/denom（未覆盖 N 条）`，不设颜色阈值 |
+| quality 回炉 | 同上，`_maybe_repair_quality` 之后重跑 `check_batch` | 返修改了预期列，页面不再显示返修前的旧达标数 |
+| 补层账本 | `web/case_supplement.py::supplement_matrix` 每层贡献数一行日志 + 「模型原稿标题一条不少」告警 | 层顺序依赖仍在（声明式管道没做：从第 k 层重跑语义不安全），但吞掉用例会被看见 |
+
+未采纳并记原因：预检产物（等价物已有：章节勾选 + `gate_sections` 模块对齐；`gen_plan` 单元与 `split_units` 不同源）、增量重跑（`select_cases_by_diff` 要产品代码 diff，手上只有 PRD）、把 audit8 塞进 `quality_repair_hook`（职责搅浑，且门槛 ≥19 是自造指标）。
+实测成本：`audit8` 对 900 条 ≈18.5s、全集覆盖 ≈11s（27 万字需求），相对 54 分钟生成可忽略。
+拆文件：`web/case_jobs.py` 撞 400 行红线，`_run_batches` 拆到 `web/case_batches.py`（149 行），老名字 `_run_batches` 仍转出。
+测试：`tests/test_case_jobs_partial.py`（新增 2 条）、`tests/test_selfcheck_consistency.py`（+2 条）；存量红 `test_ui_element_names::test_time_span_within_limit_asserts_both_values` 未动。
+
 ## ⛔ 已证伪并回滚（2026-12-03）：前置章怎么进 prompt
 
 - **结论**：前置章（术语命中+角色整章，≤900 字/单元）对生成**无增益**——两轮 A/B 均无提升，两单元略降。根因：①需求正文已含术语/角色事实（4.2 需求里「轨迹授权」×23、「追踪号」×21），注入是复述；②失分维度（A 可溯源/D 前置/I 清理）是格式规范，后处理机械修掉，与前置章无关。

@@ -104,6 +104,23 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
                                 + "、".join(f"{k}×{v}"
                                            for k, v in fg_stat["ghosts"].items())])
     merged = flow_extra + cases + extra
+    # 补层账本（2026-12-03 评审第 1 条）：这些层直接读写同一个 cases 列表，后面的层
+    # 看到的是前面改过的数据。这里只做「看得见」的最小改造——每层贡献几个条 + 一行
+    # 日志，外加「模型原稿一条不少」的断言。声明式管道与「从第 k 层重跑」不做：
+    # 前面的层会改写标题/模块，从中间层起跑拿不到同样的输入（见评审结论）。
+    _orig_titles = {str(c.get("用例标题") or "") for c in cases}
+    _lost = _orig_titles - {str(c.get("用例标题") or "") for c in merged}
+    if _lost:
+        _append_steps(jid, [f"[补层账本] 告警：{len(_lost)} 条模型原稿用例在补层后不见了"
+                            + "（" + "、".join(sorted(_lost)[:5]) + "）"])
+    _n_field = (len(extra) - len(sp_extra) - len(rl_extra) - len(rx_extra)
+                - len(ab_extra))
+    _append_steps(jid, ["[补层账本] " + " ".join(
+        f"{_k}+{_v}" for _k, _v in (("核心流程", len(flow_extra)), ("字段/场景", _n_field),
+                                    ("专项", len(sp_extra)), ("明文规则", len(rl_extra)),
+                                    ("明文规则二", len(rx_extra)),
+                                    ("异常兜底", len(ab_extra))))
+        + f" → 合并 {len(merged)} 条（模型原稿 {len(cases)}）"])
     # 文本收口三段（事实层 → 名称层 → 形态层）与各步顺序判据都在
     # case_supplement_text 里；这里只拿回结果和统计。
     merged, txt = fix_text(jid, merged, requirement, project, out)
