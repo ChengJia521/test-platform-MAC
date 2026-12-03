@@ -246,6 +246,9 @@ def supplement(requirement: str, cases: list[dict],
         gaps: list[dict] = []
         specs = extract(body, gaps)
         if not specs and not gaps:
+            # 表头不是认识的字段表、正文也没抽出约束时，这一章在这里静默消失——
+            # 交付物上看不出「这章没有字段用例」。留一条记录，别让缺口隐形。
+            stats.setdefault("skipped", []).append(title)
             continue
         stats["sections"] += 1
         stats["specs"] += len(specs)
