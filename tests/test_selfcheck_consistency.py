@@ -78,3 +78,18 @@ def test_validity_row_says_what_it_does_not_cover():
     """成立性「全部通过」只说明句子是条用例，必须点明名字出处看另一维。"""
     rows = _rows([_case(1)], {"requirement": PRD})
     assert "事实核对" in rows["成立性核对（V1-V10）"]
+
+
+def test_missing_units_row_lists_unproduced_units():
+    """分批部分失败必须写进自检表：否则评审拿到的是「少模块但看起来正常」的稿子。"""
+    rows = _rows([_case(1)], {"requirement": PRD, "missing_units": [
+        {"unit": "订单管理", "part": 1, "parts": 1, "why": "失败"},
+        {"unit": "报表导出", "part": 2, "parts": 3, "why": "未产出 0 条"}]})
+    cell = rows["未生成单元"]
+    assert "订单管理：失败" in cell, cell
+    assert "报表导出（2of3）：未产出 0 条" in cell, cell
+    assert "请手动补齐或重跑" in cell
+
+
+def test_no_missing_units_row_when_all_batches_produced():
+    assert "未生成单元" not in _rows([_case(1)], {"requirement": PRD})

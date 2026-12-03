@@ -838,9 +838,13 @@ function tick(){{
       st.textContent = '运行中… 已耗时 ' + d.elapsed + ' 秒'
         + (d.count ? '，当前草稿 ' + d.count + ' 条' : '');
       setTimeout(tick, 2000);
-    }} else if(d.status === 'done'){{
-      st.innerHTML = '<span style="color:#34d399">生成完成：' + d.count
-        + ' 条用例，正在跳转审核…</span>';
+    }} else if(d.status === 'done' || d.status === 'partial'){{
+      // 部分失败也跳结果页：黄条在那里说明哪几个功能单元没产出。
+      st.innerHTML = (d.status === 'partial'
+        ? '<span style="color:#fbbf24">部分完成：'
+        : '<span style="color:#34d399">生成完成：')
+        + d.count + ' 条用例' + (d.status === 'partial'
+          ? '（有功能单元未产出，请核对）' : '') + '，正在跳转审核…</span>';
       location.href = '/cases/result?jid=' + jid;
     }} else {{
       st.innerHTML = '<span style="color:#ff5c7a">生成失败：' + d.error + '</span>';
@@ -961,6 +965,23 @@ def view_cases_result(params):
     end_map = {"normal": "正常收尾", "max_iterations": "达到轮次上限",
                "fallback": "降级链产出", "error": "异常结束"}
     q_note += f" · 结束原因：{end_map.get(job.get('end_reason', ''), job.get('end_reason', ''))}"
+    # 交付结论与全集覆盖：与交付稿「说明与覆盖自检」同一口径，措辞标明非交付依据
+    # （门槛 19 是自造指标，2026-12-03 评审结论）。
+    _au = job.get("audit") or {}
+    if _au.get("summary"):
+        q_note += f" · {_au['summary']}（参考分，非交付依据）"
+    _cov = job.get("coverage") or {}
+    if _cov.get("denom"):
+        q_note += (f" · 需求点覆盖 {_cov['covered_points']}/{_cov['denom']}"
+                   f"（未覆盖 {_cov['uncovered']} 条，明细见交付稿自检表）")
+    # 部分失败：页面必须点名哪几个功能单元没产出，否则用户以为「生成完成」就交付了。
+    _miss = job.get("missing_units") or []
+    _miss_html = (f'<div class="card" style="padding:10px 16px;border-color:#e8c46a">'
+                  f'<div style="color:#e8c46a;font-weight:600">部分完成：下列功能单元'
+                  f'本次未产出用例</div><div class="hint">'
+                  f'{esc(case_jobs._missing_text(_miss))}'
+                  f'。其余模块可交付；请手动补齐，或把这些章节重跑一次。</div></div>'
+                  if _miss else "")
 
     # 质量门明细：job 自带就直接用，没有就在页面重算一遍，不改 job 结构。
     from core.generator.quality_check import RULES, check_batch
@@ -1064,6 +1085,7 @@ def view_cases_result(params):
 <div class="sub">项目：<b>{esc(project)}</b> · 共 {len(cases)} 条 ·
 待人工 <b>{len(review)}</b>（P0 {len(p0)} / 存疑 P1 {len(susp)}）·
 自动通过 {len(auto_pass)} · {esc(q_note)}</div>
+{_miss_html}
 
 <div class="card" style="padding:12px 16px">
 <div id="prog" style="font-weight:600">进度：已确认 0 / 待处理 {len(review)}</div>
@@ -1316,7 +1338,7 @@ def view_cases_regen_job(params) -> dict:
             "elapsed": int(time.time() - job["started"]) if job.get("started") else 0,
         })
     return {"ok": True, "items": items,
-            "all_done": all(x["status"] in ("done", "error", "expired")
+            "all_done": all(x["status"] in ("done", "error", "expired", "partial")
                             for x in items)}
 
 

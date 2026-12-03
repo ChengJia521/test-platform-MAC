@@ -131,6 +131,19 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
         ("覆盖页签", sheets),
         ("用例总数", f"{len(cases)} 条"),
     ]
+    # 部分失败留痕（2026-12-03 评审第 5 条）：缺的模块不会自己长出来，必须写进
+    # 评审第一眼看的这张表。单元名与块序来自分批结果，这里不含任何项目事实。
+    _miss = [m for m in (meta.get("missing_units") or []) if isinstance(m, dict)]
+    if _miss:
+        _names = []
+        for m in _miss[:12]:
+            _parts = int(m.get("parts") or 1)
+            _names.append(str(m.get("unit") or "未命名单元")
+                          + (f"（{m.get('part')}of{_parts}）" if _parts > 1 else "")
+                          + f"：{m.get('why') or '未产出'}")
+        rows.append(("未生成单元", "；".join(_names)
+                     + ("…" if len(_miss) > 12 else "")
+                     + "。其余模块可交付，请手动补齐或重跑这些单元"))
     # 标题去重必须报出来（2026-11-05 实测）：同模块同名用例在落盘前被删，此前
     # meta 里留了痕但没上表，用户只看到「通过 90 条 / 文件 77 条」对不上账，
     # 完全不知道少了 13 条、少的是哪些。删得对，但必须让人看得见。
