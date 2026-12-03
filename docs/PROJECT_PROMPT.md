@@ -165,7 +165,7 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
     本文件里出现 Mac 路径、旧模型链这类过时内容，视为未完成。
 
 ### 单文件规模
-22. **单文件 ≤300 行**，超了按职责拆，不靠删注释/合并行糊过去（工具 docstring 就是
+22. **单文件 ≤400 行**，超了按职责拆，不靠删注释/合并行糊过去（工具 docstring 就是
     模型看到的工具说明，删字等于改行为）。拆法：新模块承接整块 + 原模块
     `from .新模块 import ...` 再暴露，`graph.TOOLS` 等引用路径一个不动。
     拆之前必查三样：① 模块级可变状态被谁 `monkeypatch`（`tools._KB_DIR` 被
@@ -174,7 +174,8 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
     留在 `graph.py`，只搬旁路函数**）；② logger 名被谁按名取（`case_agent_tools`
     被 caplog 断言，改名 warn 静默丢）；③ 私有名有无跨模块 import。
     行数由 `tests/test_case_tools_split.py` 与 `tests/test_module_split_case_agent.py`
-    机械锁（后者扫整个 `case_agent` 包，任何文件超 300 行直接红）。
+    机械锁（后者扫整个 `case_agent` 包，任何文件超 400 行直接红；全仓口径见
+    `tests/test_file_size_budget.py`，LIMIT=400，core/web/scripts 都扫）。
     已拆：`graph.py` 408→271（`graph_util` 旁路工具 / `graph_run` 编排）、
     `spec.py` 403→46 门面（`spec_def`→`spec_normalize`→`spec_io` 单向依赖）、
     `prompt.py` 338→102（`prompt_sections` 正文）。
