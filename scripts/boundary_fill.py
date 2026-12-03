@@ -28,6 +28,27 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s\-/—、（）()【】「」]", "", str(s or ""))
 
 
+def _match_score(name: str, group: str) -> float:
+    """模块名与章节 path 末段的贴合度：开头实体词命中权重最高，其次最长公共子串。
+
+    首 2 字通常是实体（船舶/车辆/权限/运踪），它命中与否比「查询」「管理」这类
+    通用尾巴更能区分模块；同名不同实体的两组靠这一项就能拉开。
+    """
+    if not name or not group:
+        return 0.0
+    head = name[:2]
+    longest = 0
+    for i in range(len(name)):
+        for j in range(i + 2, len(name) + 1):
+            if name[i:j] in group:
+                longest = max(longest, j - i)
+            else:
+                break
+    if longest < 2:
+        return 0.0
+    return longest + (10 if len(head) == 2 and head in group else 0)
+
+
 def resolve_texts(modules: list[str], chapters: dict,
                   cases_text: dict[str, str] | None = None) -> dict[str, str]:
     """模块名 → 章节正文。优先级：path 末段（最可靠）→ 标题 → 正文指认。
@@ -41,17 +62,33 @@ def resolve_texts(modules: list[str], chapters: dict,
         tail = _leaf(str(ch.get("path") or ""))
         if tail:
             groups.setdefault(tail, []).append(key)
+    # 一组章节只归一个模块；「条件查询」这种叶子名会被「船舶条件查询」「车辆条件查询」
+    # 同时包含，首个命中就分配必然错配——改成打分后贪心，分不出高下就留缺口。
+    taken: set[str] = set()
+    scored: list[tuple[float, str, str, list[str]]] = []
     for m in modules:
-        # 模块名可能自带分组层级（「车辆查询 > 实时位置」），逐段参与比对
         names = [_norm(x) for x in re.split(r"[>＞]", m)]
         for tail, keys in groups.items():
             t = _norm(tail)
             if not t:
                 continue
-            if any(n and (t == n or (min(len(t), len(n)) >= 4 and (n in t or t in n)))
-                   for n in names):
-                out[m] = "\n".join(str(chapters[x].get("text") or "") for x in keys)
-                break
+            for n in names:
+                sc = _match_score(n, t)
+                if sc > 0:
+                    scored.append((sc, m, tail, keys))
+                    break
+    scored.sort(key=lambda x: x[0], reverse=True)
+    settled: dict[str, float] = {}
+    for sc, m, tail, keys in scored:
+        if m in out or tail in taken:
+            continue
+        if m in settled and settled[m] == sc:
+            # 同分并列：说明证据分不出是哪个组，宁可缺口也不错配
+            out.pop(m, None)
+            continue
+        settled[m] = sc
+        taken.add(tail)
+        out[m] = "\n".join(str(chapters[x].get("text") or "") for x in keys)
     rest = [m for m in modules if m not in out]
     return _resolve_by_then_text(rest, out, chapters, cases_text or {})
 
