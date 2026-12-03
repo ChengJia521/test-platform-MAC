@@ -90,7 +90,7 @@ def _text_cases(field, module, menu, act, note):
         out.append(_mk(
             f"必填项「{name}」为空时提交被拦截", module, menu,
             [f"清空「{name}」后点击【{act}】。", "观察「" + name + "」周边提示。"],
-            ["【" + name + "】周边出现必填校验提示元素（文案以页面为准）。",
+            ["【" + name + "】周边出现必填校验提示元素。",
              f"页面未发起新的请求：列表内容与点击前一致，页面未出现报错。"],
             note))
     lim = _MAXLEN.search(f"{field.get('value')} {field.get('check')}")
