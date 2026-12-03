@@ -1,0 +1,171 @@
+# -*- coding: utf-8 -*-
+"""按 PRD 字段表生成边界用例（空值 / 超长 / 非法值 / 数值越界）。
+
+与 `anomaly_backfill` 的边界兜底不同：这里**不发明字段**——字段名、必填、类型、
+取值约束全部来自本章 PRD 字段表（`req_structure.parse`），只有字段在本模块既有
+用例里出现过（能定位控件）才产出，否则登记缺口。
+
+四条纪律：
+① 段位+可观察物：断言写「点【动作】后出现校验提示元素 / 列表未刷新 / 页面未报错」，
+   不写「提示『xxx』」，也不写「以实测为准」——不校验文案，校验存在性。
+② 无 oracle 不造句：字段没长度上限就不生成「超长」；没格式约束就不生成「非法值」；
+   这些登记为缺口，不算边界覆盖。
+③ 控件可写性优先：只读/展示/计算类控件不生成输入类边界。
+④ 步骤数=预期数；单文件 ≤400 行。
+"""
+
+from __future__ import annotations
+
+import re
+
+from core.generator import req_structure as _rs
+
+_BOUNDARY_PREFIX = "【边界】"
+
+_RANGE = re.compile(
+    r"(?:范围|介于|取值)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*[~～\-—至]\s*(\d+(?:\.\d+)?)")
+_MAXLEN = re.compile(r"(?:最多|不超过|长度\s*[:：]?)\s*(\d+)\s*(?:位|个字符|字符|字)")
+_FMT = re.compile(r"(?:必须为|只能|格式|规则|号|码)\s*[:：]?[^\n]{0,20}(\d+)\s*位")
+
+_NUM_KIND = ("正整数", "数字", "数值", "数量", "number", "int")
+_DATE_KIND = ("日期", "时间", "date", "time")
+_ENUM_KIND = ("下拉", "单选", "复选", "枚举", "select", "选项")
+_FILE_KIND = ("上传", "文件", "file", "附件")
+_RO_KIND = ("只读", "禁用", "置灰", "自动", "回显", "计算", "展示", "标签")
+
+
+def _kind(ctrl: str, value: str) -> str:
+    s = f"{ctrl} {value}".lower()
+    if any(k in s for k in _RO_KIND):
+        return "readonly"
+    if any(k in s for k in _FILE_KIND):
+        return "file"
+    if any(k in s for k in _DATE_KIND):
+        return "date"
+    if any(k in s for k in _ENUM_KIND):
+        return "enum"
+    if any(k in s for k in _NUM_KIND):
+        return "number"
+    return "text"
+
+
+def _required(field: dict) -> bool:
+    v = str(field.get("required") or "")
+    return bool(re.search(r"必填|必录|是|Y", v)) and not re.search(r"非必填|否|N", v)
+
+
+def _mk(title, module, menu, steps, expects, note):
+    return {
+        "用例标题": _BOUNDARY_PREFIX + title,
+        "前置条件": f"1. 已登录并进入「{module}」页。",
+        "测试步骤": "\n".join(f"{i}、{s}" for i, s in enumerate(steps, 1)),
+        "预期结果": "\n".join(f"{i}、{e}" for i, e in enumerate(expects, 1)),
+        "优先级": "P1",
+        "备注": note,
+        "页面菜单": menu or module,
+        "模块": module,
+        "测试结果": "",
+        "截图": "",
+    }
+
+
+def _has_control(cases, name: str) -> bool:
+    pat = re.compile(r"[【\[「]\s*" + re.escape(name) + r"\s*[】\]」]")
+    return any(pat.search(str(c.get("测试步骤") or "")) for c in cases)
+
+
+def _action(cases) -> str:
+    from core.generator import anomaly_backfill as _ab
+    return _ab._anchor(cases, _ab._ACTION_CTX) or ""
+
+
+def _text_cases(field, module, menu, act, note):
+    name = field["name"]
+    out = []
+    if _required(field):
+        out.append(_mk(
+            f"必填项「{name}」为空时提交被拦截", module, menu,
+            [f"清空「{name}」后点击【{act}】。", "观察「" + name + "」周边提示。"],
+            ["【" + name + "】周边出现必填校验提示元素（文案以页面为准）。",
+             f"页面未发起新的请求：列表内容与点击前一致，页面未出现报错。"],
+            note))
+    lim = _MAXLEN.search(f"{field.get('value')} {field.get('check')}")
+    if lim:
+        n = int(lim.group(1))
+        out.append(_mk(
+            f"「{name}」输入超过 {n} 个字符时被长度限制", module, menu,
+            [f"在「{name}」输入 {n + 1} 个字符后点击【{act}】。", "观察长度提示与提交结果。"],
+            [f"输入被截断为 {n} 个字符，或出现长度限制提示元素。",
+             "页面未崩溃，填入合法值后再次提交可正常完成。"],
+            note))
+    fmt = _FMT.search(f"{field.get('value')} {field.get('check')}")
+    if fmt:
+        width = int(fmt.group(1))
+        bad = "A" * width
+        out.append(_mk(
+            f"「{name}」格式不符（{width} 位）时被拦截", module, menu,
+            [f"在「{name}」输入 {bad}（不符合 {width} 位格式）后点击【{act}】。",
+             "观察格式提示与提交结果。"],
+            ["出现格式校验提示元素，提交被阻止（列表内容未刷新）。",
+             "页面未报错，输入合法值后再次提交可正常完成。"],
+            note))
+    return out
+
+
+def _number_cases(field, module, menu, act, note):
+    src = f"{field.get('value')} {field.get('check')} {field.get('desc')}"
+    m = _RANGE.search(src)
+    if not m:
+        return []
+    lo, hi = m.group(1), m.group(2)
+    name = field["name"]
+    out = []
+    for label, val in ((f"小于下限 {lo}", _below(lo)), (f"大于上限 {hi}", _above(hi))):
+        out.append(_mk(
+            f"「{name}」取值{label}时被拦截", module, menu,
+            [f"在「{name}」输入 {val} 后点击【{act}】。", "观察校验提示与提交结果。"],
+            ["出现范围校验提示元素（输入框标红或提示文案），提交被阻止。",
+             f"列表内容未刷新；将「{name}」改为范围内取值（如 {lo}）后再次提交可正常完成。"],
+            note))
+    return out
+
+
+def _below(low: str) -> str:
+    n = float(low)
+    return str(int(n) - 1) if n >= 1 else "0"
+
+
+def _above(high: str) -> str:
+    n = float(high)
+    return str(int(n) + 1)
+
+
+def plan(module: str, menu: str, cases: list[dict],
+         chapter_text: str) -> tuple[list[dict], list[str]]:
+    """返回 (新增边界用例, 缺口说明)。缺口 = 有字段但无法产出边界的原因。"""
+    cases = list(cases or [])
+    act = _action(cases)
+    fields = _rs.parse(chapter_text or "").get("fields") or []
+    if not fields:
+        return [], [f"{module}：本章未解析出字段表，未生成边界"]
+    if not act:
+        return [], [f"{module}：模块内取不到动作控件，未生成边界"]
+    note = "边界条件取自 PRD 字段表；校验提示文案以页面实际为准，只校验提示元素存在。"
+    out, gaps, seen = [], [], set()
+    for f in fields:
+        name = str(f.get("name") or "").strip()
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        kind = _kind(f"{f.get('control')} ", f"{f.get('value')} ")
+        if kind in ("readonly", "file", "date", "enum"):
+            gaps.append(f"{module}：「{name}」（{kind}）本批不生成边界")
+            continue
+        if not _has_control(cases, name):
+            gaps.append(f"{module}：「{name}」在本模块用例里定位不到控件，未生成边界")
+            continue
+        made = (_number_cases if kind == "number" else _text_cases)(f, module, menu, act, note)
+        if not made:
+            gaps.append(f"{module}：「{name}」PRD 未给必填/长度/格式/范围，无 oracle 不生成")
+        out.extend(made)
+    return out, gaps
