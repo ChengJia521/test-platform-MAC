@@ -21,7 +21,9 @@ from core.generator import chapter_scope
 
 # path 末段的功能编号前缀（FR-UCA-001 / UC-01 / 3.1 之类），剥掉才是模块名
 _MOD_NO = re.compile(r"^(?:[A-Z]{2,}[-_]?[A-Z0-9-]*\s+|\d+[.、]\s*)")
+from core.agents.case_agent.case_ids import next_case_ids
 from scripts.repair_six_dims import read_delivery, write_delivery
+from scripts.refresh_selfcheck import refresh_derived
 
 
 def _norm(s: str) -> str:
@@ -199,20 +201,14 @@ def _append_rows(wb, loc, idx, first, new_cases) -> None:
     from core.agents.case_agent.spec_def import ID_COL, STANDARD_COLS as COLS
 
     fallback = loc[id(first)][0]
-    # 编号必须全工作簿唯一（2026-12-03）：只扫目标 sheet 会与别的 sheet 撞号，
-    # 实测商数稿 25 个重复、冷链 137 个，同号出现在两个模块里无法引用。
-    next_no = max([int(str(wb[s].cell(r, idx[s][ID_COL] + 1).value).split("-")[-1])
-                   for s in wb.sheetnames if s in idx
-                   for r in range(2, wb[s].max_row + 1)
-                   if str(wb[s].cell(r, idx[s][ID_COL] + 1).value or "").startswith("UI-")]
-                  or [0])
-    for c in new_cases:
+    # 编号统一走 case_ids.next_case_ids（全簿最大号）：只扫本 sheet 会撞进下一个
+    # sheet 已占的号段（商数 25 组、冷链 137 组实测）。
+    for c, cid in zip(new_cases, next_case_ids(wb, "UI", len(new_cases))):
         sheet = str(c.get("模块") or "")
         if sheet not in wb.sheetnames or sheet not in idx:
             sheet = fallback
         ws, col = wb[sheet], idx[sheet]
-        next_no += 1
-        c[ID_COL] = f"UI-{next_no:03d}"
+        c[ID_COL] = cid
         row = ws.max_row + 1
         for h in COLS:
             if h in col:
@@ -273,6 +269,10 @@ def main(argv=None) -> int:
     wb.save(a.xlsx)
     print("备份:", bak)
     print("写回:", a.xlsx)
+    # 追加用例改变了用例集合，派生页（结构映射/追溯表/评审表/自检页）必须同一
+    # 动作里重拍，否则就是过期快照。失败不覆盖原稿，只打日志。
+    r = refresh_derived(a.xlsx, a.project)
+    print("派生页重拍:", "ok" if r.get("ok") else r)
     return 0
 
 

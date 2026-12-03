@@ -19,11 +19,6 @@ from core.generator import audit8, chapter_scope, quality_close
 from core.generator.case_validity_fix import fix_once
 
 
-def _tail_num(v):
-    m = re.search(r"(\d+)\s*$", str(v or ""))
-    return int(m.group(1)) if m else 0
-
-
 def _is_case_sheet(ws):
     h = [c.value for c in ws[1]]
     return ID_COL in h and all(c in h for c in STANDARD_COLS)
@@ -68,7 +63,6 @@ def repair(xlsx, project, req_files, apply=False):
     after = audit8.audit(fixed, req, project)
 
     nums = [c[ID_COL] for c in cases if c.get(ID_COL)]
-    nxt = max((_tail_num(n) for n in nums), default=0)
     prefix = re.sub(r"\d+\s*$", "", str(nums[0])) if nums else "UI-"
     added = 0
 
@@ -81,12 +75,12 @@ def repair(xlsx, project, req_files, apply=False):
                 idx = sheet_idx[ws.title]
                 for h in STANDARD_COLS:
                     ws.cell(r, idx[h] + 1).value = c.get(h, "")
-        # 2) 新增用例追加到所属模块 sheet 末尾，续全表最大编号
-        for c in fixed:
-            if c.get(ID_COL) in loc:
-                continue
-            nxt += 1
-            c[ID_COL] = f"{prefix}{nxt:03d}"
+        # 2) 新增用例追加到所属模块 sheet 末尾，编号续全簿最大号（case_ids 唯一实现）
+        from core.agents.case_agent.case_ids import next_case_ids
+
+        fresh = [c for c in fixed if c.get(ID_COL) not in loc]
+        for c, cid in zip(fresh, next_case_ids(wb, prefix, len(fresh))):
+            c[ID_COL] = cid
             ws = sheet_by_title.get(c.get("模块") or "")
             if ws is None:
                 continue

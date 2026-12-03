@@ -180,25 +180,30 @@ def fill(project: str, requirement: str, cases: list[dict], model: str = MODEL,
     return new, stats
 
 
-def append_xlsx(path: str, cases: list[dict], sheet: str = "") -> int:
-    """把新用例追加到对应模块 sheet（不存在则新建），编号续接。"""
+def append_xlsx(path: str, cases: list[dict], sheet: str = "", project: str = "") -> int:
+    """把新用例追加到对应模块 sheet（不存在则新建），编号续全簿最大号。"""
     from openpyxl import load_workbook
+
+    from core.agents.case_agent.case_ids import next_case_ids
+    from scripts.refresh_selfcheck import refresh_derived
+
     wb = load_workbook(path)
-    n = 0
-    for case in cases:
+    for case, cid in zip(cases, next_case_ids(wb, "UI", len(cases))):
         name = str(case.get("模块") or "").strip() or sheet
         ws = wb[name] if name in wb.sheetnames else None
         if ws is None:
             ws = wb.create_sheet(name)
             ws.append(COLS)
-        last = [r[0].value for r in ws.iter_rows(min_row=2, max_col=1)]
-        nums = [int(str(v).split("-")[-1]) for v in last
-                if str(v or "").startswith("UI-") and str(v).split("-")[-1].isdigit()]
         case["用例标题"] = _prefix(case.get("用例标题"))
-        case["用例编号"] = f"UI-{(max(nums) + 1) if nums else 1:03d}"
+        case["用例编号"] = cid
         ws.append([case.get(k, "") for k in COLS])
-        n += 1
+    n = len(cases)
     wb.save(path)
+    # 追加改变了用例集合，派生页必须同一动作里重拍，否则是过期快照
+    if n:
+        r = refresh_derived(path, project)
+        if not r.get("ok"):
+            print("派生页重拍跳过:", r, file=sys.stderr)
     return n
 
 

@@ -247,7 +247,9 @@ def add_cases(cases: list[dict], additions: list[dict],
     人读编号/平台号全部保持稳定，新平台号取全稿最大号续编；register 提供时
     登记新行 cell，让后续正文修复照常回写工作簿。
     """
+    from core.agents.case_agent.case_ids import next_case_ids
     from core.agents.case_agent.spec_def import STANDARD_COLS
+
     out: list[str] = []
     for add in additions or []:
         module = str(add.get("module") or "")
@@ -255,7 +257,8 @@ def add_cases(cases: list[dict], additions: list[dict],
                 if k in STANDARD_COLS}
         if not module or not str(case.get("用例标题") or ""):
             continue
-        case["用例编号"] = f"UI-{_max_platform_no(cases, wb) + 1:03d}"
+        case["用例编号"] = next_case_ids(
+            wb, "UI", 1, also=[c.get("用例编号") for c in cases])[0]
         case["模块"] = module
         cases.append(case)
         if wb is not None and module in wb.sheetnames:

@@ -159,7 +159,7 @@ def _stage_gapfill(path: str, project: str, req: str, model: str | None) -> str:
     new, stats = fill(project, req, cases, **(dict(model=model) if model else {}))
     if not new:
         return f"无缺口可补（未覆盖 {stats.get('uncovered', '?')}）"
-    append_xlsx(path, new)
+    append_xlsx(path, new, project=project)
     return f"补 {len(new)} 条｜未覆盖 {stats.get('uncovered', '?')}→{stats.get('left', '?')}"
 
 

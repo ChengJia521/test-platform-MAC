@@ -55,24 +55,40 @@ def _prev(ws, label: str) -> str:
     return ""
 
 
-def refresh(path: str, project: str = "", requirement: str = "") -> int:
-    """就地重写自检页，返回写了几行。失败抛异常，由调用方决定是否兜底。"""
-    wb = load_workbook(path)
-    old = wb[SHEET]
-    doc_cell = _prev(old, "依据文档")
-    doc = doc_cell.split("（版本：")[0].strip()
-    ver = ""
-    m = re.search(r"版本：([^；）]*)", doc_cell)
-    if m and m.group(1) and "未标注" not in m.group(1):
-        ver = m.group(1).strip()
-    m = re.search(r"覆盖章节：(.+?)）\s*$", doc_cell)
-    chapters = m.group(1).strip() if m else ""
-    pending = 0
-    if PENDING_SHEET in wb.sheetnames:
-        ws = wb[PENDING_SHEET]
-        pending = max(0, sum(1 for r in range(2, ws.max_row + 1) if ws.cell(r, 1).value))
+# 追加用例后必须重拍的派生页。待澄清清单/文档信息不在内：前者有编号副作用
+# （重算会换掉 T-xx、连带改用例备注），后者是人工填的。
+DERIVED = ("说明与覆盖自检", "结构映射", "核心流程", "通用覆盖矩阵",
+           "用例评审表", "需求追溯表", "页面菜单层级")
+
+
+def _pending_rows(wb) -> list[dict]:
+    """把「待澄清清单」读回原样（按列序：编号/问题/关联），重拍时原样传回，
+    免得重算把 T-xx 换掉、连带把用例备注里的引用打成悬空。"""
+    if PENDING_SHEET not in wb.sheetnames:
+        return []
+    ws = wb[PENDING_SHEET]
+    out = []
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if not row or not str(row[0] or "").strip():
+            continue
+        cells = [str(x or "").strip() for x in row] + ["", "", ""]
+        out.append({"id": cells[0], "question": cells[1], "ref": cells[2]})
+    return out
+
+
+def _meta_from(wb, project: str, requirement: str, pending: int) -> dict:
+    """从稿子本身还原 write_workbook 的 meta（依据文档/版本/章节取自自检页）。"""
+    doc = ver = chapters = ""
+    if SHEET in wb.sheetnames:
+        doc_cell = _prev(wb[SHEET], "依据文档")
+        doc = doc_cell.split("（版本：")[0].strip()
+        m = re.search(r"版本：([^；）]*)", doc_cell)
+        if m and m.group(1) and "未标注" not in m.group(1):
+            ver = m.group(1).strip()
+        m = re.search(r"覆盖章节：(.+?)）\s*$", doc_cell)
+        chapters = m.group(1).strip() if m else ""
     if not str(requirement or "").strip() and project:
-        # 没给需求原文就拿基线重拼：否则 FactGuard 无原文可核，会把每一条
+        # 没给需求原文就拿基线重拼：否则 FactGuard 无原文可核，会把每条
         # 页面/菜单/字段名都判成编造（实测 636 处假编造），比不重算更误导。
         from core import kb_store
         from core.generator import chapter_scope
@@ -81,12 +97,70 @@ def refresh(path: str, project: str = "", requirement: str = "") -> int:
         requirement = chapter_scope.compose(
             keys, ch, extra="", change_text="",
             background=chapter_scope.load_default_background(project), with_deps=True)
+    return {"requirement": requirement, "project": project, "source_doc": doc,
+            "version": ver, "chapters": chapters, "pending_count": pending,
+            "id_style": "v32" if "用例明细" in wb.sheetnames else ""}
+
+
+def _case_titles(wb) -> set:
+    """哪些 sheet 是用例表（要保住），其余都是派生页（可重拍）。
+
+    判据只有一条：表头前 5 列等于标准列。不要加「首格是编号」之类的兜底——
+    用例评审表/待澄清清单首列也是 UI-xxx / T-xx，会把派生页误判成用例表，
+    于是重拍时没删旧页、create_sheet 撞名出「用例评审表1」。
+    """
+    return {ws.title for ws in wb.worksheets
+            if [str(c.value or "").strip() for c in ws[1]][:5] == COLS[:5]}
+
+
+def refresh_derived(path: str, project: str = "", requirement: str = "") -> dict:
+    """重拍结构映射/追溯表/评审表/矩阵/自检页，返回 {ok, before, after}。
+
+    幂等：同一份稿子连跑两次，页数与内容稳定（派生页是 (cases, meta) 的纯函数）。
+    拿不到依据文档、或重拍后缺页时**不保存**，返回 ok=False 并把原因打出来，
+    绝不静默写空表。
+    """
+    wb = load_workbook(path)
+    groups = _groups(wb)
+    if not groups:
+        wb.close()
+        return {"ok": False, "why": "没有可读的用例 sheet"}
+    cases = [dict(c, 模块=name) for name, rows in groups.items() for c in rows]
+    pending = _pending_rows(wb)
+    meta = _meta_from(wb, project, requirement, len(pending))
+    # 结构映射页要的是「模块 → 落盘编号」，只能从稿子现场还原（顺序即 sheet 顺序）
+    meta["module_ids"] = {name: [str(c.get("用例编号") or "") for c in rows
+                                if c.get("用例编号")]
+                          for name, rows in groups.items()}
+    if not str(meta["requirement"] or "").strip():
+        meta.pop("requirement", None)  # 结构映射页无原文时不产出（而非写空表）
+    before = {t: wb[t].max_row for t in wb.sheetnames}
+    keep = _case_titles(wb)
+    for t in [s for s in wb.sheetnames if s not in keep]:
+        wb.remove(wb[t])
+    sheets.write_extra_sheets(wb, groups, cases, meta, pending=pending)
+    missing = [t for t in before if t not in keep and t not in wb.sheetnames]
+    if missing:
+        wb.close()
+        print(f"[refresh] 重拍缺页 {missing}，保留原稿不覆盖", file=sys.stderr)
+        return {"ok": False, "missing": missing, "before": before}
+    wb.save(path)
+    after = {t: (wb[t].max_row if t in wb.sheetnames else 0) for t in DERIVED}
+    wb.close()
+    return {"ok": True, "before": before, "after": after}
+
+
+def refresh(path: str, project: str = "", requirement: str = "") -> int:
+    """就地重写自检页，返回写了几行。失败抛异常，由调用方决定是否兜底。"""
+    wb = load_workbook(path)
+    old = wb[SHEET]
+    pending = 0
+    if PENDING_SHEET in wb.sheetnames:
+        ws = wb[PENDING_SHEET]
+        pending = max(0, sum(1 for r in range(2, ws.max_row + 1) if ws.cell(r, 1).value))
+    meta = _meta_from(wb, project, requirement, pending)
     groups = _groups(wb)
     cases = [c for g in groups.values() for c in g]
-    meta = {"requirement": requirement, "project": project, "source_doc": doc,
-            "version": ver, "chapters": chapters,
-            "pending_count": pending,
-            "id_style": "v32" if PENDING_SHEET in wb.sheetnames else ""}
     rows = sheets.selfcheck_block(groups, cases, meta, pending=[{}] * pending)
 
     idx = wb.sheetnames.index(SHEET)
