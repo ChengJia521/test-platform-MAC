@@ -92,3 +92,49 @@ def test_work_marks_partial_and_attaches_audit(monkeypatch):
     assert "covered_points" in job["coverage"]
     assert any("[补层账本]" in s for s in job["steps"]), job["steps"]
     assert any("部分失败" in s for s in job["steps"])
+
+
+def test_resnap_selfcheck_after_backfill_and_repair(monkeypatch, tmp_path):
+    """回灌/返修改过文本之后必须重拍派生页，否则自检页里的 D/I 分是旧的。
+
+    只钉接线：真重拍逻辑由 tests/test_selfcheck_consistency.py 覆盖。
+    """
+    from scripts import refresh_selfcheck
+    from web import case_jobs
+
+    xlsx = tmp_path / "交付.xlsx"
+    xlsx.write_bytes(b"x")                      # 只需要存在
+    calls, steps = [], []
+    monkeypatch.setattr(case_jobs, "_append_steps",
+                        lambda jid, ss: steps.extend(ss))
+    monkeypatch.setattr(refresh_selfcheck, "refresh_derived",
+                        lambda p, proj="", req="": (calls.append((p, proj, req))
+                                                    or {"ok": True}))
+
+    case_jobs._resnap_selfcheck("jid", {"file": str(xlsx)}, "商用大数据", "需求原文")
+    assert calls == [(str(xlsx), "商用大数据", "需求原文")]
+    assert any("自检页重拍" in s for s in steps)
+
+    # 没有文件就不硬拍（空路径 / 已被删掉的稿）
+    calls.clear()
+    case_jobs._resnap_selfcheck("jid", {"file": ""}, "P", "R")
+    case_jobs._resnap_selfcheck("jid", {"file": str(tmp_path / "没这文件.xlsx")}, "P", "R")
+    assert calls == []
+
+
+def test_resnap_selfcheck_failure_keeps_chain_alive(monkeypatch, tmp_path):
+    """重拍失败只记日志，不能把一次成功的生成判成 error。"""
+    from scripts import refresh_selfcheck
+    from web import case_jobs
+
+    xlsx = tmp_path / "交付.xlsx"
+    xlsx.write_bytes(b"x")
+    steps = []
+    monkeypatch.setattr(case_jobs, "_append_steps", lambda jid, ss: steps.extend(ss))
+
+    def boom(*_a, **_k):
+        raise RuntimeError("派生页炸了")
+
+    monkeypatch.setattr(refresh_selfcheck, "refresh_derived", boom)
+    case_jobs._resnap_selfcheck("jid", {"file": str(xlsx)}, "P", "R")
+    assert any("跳过" in s for s in steps)

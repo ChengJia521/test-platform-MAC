@@ -208,6 +208,9 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         # R4（2026-12-03）：按 audit8 的 D/I 判据确定性回灌缺失的文本要素。位置在
         # 补层之后（补层会合并/改写用例行）、最终落盘之前——落在后面补的内容就进
         # 不了交付稿。persist 只回写「前置条件/备注」两列，版式与编号一字不动。
+        # **顺序约束（别换）**：回灌必须在「预期结果返修」之前跑。回灌是纯确定性、
+        # 毫秒级、不依赖模型；返修要调模型且可能整段失败。放前面，返修挂了也留着
+        # 已补齐的文本；放后面则会因为返修失败把确定性的收益一起丢掉。
         try:
             from core.generator import audit_backfill
             out["cases"], _bf = audit_backfill.backfill(
@@ -265,6 +268,11 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         # 预期结果返修：就地改写 V3(无落点)/V9(照抄) 的预期为可判定断言。
         # 失败只记日志不改主结构；注意它就地改了 out["cases"] 与交付文件的预期列。
         _maybe_repair_quality(jid, out, requirement, project)
+        # **顺序约束（别换）**：自检页重拍必须在回灌与返修**都**跑完之后、且只跑
+        # 一次。上面的回灌改了前置/备注、返修改了预期列，「说明与覆盖自检」页里的
+        # D/I 分与成立条数是按旧文本算的——不重拍就是一张持续撒谎的快照；而在回灌
+        # 后立刻拍一次、返修后再拍一次也只是多付一次全表重写（336 条约 1 秒）。
+        _resnap_selfcheck(jid, out, project, requirement)
         # 返修钩子就地改了预期列与交付文件：上面那次 quality 是返修**前**算的，
         # 不回炉会报一个对不上文件的数（2026-12-03 评审）。audit8 与全集覆盖也在这里
         # 算：它们描述的是「用户最终拿到的那批用例」，不是中途草稿。
@@ -289,6 +297,25 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
                 coverage=_coverage_line(out.get("cases") or [], requirement, project))
     except Exception as e:  # noqa: BLE001
         _finish(jid, status="error", error=f"{type(e).__name__}: {e}")
+
+
+def _resnap_selfcheck(jid: str, out: dict, project: str, requirement: str) -> None:
+    """交付稿文本被改过之后，重拍结构映射/追溯表/自检页。
+
+    派生页是 (cases, meta) 的纯函数，不回灌就等于交付文件里写着旧分数。重拍失败
+    只记日志：派生页是附加信息，不该把一次成功的生成判成失败。
+    """
+    path = str(out.get("file") or "")
+    if not path or not os.path.exists(path):
+        return
+    try:
+        from scripts.refresh_selfcheck import refresh_derived
+        r = refresh_derived(path, project or "", requirement or "")
+    except Exception as e:  # noqa: BLE001  派生页坏了不该拖垮生成
+        _append_steps(jid, [f"[自检页重拍] 跳过：{type(e).__name__}: {e}"])
+        return
+    _append_steps(jid, ["[自检页重拍] ok" if r.get("ok")
+                        else f"[自检页重拍] 未重拍：{r}"])
 
 
 def _running_same(project: str, kind: str) -> list[str]:
