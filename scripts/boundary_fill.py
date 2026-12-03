@@ -89,12 +89,14 @@ def main(argv=None) -> int:
         menu = next((str(c.get("页面菜单") or "") for c in mine if c.get("页面菜单")), mod)
         new, g = bs.plan(mod, menu, mine, str(chapters[key].get("text") or ""))
         gaps.extend(g)
-        have = {str(c.get("用例标题") or "") for c in cases}
+        # 去重按「模块 + 标题」：不同模块可以有同名边界（100 行上限各模块都有）
+        have = {(str(c.get("模块") or ""), str(c.get("用例标题") or "")) for c in cases}
         for c in new:
-            if c["用例标题"] in have:
+            key = (c.get("模块") or mod, c["用例标题"])
+            if key in have:
                 continue
             cases.append(c)
-            have.add(c["用例标题"])
+            have.add(key)
             added += 1
     unmapped = [m for m in mods if m not in mapping]
     for m in unmapped:
