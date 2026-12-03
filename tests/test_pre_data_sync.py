@@ -59,10 +59,15 @@ def test_statement_uses_body_value(monkeypatch):
     assert "乙-002" in s and "甲-001" not in s, s
 
 
-def test_statement_falls_back_when_body_has_no_pool_value(monkeypatch):
+def test_statement_no_pool_value_in_body_writes_no_specific_record(monkeypatch):
+    """正文没用到池值 → 不许拿导航键冒充「环境中已存在」（2026-12-03）。
+
+    实测商数稿 190/336 条前置写同一车牌，154 条步骤压根没提车牌——平台不知道
+    这条用例要哪条数据，就该说「现场构造」，而不是断言一条没人会去查的记录。
+    """
     _use_fake(monkeypatch)
     s = pre_data.statement({}, "p", "1、清空输入框提交查询。")
-    assert "甲-001" in s, s                      # 默认导航键，环境确有数据
+    assert "甲-001" not in s and "现场构造" in s, s
 
 
 def test_statement_without_descriptor_keeps_old_behavior(monkeypatch):
@@ -83,14 +88,16 @@ def test_enrich_rewrites_mismatched_template_row(monkeypatch):
     assert "乙-002" in row and "甲-001" not in row, out
 
 
-def test_enrich_keeps_row_when_body_has_no_pool_value(monkeypatch):
+def test_enrich_drops_nav_key_row_when_body_has_no_pool_value(monkeypatch):
+    """正文没提池值时，模型/旧模板写的「导航键 = X」行要清成现场构造（2026-12-03）。"""
     _use_fake(monkeypatch)
     pre = ("1. 账号与角色：user_01。\n"
            "2. 数据起始状态：环境中已存在 资源编号 = 甲-001 的记录。\n"
            "3. 环境与版本：http://x/。\n"
            "4. 入口路径：登录后进入「甲页面」。")
     out = pre_cond.ensure(pre, "甲页面", "", body="1、清空提交查询。")
-    assert "甲-001" in out, out
+    row = [r for r in out.splitlines() if "数据起始状态" in r][0]
+    assert "甲-001" not in row and "现场构造" in row, out
 
 
 def test_enrich_never_touches_model_written_data_row(monkeypatch):
@@ -124,3 +131,14 @@ def test_build_with_body_writes_same_source_statement(monkeypatch):
     body = "1、查询 丙-003。\n2、结果区显示 1 条记录。"
     out = pre_cond.build("甲页面", "", body=body)
     assert "丙-003" in out and "甲-001" not in out, out
+
+
+def test_enrich_keeps_model_written_row_when_body_has_no_pool_value(monkeypatch):
+    """非模板形态的数据行有它自己的口径，正文没提池值也不许改成通用句。"""
+    _use_fake(monkeypatch)
+    pre = ("1. 账号与角色：user_01。\n"
+           "2. 数据起始状态：准备 3 行模板数据（含 甲-001）。\n"
+           "3. 环境与版本：http://x/。\n"
+           "4. 入口路径：登录后进入「甲页面」。")
+    out = pre_cond.ensure(pre, "甲页面", "", body="1、清空提交查询。")
+    assert "准备 3 行模板数据" in out, out

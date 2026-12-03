@@ -18,8 +18,8 @@
 平台据此抽出登记过的合法数据值，再回到用例正文里找「正文实际用的是哪几个值」：
 
     正文提到池里的值   → 数据起始状态 = 「环境中已存在 <键字段> = <那几个值> 的记录」
-    正文没提池里的值   → 维持原 key_value（导航键，环境确有数据）
-                         ——正文没提别的值就不构成矛盾，宁少报不误报
+    正文没提池里的值   → 写「由测试步骤现场构造」——平台不知道这条用例要哪条
+                         数据，就不许拿导航键冒充（见下方 2026-12-02 实测）
 
 键字段名与值池都是**项目事实**；平台只认一条语言判据——「配置值在正文里出现
 过」。换领域（订单号/交易号/设备号）零改动。
@@ -30,7 +30,7 @@ from __future__ import annotations
 import json
 import os
 
-__all__ = ["pool_values", "pick_used", "data_statement", "scope_skipped"]
+__all__ = ["pool_values", "pick_used", "nav_value", "data_statement", "scope_skipped"]
 
 # 因对象作用域不匹配而未写「环境中已存在…」的记录：(项目, 模块, 键字段)。
 # 生成侧据此把降级情况统计进自检页，而不是把「待确认」塞进用例正文。
@@ -94,6 +94,16 @@ def pick_used(project: str, body: str) -> list[str]:
     return [v for v in pool_values(project) if v and v in s]
 
 
+def nav_value(project: str) -> tuple[str, str]:
+    """前置导航用的（键字段, 键值）——与 core/ui/nav_prelude.py 同一份配置。
+
+    只给导航补步和数据行同源核对用；**不是**「本用例需要的起始数据」。
+    """
+    pre = _cfg(project, "precondition.json")
+    return (str(pre.get("key_field") or "").strip(),
+            str(pre.get("key_value") or pre.get("plate") or "").strip())
+
+
 def statement(env: dict, project: str, body: str = "",
               module: str = "") -> str:
     """「数据起始状态」一句话。
@@ -129,7 +139,7 @@ def statement(env: dict, project: str, body: str = "",
             k, v = next(iter(sets.items()))
             return f"环境中已有「{k}」数据（{v}）" if v else f"环境中已有「{k}」数据"
     pre = _cfg(project, "precondition.json")
-    key, val = pre.get("key_field"), pre.get("key_value")
+    key = pre.get("key_field")
     # 导航键属于某一类对象：项目配置 key_applies 声明它适用于哪些模块/正文关键词
     # （{key_applies: [词...]}）。不命中就先不写「已存在…」——2026-12-02 实测：
     # 对象不同的模块沿用另一类对象的键字段，执行人按前置备不到数据、无从复现。
@@ -145,7 +155,8 @@ def statement(env: dict, project: str, body: str = "",
         # 正文用的值必须与前置准备的数据同一条（99 条前置写 A 车、正文查 B 车
         # 的教训）；键名来自项目配置，值来自正文——两边都有出处。
         return f"环境中已存在 {key} = {'、'.join(used[:5])} 的记录"
-    if key and val:
-        # 环境里确有数据的那条导航键，来自项目配置而非平台猜测。
-        return f"环境中已存在 {key} = {val} 的记录"
+    # 正文没提到池值 → 平台不知道这条用例要哪条起始数据。导航键（key_value）只
+    # 服务 Playwright 前置导航（core/ui/nav_prelude.py），拿来当数据起始状态就是误报：
+    # 2026-12-02 实测商数稿 190/336 条前置写同一车牌，其中 36 条步骤查别的车、
+    # 154 条步骤压根没提车牌。宁可写「现场构造」，也不冒充「环境中已存在」。
     return "本用例所需数据由测试步骤现场构造，不依赖环境既有数据"

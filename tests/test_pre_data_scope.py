@@ -23,13 +23,15 @@ def test_scope_keeps_matching_module(monkeypatch):
     monkeypatch.setattr(pre_data, "pick_used", lambda p, b: [])
     monkeypatch.setattr(pre_data, "pool_values", lambda p: [])
     got = pre_data.statement({}, "X", body="查询车辆轨迹", module="车辆实时位置查询")
-    assert got == "环境中已存在 车牌号 = 云F03786D 的记录"
+    # 作用域命中只说明「可以用车牌」，正文没写具体车牌就不许断言某条记录存在
+    # （2026-12-03：导航键冒充数据起始状态，实测商数稿 190/336 条）。
+    assert "云F03786D" not in got and "现场构造" in got, got
 
 
-def test_no_key_applies_keeps_old_behavior(monkeypatch):
+def test_no_key_applies_never_asserts_nav_record(monkeypatch):
     monkeypatch.setattr(pre_data, "_cfg",
                         lambda p, n: {"key_field": "车牌号", "key_value": "云F03786D"})
     monkeypatch.setattr(pre_data, "pick_used", lambda p, b: [])
     monkeypatch.setattr(pre_data, "pool_values", lambda p: [])
-    assert pre_data.statement({}, "X", body="", module="任意模块") == \
-        "环境中已存在 车牌号 = 云F03786D 的记录"
+    got = pre_data.statement({}, "X", body="", module="任意模块")
+    assert "云F03786D" not in got and "现场构造" in got, got

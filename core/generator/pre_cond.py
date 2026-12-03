@@ -184,10 +184,25 @@ def _sync_data(pre_text: str, body: str, module: str, menu: str) -> str:
     from core.generator import pre_data
     project = current_project()
     used = pre_data.pick_used(project, body)
-    if not used:
-        return pre_text
     want_body = re.sub(r"^\s*\d+[、.]\s*", "",
                        build(module, menu, body).splitlines()[1]).rstrip("。")
+    if not used:
+        # 正文没用到池值 → 前置不许断言任何具体记录。只清「拿导航键冒充数据起始
+        # 状态」的行：2026-12-03 实测商数稿 190/336 条前置写同一车牌，步骤里 154 条
+        # 压根没提车牌、36 条查的是别的车。data_sets 口径不含导航键值，不受影响。
+        _kf, nav = pre_data.nav_value(project)
+        if not nav or nav in str(body or ""):
+            return pre_text
+        rows = pre_text.splitlines()
+        for i, r in enumerate(rows):
+            if not (_is_elem_row(r, "数据起始状态") and _TPL_DATA.search(r)):
+                continue
+            if nav not in r:
+                continue
+            num = re.match(r"^\s*(\d+[、.])", r)
+            rows[i] = (f"{num.group(1)} " if num else "") + want_body + "。"
+            return "\n".join(rows)
+        return pre_text
     if not all(v in want_body for v in used):
         return pre_text              # build 对这份正文没给池值口径（如登记了 data_sets）
     rows = pre_text.splitlines()
