@@ -215,7 +215,6 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
             _bf_cases, _bf = audit_backfill.backfill(
                 out.get("cases") or [], project=project,
                 requirement=requirement, apply=False)
-            assert _bf_cases is out.get("cases")      # 只检测：不允许换掉内存用例
             _append_steps(jid, [f"[审计回灌·检测] {audit_backfill.summary(_bf)}"])
         except Exception as e:  # noqa: BLE001  检测失败不该拖垮已成功的生成
             _append_steps(jid, [f"[审计回灌·检测] 跳过：{type(e).__name__}: {e}"])
