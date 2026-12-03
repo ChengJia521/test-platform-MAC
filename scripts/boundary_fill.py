@@ -33,6 +33,7 @@ def resolve_texts(modules: list[str], chapters: dict) -> dict[str, str]:
        结构）→ 在正文里找模块名，取提及次数最多的那一组父章节，拼回整段正文。
     """
     out: dict[str, str] = {}
+    used: set[str] = set()
     parents: dict[str, list[str]] = {}
     for key, ch in chapters.items():
         parents.setdefault(str(key).rsplit(".", 1)[0], []).append(key)
@@ -53,13 +54,22 @@ def resolve_texts(modules: list[str], chapters: dict) -> dict[str, str]:
         if hit:
             out[m] = str(chapters[hit].get("text") or "")
             continue
-        best, best_n = None, 0
+        # 统计类章节会一次列出一批模块名，光数次数会指错组；先给所有 (模块, 组)
+        # 打分，再按分数贪心分配，一组只归一个模块——总览章抢不到任何模块后，
+        # 其余模块就留空（记缺口），宁可缺也不错配到别人的字段表。
+        cand = []
         for par, keys in parents.items():
-            n = sum(str(chapters[x].get("text") or "").count(m) for x in keys)
-            if n > best_n:
-                best, best_n = par, n
-        if best and best_n >= 2:
-            out[m] = "\n".join(str(chapters[x].get("text") or "") for x in parents[best])
+            body = "\n".join(str(chapters[x].get("text") or "") for x in keys)
+            n = body.count(m)
+            if n >= 2:
+                cand.append((1 if 0 <= body.find(m) < 120 else 0, n, par, body))
+        cand.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        for near, n, par, body in cand:
+            if par in used:
+                continue
+            used.add(par)
+            out[m] = body
+            break
     return out
 
 

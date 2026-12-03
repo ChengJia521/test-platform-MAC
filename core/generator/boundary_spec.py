@@ -115,7 +115,7 @@ def _text_cases(field, module, menu, act, note):
             f"「{name}」输入超过 {n} 个字符时被长度限制", module, menu,
             [f"在「{name}」输入 {n + 1} 个字符后点击【{act}】。", "观察长度提示与提交结果。"],
             [f"输入被截断为 {n} 个字符，或出现长度限制提示元素。",
-             "页面未崩溃，输入框仍可继续输入。"],
+             "列表内容未刷新，页面未出现报错。"],
             note))
     fmt = _FMT.search(f"{field.get('value')} {field.get('check')}")
     if fmt:
@@ -126,7 +126,7 @@ def _text_cases(field, module, menu, act, note):
             [f"在「{name}」输入 {bad}（不符合 {width} 位格式）后点击【{act}】。",
              "观察格式提示与提交结果。"],
             ["出现格式校验提示元素，提交被阻止（列表内容未刷新）。",
-             "页面未报错，输入框仍可继续输入。"],
+             "列表内容未刷新，页面未出现报错。"],
             note))
     return out
 
