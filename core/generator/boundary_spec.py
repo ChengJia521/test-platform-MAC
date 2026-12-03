@@ -162,6 +162,71 @@ def _rule_cases(text: str, module: str, menu: str, act: str, note: str) -> list[
         note + "断言只校验提示元素与条数，不校验提示文案；本条只做无效输入校验，不产生业务数据，执行后清除已填内容并还原。")]
 
 
+# 时段上限（「单次查询时段≤ 7天」「最长 6 个月内」）：超了就查询不成立，
+# 这是 PRD 写死的 oracle，不是猜的阈值。
+_SPAN = re.compile(r"(?:单次|最多|不超过|最长|≤|<=)\s*(\d+)\s*(天|日|小时|个月)")
+_EXT = re.compile(r"\.[a-zA-Z]{2,5}\b")
+_SEP = re.compile(r"[/、，,]")
+
+
+def _date_cases(field, module, menu, act, note, text):
+    name = field["name"]
+    src = f"{field.get('value')} {field.get('check')} {field.get('desc')} {text}"
+    out = []
+    m = _SPAN.search(src) or _SPAN.search(f"{field.get('desc')} {text}")
+    if m:
+        n, unit = m.group(1), m.group(2)
+        out.append(_mk(
+            f"「{name}」跨度超过 {n} {unit}时被拦截", module, menu,
+            [f"在「{name}」中选择开始时间，结束时间取开始时间之后 {int(n) + 1} {unit}。",
+             f"点击【{act}】，观察提示与列表。"],
+            ["页面出现跨度上限提示元素，查询未发起（列表内容未刷新）。",
+             f"把跨度缩小到 {n} {unit}以内再次查询，列表出现数据。"],
+            note))
+    out.append(_mk(
+        f"「{name}」结束时间早于开始时间时被拦截", module, menu,
+        [f"在「{name}」中把结束时间选为早于开始时间。", f"点击【{act}】，观察提示与列表。"],
+        ["页面出现时间顺序校验提示元素，查询未发起（列表内容未刷新）。",
+         "把结束时间改为晚于开始时间后再次查询，列表出现数据。"],
+        note))
+    return out
+
+
+def _enum_cases(field, module, menu, act, note):
+    name = field["name"]
+    values = [v.strip() for v in _SEP.split(str(field.get("value") or "")) if 1 <= len(v.strip()) <= 10]
+    out = []
+    if _required(field):
+        out.append(_mk(
+            f"必选项「{name}」未选择时提交被拦截", module, menu,
+            [f"「{name}」保持默认未选状态，直接点击【{act}】。", f"观察「{name}」周边提示。"],
+            [f"【{name}】周边出现必选校验提示元素。",
+             "页面未发起新的请求：列表内容与点击前一致，页面未出现报错。"],
+            note))
+    if len(values) >= 2:
+        out.append(_mk(
+            f"下拉「{name}」的可选值与需求一致", module, menu,
+            [f"展开「{name}」下拉，逐项核对可选值。", "核对需求给出的取值清单。"],
+            [f"下拉选项为：{'、'.join(values)}，与需求一致。",
+             "不出现需求之外的选项，也不缺项。"],
+            note))
+    return out
+
+
+def _file_cases(field, module, menu, act, note):
+    name = field["name"]
+    exts = sorted(set(m.group(0).lower() for m in _EXT.finditer(str(field.get("value") or ""))))
+    if not exts:
+        return []
+    bad = ".csv" if exts[0] != ".csv" else ".txt"
+    return [_mk(
+        f"「{name}」上传不支持的格式时被拦截", module, menu,
+        [f"在「{name}」选择一份 {bad} 文件上传。", "观察提示与后续区域。"],
+        ["页面出现格式不支持提示元素，文件未进入解析结果区。",
+         f"改用 {exts[0]} 文件再次上传，可进入解析结果区。"],
+        note)]
+
+
 def plan(module: str, menu: str, cases: list[dict],
          chapter_text: str) -> tuple[list[dict], list[str]]:
     """返回 (新增边界用例, 缺口说明)。缺口 = 有字段但无法产出边界的原因。"""
@@ -182,13 +247,20 @@ def plan(module: str, menu: str, cases: list[dict],
             continue
         seen.add(name)
         kind = _kind(f"{f.get('control')} ", f"{f.get('value')} ")
-        if kind in ("readonly", "file", "date", "enum"):
-            gaps.append(f"{module}：「{name}」（{kind}）本批不生成边界")
+        if kind == "readonly":
+            gaps.append(f"{module}：「{name}」（只读/展示）不生成输入类边界")
             continue
         if not _has_control(cases, name):
             gaps.append(f"{module}：「{name}」在本模块用例里定位不到控件，未生成边界")
             continue
-        made = (_number_cases if kind == "number" else _text_cases)(f, module, menu, act, note)
+        if kind == "date":
+            made = _date_cases(f, module, menu, act, note, chapter_text or "")
+        elif kind == "enum":
+            made = _enum_cases(f, module, menu, act, note)
+        elif kind == "file":
+            made = _file_cases(f, module, menu, act, note)
+        else:
+            made = (_number_cases if kind == "number" else _text_cases)(f, module, menu, act, note)
         if not made:
             gaps.append(f"{module}：「{name}」PRD 未给必填/长度/格式/范围，无 oracle 不生成")
         out.extend(made)

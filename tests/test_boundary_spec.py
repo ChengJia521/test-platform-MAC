@@ -54,3 +54,46 @@ def test_case_shape_passes_audit_dimensions():
             assert word in pre
         assert "正常" not in c["预期结果"]
         assert "清理" in c["备注"] or "还原" in c["备注"]
+
+
+DATE_CH = """
+| 字段名 | UI 控件 | 必填 | 取值/示例 | 说明 |
+|---|---|---|---|---|
+| 查询时段 | 日期时间选择器 | 必填 | 2026-05-25 起 | 单次查询时段≤ 7天 |
+"""
+
+ENUM_CH = """
+| 字段名 | UI 控件 | 必填 | 取值/示例 | 说明 |
+|---|---|---|---|---|
+| 车牌颜色 | 下拉框 | 必填 | 蓝色/黄色/黄绿色 | 其余为错误取值 |
+"""
+
+FILE_CH = """
+| 字段名 | UI 控件 | 必填 | 取值/示例 | 说明 |
+|---|---|---|---|---|
+| 模板文件 | 上传组件 | 必填 | .xlsx 模板 | 仅支持模板格式 |
+"""
+
+CASES2 = [{"测试步骤": "1、在「查询时段」选择时间，在「车牌颜色」下拉选择，上传「模板文件」。\n2、点击【查询】。",
+           "模块": "示例模块"}]
+
+
+def test_date_span_and_order_cases():
+    out, gaps = bs.plan("示例模块", "示例菜单", CASES2, DATE_CH)
+    titles = " ".join(c["用例标题"] for c in out)
+    assert "跨度超过 7 天" in titles and "结束时间早于开始时间" in titles
+    assert all("以实测为准" not in c["预期结果"] for c in out)
+
+
+def test_enum_required_and_option_fidelity():
+    out, _ = bs.plan("示例模块", "示例菜单", CASES2, ENUM_CH)
+    titles = " ".join(c["用例标题"] for c in out)
+    assert "未选择时提交被拦截" in titles and "可选值与需求一致" in titles
+    body = " ".join(c["预期结果"] for c in out if "可选值" in c["用例标题"])
+    assert "蓝色、黄色、黄绿色" in body
+
+
+def test_file_unsupported_format():
+    out, _ = bs.plan("示例模块", "示例菜单", CASES2, FILE_CH)
+    assert any("不支持的格式" in c["用例标题"] for c in out)
+    assert any(".xlsx" in c["预期结果"] for c in out)
