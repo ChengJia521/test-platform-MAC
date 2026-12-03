@@ -291,4 +291,28 @@ def warning_lines(res: dict, limit: int = 5) -> list[str]:
     return out
 
 
-__all__ = ["audit", "warning_lines"]
+_QUOTED = re.compile(r"[「“\"]([^」”\"\n]{2,40})[」”\"]")
+_PROMPT_WORD = re.compile(
+    r"请输入|请选择|请填写|不能为空|不允许|失败|错误|格式|超限|无效|成功|已|正在|提示")
+
+
+def bad_wordings(cases: list[dict], requirement: str = "") -> list[tuple[str, str]]:
+    """预期/步骤里引号包住的**页面提示文案**，需求原文里却查不到 → (标题, 文案)。
+
+    A 维只核字段名与数值，这类文案逃得过去（2026-12-03 实测 UI-005「请输入车牌号」、
+    UI-007「车牌号格式错误」在 PRD 3.3.1/3.3.2 里都没有）。只收带提示类动词的串，
+    字段值、枚举值（「云F03786D」「蓝色」）不算，避免假阳。
+    """
+    req = re.sub(r"\s+", "", requirement or "")
+    out: list[tuple[str, str]] = []
+    for c in cases or []:
+        txt = f"{c.get('测试步骤') or ''}\n{c.get('预期结果') or ''}"
+        for w in _QUOTED.findall(txt):
+            w2 = re.sub(r"\s+", "", w)
+            if len(w2) < 4 or not _PROMPT_WORD.search(w2) or w2 in req:
+                continue
+            out.append((str(c.get("用例标题") or ""), w))
+    return out
+
+
+__all__ = ["audit", "bad_wordings", "warning_lines"]
