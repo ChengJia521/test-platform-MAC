@@ -192,7 +192,7 @@ def _resolve_by_then_text(modules: list[str], out: dict, chapters: dict,
 
 
 def _append_rows(wb, loc, idx, first, new_cases) -> None:
-    """新用例没有行号：按「模块」写进同名 sheet 末尾，编号按该 sheet 最大号续编。
+    """新用例没有行号：按「模块」写进同名 sheet 末尾，编号续全表最大号。
 
     交付稿是「一个模块一个 sheet」，全塞进第一个 sheet 会让模块列与页签对不上。
     """
