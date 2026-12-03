@@ -67,10 +67,13 @@ env -u PYTHONPATH .venv/Scripts/python.exe -m pytest tests -q -p no:randomly
 `case_agent.llm.get_llm()`（`web_agent` 复用）、`generator/health.py` 的健康检查链。
 配置写坏时保留上一份可用配置，错误见 `model_config.status()["error"]`。
 
-**审计回灌**（`core/generator/audit_backfill.py` → `web/case_jobs._work`）：补层跑完、
-质量自检之前，按 audit8 的 D（前置四要素）/I（清理说明）判据确定性补一遍文本，
-不改判据不调模型，找不到依据（项目没登记账号/base_url、菜单不在真机菜单树、步骤为空）
-就不补并计入 `skipped`。判据正则直接 import `audit8_dims`，**尺子只有一把**。
+**审计回灌·检测**（`core/generator/audit_backfill.py` → `web/case_jobs._work`）：补层跑完、
+质量自检之前，按 audit8 的 D（前置四要素）/I（清理说明）判据算一遍缺口，**只出统计不改盘**
+（`apply=False`，不写文件也不改内存的 `out["cases"]`），日志一行 `[审计回灌·检测] D 补 N …`。
+为什么降级：正常链路的四要素由 `spec_io.write_workbook` 里的 `pre_cond.enrich` 在落盘时补齐
+（2026-12-03 真跑实测：落盘文件 D 早已 2/2，回灌净收益 0），再 `persist` 就是同一列两套逻辑
+并行、还会丢掉 pre_cond 的重编号/去重自愈。留它是为旁路（`scripts/boundary_fill` 等直写
+xlsx 的脚本）真出缺口时有痕迹。判据正则直接 import `audit8_dims`，**尺子只有一把**。
 
 **字段校验矩阵**（`core/generator/field_spec.py` → `field_matrix.py` →
 `web/case_jobs._supplement_matrix`）：用例落库后**不经过模型**再补一轮逐字段校验用例。
