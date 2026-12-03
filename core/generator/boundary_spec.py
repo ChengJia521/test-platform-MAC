@@ -78,8 +78,23 @@ def _has_control(cases, name: str) -> bool:
     return any(pat.search(str(c.get("测试步骤") or "")) for c in cases)
 
 
-def _action(cases) -> str:
+def _action(cases, field: str = "") -> str:
+    """动作控件优先取「同一条用例里与该字段同现」的那个。
+
+    整模块取第一个动作会把查询类字段挂到【新增】上（用户管理「创建时间」实测），
+    执行人照着点会跑到新建页。
+    """
     from core.generator import anomaly_backfill as _ab
+    if field:
+        pat = re.compile(r"[【\[「]\s*" + re.escape(field) + r"\s*[】\]」]")
+        for c in cases or []:
+            step = str(c.get("测试步骤") or "")
+            if not pat.search(step):
+                continue
+            local = _ab._anchor([{"测试步骤": step, "用例标题": c.get("用例标题") or ""}],
+                                _ab._ACTION_CTX)
+            if local:
+                return local
     return _ab._anchor(cases, _ab._ACTION_CTX) or ""
 
 
@@ -253,14 +268,16 @@ def plan(module: str, menu: str, cases: list[dict],
         if not _has_control(cases, name):
             gaps.append(f"{module}：「{name}」在本模块用例里定位不到控件，未生成边界")
             continue
+        f_act = _action(cases, name) or act
         if kind == "date":
-            made = _date_cases(f, module, menu, act, note, chapter_text or "")
+            made = _date_cases(f, module, menu, f_act, note, chapter_text or "")
         elif kind == "enum":
-            made = _enum_cases(f, module, menu, act, note)
+            made = _enum_cases(f, module, menu, f_act, note)
         elif kind == "file":
-            made = _file_cases(f, module, menu, act, note)
+            made = _file_cases(f, module, menu, f_act, note)
         else:
-            made = (_number_cases if kind == "number" else _text_cases)(f, module, menu, act, note)
+            made = (_number_cases if kind == "number" else _text_cases)(
+                f, module, menu, f_act, note)
         if not made:
             gaps.append(f"{module}：「{name}」PRD 未给必填/长度/格式/范围，无 oracle 不生成")
         out.extend(made)
