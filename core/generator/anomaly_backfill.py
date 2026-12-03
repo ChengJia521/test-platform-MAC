@@ -19,6 +19,7 @@ from collections import Counter
 
 from core.generator import field_matrix as _fm
 from core.generator.dimensions import DIMENSIONS as _DIMENSIONS
+from core.generator.dimensions import _PREFIX_DIM
 
 __all__ = ["supplement", "backfill_module", "gaps"]
 
@@ -75,7 +76,8 @@ def gaps() -> list[tuple[str, str]]:
 
 # 维度前缀（【正向】【异常】…）不是控件名：宽括号后它们也会被括号正则抓到，
 # 直接拿来当锚点会写出「在【正向】输入…」这种执行不了的步骤。
-_TAGS = {v[0] for v in _DIMENSIONS.values()}
+_TAGS = {v[0] for v in _DIMENSIONS.values()} | {
+    k.strip("【】") for k, _ in _PREFIX_DIM}
 
 
 def _anchor(cases: list[dict], pat) -> str:
