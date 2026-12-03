@@ -228,6 +228,20 @@ def merge_modules(cases: list[dict]) -> tuple[list[dict], dict]:
                   "detail": {k: v for k, v in list(mapping.items())[:4]}}
 
 
+_SUFFIX = re.compile(r"[（(][^（()）]*>[^（()）]*[）)]$")
+
+
+def _title_key(title: str) -> str:
+    """标题归一：去【维度】前缀、去「（模块 > 子模块）」后缀、去空白。
+
+    后缀是跨模块改名时补的（`_dist_tag`）。不剥就会把同一条写成两个不同标题，
+    同页同场景重复落进交付稿（2026-12-03 实测 UI-033 与 UI-200 步骤预期一字不差）。
+    """
+    t = re.sub(r"^【[^】]{1,6}】", "", str(title or "").strip())
+    t = _SUFFIX.sub("", t)
+    return re.sub(r"\s+", "", t)
+
+
 def dedup_titles(cases: list[dict]) -> tuple[list[dict], dict]:
     """同名用例治理（V8 重复覆盖，2026-11-04）：标题要能区分场景。
 
@@ -248,7 +262,7 @@ def dedup_titles(cases: list[dict]) -> tuple[list[dict], dict]:
     for c in rows:
         title = str(c.get("用例标题") or "").strip()
         mod = str(c.get("模块") or "").strip()
-        key = re.sub(r"\s+", "", re.sub(r"^【[^】]{1,6}】", "", title))
+        key = _title_key(title)
         if not key:
             out.append(c)
             continue
@@ -276,9 +290,7 @@ def _seen(case: dict, kept: list[dict], mod: str, key: str) -> bool:
     for k in kept:
         if str(k.get("模块") or "").strip() != mod:
             continue
-        t = re.sub(r"\s+", "", re.sub(r"^【[^】]{1,6}】",
-                                      "", str(k.get("用例标题") or "").strip()))
-        if t == key:
+        if _title_key(k.get("用例标题")) == key:
             return True
     return False
 
