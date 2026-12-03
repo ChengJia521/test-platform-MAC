@@ -134,7 +134,12 @@ def _put(pre: str, key: str, text: str) -> str:
             rows[i] = (f"{num.group(1)}. " if num else "") + text
             return "\n".join(rows)
     nums = [int(m.group(1)) for r in rows if (m := _NUM.match(r))]
-    rows.append(f"{(max(nums) + 1) if nums else len(rows) + 1}. {text}")
+    # 原块整体无编号（手写/流程稿常见）就跟着不加号：只给新增行加号会看出「跳号」，
+    # 而给老行补号算改动已有行，两样都不做。
+    if nums and len(nums) == len(rows):
+        rows.append(f"{max(nums) + 1}. {text}")
+    else:
+        rows.append(text)
     return "\n".join(rows)
 
 

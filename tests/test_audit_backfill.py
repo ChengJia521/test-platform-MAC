@@ -79,6 +79,11 @@ def test_backfill_fills_only_what_has_evidence(monkeypatch):
     # ② 只追加，不改已有行、不动编号
     assert all(str(CASES[i]["前置条件"]).splitlines()[0] in out[i]["前置条件"]
                for i in (0, 1, 2))
+    # ③ 编号风格跟原块一致：原块每行都带号就接号，整块无号就不硬加（防"2./3."跳号）
+    pre = out[2]["前置条件"].splitlines()
+    assert pre[-1].startswith("4. ") and pre[0].startswith("1. ")
+    plain = ab._put("业务用户已登录系统并具备查询权限", "账号/角色", "账号与角色：user_001。")
+    assert plain.splitlines()[-1] == "账号与角色：user_001。"
     assert stat["D"]["filled"] == 3 and stat["I"]["filled"] == 1
     assert stat["changed"] == 3 + 1
     # ③ 判据 I 维也上去了（写型用例原来 1 条无清理，占比 1/5 > 10% → 0 分）

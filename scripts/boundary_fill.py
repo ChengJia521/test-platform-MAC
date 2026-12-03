@@ -19,6 +19,7 @@ from pathlib import Path
 # 直跑 `python scripts/boundary_fill.py` 时仓库根不在 sys.path（-m 才在）
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from core.generator import audit_backfill
 from core.generator import boundary_spec as bs
 from core.generator import chapter_scope
 
@@ -276,6 +277,13 @@ def main(argv=None) -> int:
     # 动作里重拍，否则就是过期快照。失败不覆盖原稿，只打日志。
     r = refresh_derived(a.xlsx, a.project)
     print("派生页重拍:", "ok" if r.get("ok") else r)
+    # 本脚本自己写盘（repair_six_dims.write_delivery），不过 spec_io.write_workbook，
+    # 所以 pre_cond.enrich / quality_close 两道都不生效 —— 补边界正是交付稿 D/I 缺口
+    # 的来源。这里补同一把尺子的文本回灌（audit8 判据），补不出就不补。
+    fixed, stat = audit_backfill.backfill(cases, project=a.project)
+    if stat["changed"]:
+        audit_backfill.persist(a.xlsx, fixed)
+    print("审计回灌:", audit_backfill.summary(stat))
     return 0
 
 
