@@ -308,7 +308,8 @@ def run(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
         existing_cases: list[dict] | None = None,
         project: str = "未命名项目", kind: str = "ui",
         doc: str = "", ver: str = "", on_step=None, chunk: int = 0,
-        diff_text: str = "", fact_source: str = "") -> dict:
+        diff_text: str = "", fact_source: str = "",
+        unit: str = "") -> dict:
     """跑一次用例生成（实现见 `graph_run.run_impl`，这里只转发）。
 
     保留这个入口而不是让调用方直接 import graph_run：`graph.run` 被 web/case_jobs、
@@ -318,4 +319,5 @@ def run(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
     return run_impl(requirement, max_iterations=max_iterations,
                     existing_cases=existing_cases, project=project, kind=kind,
                     doc=doc, ver=ver, on_step=on_step, chunk=chunk,
-                    diff_text=diff_text, fact_source=fact_source)
+                    diff_text=diff_text, fact_source=fact_source,
+                    unit=unit)

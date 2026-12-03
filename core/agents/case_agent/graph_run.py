@@ -19,7 +19,8 @@ from core.agents.case_agent.graph import (DEFAULT_MAX_ITERATIONS, build_agent,
 def _instruction(requirement: str, project: str, kind: str,
                  lesson: str = "", facts: str = "", diff: str = "",
                  env_facts: str = "", library: str = "",
-                 align: str = "", chain: str = "") -> str:
+                 align: str = "", chain: str = "",
+                 prelude: str = "") -> str:
     """首轮 user 消息：把归档位置一起交给模型，省得它猜。
 
     lesson 是本项目历史打回口径（`core.generator.lesson_inject`）。放这一层而不是
@@ -54,6 +55,8 @@ def _instruction(requirement: str, project: str, kind: str,
         head += align + "\n"
     if chain:
         head += chain + "\n"
+    if prelude:
+        head += prelude + "\n"
     return head + f"需求原文：\n{requirement}"
 
 
@@ -69,7 +72,8 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
              existing_cases: list[dict] | None = None,
              project: str = "未命名项目", kind: str = "ui",
              doc: str = "", ver: str = "", on_step=None, chunk: int = 0,
-             diff_text: str = "", fact_source: str = "") -> dict:
+             diff_text: str = "", fact_source: str = "",
+             unit: str = "") -> dict:
     """跑一次用例生成。
 
     返回 {cases, count, quality, end_reason, steps, iteration}。
@@ -151,10 +155,20 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
         chain = ""
     if chain:
         log_lines.append("[链路骨架] 已注入跨模块/跨角色链路片段")
+    # 全局前置口径（术语命中/角色）：项目配置了前置章才注入，空串提示词逐字不变。
+    prelude = ""
+    try:
+        from core.generator import global_context as _gc
+        prelude = _gc.prelude(project, unit, requirement)
+    except Exception:  # noqa: BLE001
+        prelude = ""
+    if prelude:
+        log_lines.append("[前置口径] 已注入术语/角色（来自项目前置章节）")
     state = {
         "messages": [("user", _instruction(
             requirement, project, kind, lesson, facts,
-            _diff_facts(diff_text), env_facts, library, align, chain))],
+            _diff_facts(diff_text), env_facts, library, align, chain,
+            prelude))],
         "project": project,
         "requirement": requirement,
         "existing_cases": list(existing_cases or []),
