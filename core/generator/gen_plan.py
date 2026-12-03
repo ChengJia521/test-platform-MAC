@@ -224,7 +224,7 @@ def _unit_name(prefix: str, chapters: dict, keys: list[str], path: str) -> str:
     页），拿菜单名命名会让三个单元同名，合并批次时被并成一个模块。
     """
     if prefix in chapters:
-        name = str(sections.short_title(_title(chapters, prefix)) or "").strip()
+        name = _strip_code(str(sections.short_title(_title(chapters, prefix)) or "").strip())
         if name:
             return name
     # 优先用 PRD 功能标题当单元名（带出处、跨次生成稳定）：它写在二级标题上

@@ -185,3 +185,9 @@ def test_menu_falls_back_to_declared_entry(monkeypatch):
     __import__("core.generator.fact_names", fromlist=["x"]).fill_menus_by_entry(units, chapters)
     assert units[0]["menu"] == "导出中心"
     assert units[1]["menu"] == ""
+
+
+def test_unit_name_strips_function_code_prefix():
+    """PRD 功能标题带 FR-UCA-005 之类前缀时，单元名要去掉编号（与菜单闸同口径）。"""
+    chapters = {"4.1": {"title": "FR-UCA-005 使用反馈", "text": "本页只描述权限点，不给导航。"}}
+    assert gen_plan._unit_name("4.1", chapters, ["4.1"], "") == "使用反馈"
