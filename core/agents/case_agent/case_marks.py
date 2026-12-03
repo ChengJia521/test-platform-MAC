@@ -83,6 +83,22 @@ def _unclear_pending(cases: list[dict], requirement: str,
 
 
 
+def _real_entries(project: str, menu_tree) -> set[str]:
+    """真机菜单的全路径段（顶级分组 + 各功能项）都算入口出处（2026-12-03）。
+
+    `menu_tree.paths()` 首元只给叶子功能名，「顶级分组 > 叶子功能」里的分组因此
+    被判成「未声明」而逐条备注（2026-12-03 实测 86 条被同一个真实入口问候）；
+    只有分组没有子项的菜单连 paths() 都不出现，另从 grouped() 补。
+    """
+    from core.generator.fact_guard import _norm
+    real: set[str] = set()
+    for _n, _p in menu_tree.paths(project):
+        real.add(_norm(_n))
+        real.update(_norm(s) for s in str(_p).split(">") if s.strip())
+    real.update(_norm(t) for t, _i in menu_tree.grouped(project) if t)
+    return real
+
+
 def _menu_guard(cases: list[dict], requirement: str, project: str = "") -> int:
     """「页面菜单」列只许写需求里声明过的入口，写不出就留空标待确认（2026-12-01）。
 
@@ -98,7 +114,7 @@ def _menu_guard(cases: list[dict], requirement: str, project: str = "") -> int:
         from core.generator.fact_guard import _norm
         from core.ui import menu_tree
         declared = fact_names.menu_decl(requirement, _norm)
-        real = {_norm(n) for n, _p in menu_tree.paths(project)} if project else set()
+        real = _real_entries(project, menu_tree) if project else set()
     except Exception:  # noqa: BLE001
         return 0
     nopage = _no_page_modules(requirement, [c.get("模块") for c in cases])
@@ -163,7 +179,7 @@ def _steps_guard(cases: list[dict], requirement: str, project: str = "") -> int:
         from core.generator.fact_guard import _norm
         from core.ui import menu_tree
         declared = fact_names.menu_decl(requirement, _norm)
-        real = {_norm(n) for n, _p in menu_tree.paths(project)} if project else set()
+        real = _real_entries(project, menu_tree) if project else set()
     except Exception:  # noqa: BLE001
         return 0
     nopage = _no_page_modules(requirement, [c.get("模块") for c in cases])

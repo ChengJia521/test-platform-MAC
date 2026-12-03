@@ -100,3 +100,26 @@ def test_no_page_module_cannot_borrow_chapter_name():
     assert cases[0]["页面菜单"] == ""
     assert "【待确认】" in cases[0]["备注"]
     assert cases[1]["页面菜单"] == "导出中心"
+
+
+def test_steps_guard_accepts_top_menu_from_menu_tree(monkeypatch):
+    """真机菜单的顶级分组也是入口出处（2026-12-03）。
+
+    商数稿 86 条步骤写「点击菜单「铁路查询」」，铁路查询是真机顶级菜单但需求没声明
+    入口，paths() 只给叶子名 → 整批被判未声明而逐条备注。
+    """
+    from core.agents.case_agent.case_marks import _steps_guard
+    from core.ui import menu_tree
+
+    monkeypatch.setattr(menu_tree, "paths",
+                        lambda p: [("境内轨迹查询", "铁路查询 > 境内轨迹查询")])
+    monkeypatch.setattr(menu_tree, "grouped",
+                        lambda p: [("铁路查询", ["境内轨迹查询"])])
+    req = "4.3 境内轨迹查询\n功能描述：按车牌查询车辆轨迹。\n"
+    ok = {"用例标题": "T1", "模块": "境内轨迹查询",
+          "步骤": "1. 点击菜单「铁路查询」，切到境内轨迹。", "备注": ""}
+    bad = {"用例标题": "T2", "模块": "境内轨迹查询",
+           "步骤": "1. 点击菜单「跨境轨迹查询」。", "备注": ""}
+    assert _steps_guard([ok, bad], req, "商用大数据") == 1
+    assert "【待确认】" not in (ok.get("备注") or "")
+    assert "【待确认】" in bad["备注"]
