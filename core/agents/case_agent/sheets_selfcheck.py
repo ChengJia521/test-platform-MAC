@@ -95,6 +95,19 @@ def _validity_rows(cases: list[dict], meta: dict) -> list[tuple[str, str]]:
         return [("成立性核对（V1-V10）", f"未统计（{type(e).__name__}: {e}）")]
 
 
+def _semantics_rows(cases: list[dict]) -> list[tuple[str, str]]:
+    """用例语义自检 S1–S4（2026-12-04）：只报告不改文本。
+
+    与 8 维审计的分工：8 维按正则/计数打分，这四类正则判不出来但人能一眼看出
+    （前言自相矛盾、预期空槽、同模板换值、以实际表现为准）。
+    """
+    try:
+        from core.generator import case_semantics
+        return case_semantics.rows(case_semantics.scan(cases))
+    except Exception as e:  # noqa: BLE001  语义自检失败不该让写盘失败
+        return [(f"用例语义 S{k}", f"未检测（{type(e).__name__}: {e}）") for k in (1, 2, 3, 4)]
+
+
 def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
                    meta: dict | None = None) -> list[tuple[str, str]]:
     """「说明与覆盖自检」逐行内容：全部按本次结果动态填。"""
@@ -126,6 +139,7 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
     except Exception as e:  # noqa: BLE001  审计失败不该让写盘失败
         rows.append(("交付结论", f"未审计（{type(e).__name__}: {e}）"))
     rows += _validity_rows(cases, meta)
+    rows += _semantics_rows(cases)
     rows += [
         ("依据文档", f"{doc}（版本：{ver or '未标注'}；覆盖章节：{chapters}）"),
         ("覆盖页签", sheets),

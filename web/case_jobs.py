@@ -264,6 +264,11 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         # 预期结果返修：就地改写 V3(无落点)/V9(照抄) 的预期为可判定断言。
         # 失败只记日志不改主结构；注意它就地改了 out["cases"] 与交付文件的预期列。
         _maybe_repair_quality(jid, out, requirement, project)
+        try:  # 语义自检：只报告不改文本（S2 补文案=重新编造，S3 合并是评审判断）；须在返修后
+            from core.generator import case_semantics as _cs
+            _append_steps(jid, [_cs.line(_cs.scan(out.get("cases") or []))])
+        except Exception as e:  # noqa: BLE001  附加信息，不该拖垮生成
+            _append_steps(jid, [f"[语义自检] 跳过：{type(e).__name__}: {e}"])
         # **顺序约束（别换）**：自检页重拍必须在返修**之后**、且只跑一次。返修就地
         # 改了预期列，「说明与覆盖自检」页里的成立条数是按旧文本算的——不重拍就是
         # 一张持续撒谎的快照。（回灌已降级为只检测、不改文本，不再构成重拍理由，

@@ -67,6 +67,12 @@ env -u PYTHONPATH .venv/Scripts/python.exe -m pytest tests -q -p no:randomly
 `case_agent.llm.get_llm()`（`web_agent` 复用）、`generator/health.py` 的健康检查链。
 配置写坏时保留上一份可用配置，错误见 `model_config.status()["error"]`。
 
+**用例语义自检 S1–S4**（`core/generator/case_semantics.py` → `sheets_selfcheck._semantics_rows`
++ `web/case_jobs._work`）：只报告、不改文本、不删用例。四类：前置自相矛盾（未登录+账号与角色）、
+预期空槽（动词后没宾语）、等价类重复（严格桶=同字段换值，宽桶=换字段/对象**不算重复**）、
+含糊兜底（或…以实际表现为准）。为什么只报告：S2 补回文案就是重新编造，S3 合并是评审的判断。
+判据全部是通用结构词，加新维度时别引入业务字段名。
+
 **审计回灌·检测**（`core/generator/audit_backfill.py` → `web/case_jobs._work`）：补层跑完、
 质量自检之前，按 audit8 的 D（前置四要素）/I（清理说明）判据算一遍缺口，**只出统计不改盘**
 （`apply=False`，不写文件也不改内存的 `out["cases"]`），日志一行 `[审计回灌·检测] D 补 N …`。
