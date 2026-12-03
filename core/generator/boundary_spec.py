@@ -27,24 +27,25 @@ _RANGE = re.compile(
 _MAXLEN = re.compile(r"(?:最多|不超过|长度\s*[:：]?)\s*(\d+)\s*(?:位|个字符|字符|字)")
 _FMT = re.compile(r"(?:必须为|只能|格式|规则|号|码)\s*[:：]?[^\n]{0,20}(\d+)\s*位")
 
-_NUM_KIND = ("正整数", "数字", "数值", "数量", "number", "int")
-_DATE_KIND = ("日期", "时间", "date", "time")
-_ENUM_KIND = ("下拉", "单选", "复选", "枚举", "select", "选项")
-_FILE_KIND = ("上传", "文件", "file", "附件")
-_RO_KIND = ("只读", "禁用", "置灰", "自动", "回显", "计算", "展示", "标签")
+# 控件类型识别写成语言正则（不建中文词表：换项目零改动，也过词表闸）。
+_RO_RE = re.compile(r"只读|禁用|置灰|自动|回显|计算|展示|标签")
+_FILE_RE = re.compile(r"上传|文件|附件", re.I)
+_DATE_RE = re.compile(r"日期|时间|date|time", re.I)
+_ENUM_RE = re.compile(r"下拉|单选|复选|枚举|选项|select", re.I)
+_NUM_RE = re.compile(r"正整数|数字|数值|数量|number|int", re.I)
 
 
 def _kind(ctrl: str, value: str) -> str:
-    s = f"{ctrl} {value}".lower()
-    if any(k in s for k in _RO_KIND):
+    s = f"{ctrl} {value}"
+    if _RO_RE.search(s):
         return "readonly"
-    if any(k in s for k in _FILE_KIND):
+    if _FILE_RE.search(s):
         return "file"
-    if any(k in s for k in _DATE_KIND):
+    if _DATE_RE.search(s):
         return "date"
-    if any(k in s for k in _ENUM_KIND):
+    if _ENUM_RE.search(s):
         return "enum"
-    if any(k in s for k in _NUM_KIND):
+    if _NUM_RE.search(s):
         return "number"
     return "text"
 
