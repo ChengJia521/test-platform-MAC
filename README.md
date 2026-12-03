@@ -185,7 +185,7 @@ data/kb/<类别>/_shared.json      跟项目无关的通用内容（评审维度
 
 ## 开发约定
 
-- 单文件 **≤300 行**，超出必拆（UI 翻译层看 `tests/test_ui_stage9.py`，
+- 单文件 **≤400 行**，超出必拆（UI 翻译层看 `tests/test_ui_stage9.py`，
   用例 Agent 工具层看 `tests/test_case_tools_split.py`，整包行数看
   `tests/test_module_split_case_agent.py`，都是机械锁）。
   拆法固定：按职责分成新模块（如 `case_agent/tools.py` 读工具 / `tools_io.py`

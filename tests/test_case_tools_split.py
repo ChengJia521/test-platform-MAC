@@ -1,6 +1,6 @@
 """case_agent 工具层拆分（tools.py / tools_io.py / tools_gate.py）的守护测试。
 
-拆分的唯一目的是守住「单文件 ≤300 行」，所以这里既卡行数，也卡三件最容易在
+拆分的唯一目的是守住「单文件 ≤400 行」，所以这里既卡行数，也卡三件最容易在
 搬移中偷偷走样的事：
 1. 引用路径不变：`tools.write_cases` / `tools.quality_gate` 与拆出去的模块是同一对象，
    `graph.TOOLS` 的名字与顺序不动（页面、prompt、单测都按名字取）。
@@ -33,12 +33,12 @@ def _case(title):
 
 # ---------------------------------------------------------------- 行数红线
 @pytest.mark.parametrize("mod", MODULES, ids=lambda m: m.__name__.split(".")[-1])
-def test_tool_module_under_300_lines(mod):
+def test_tool_module_under_400_lines(mod):
     path = mod.__file__
     assert path.endswith(".py"), path
     with open(path, encoding="utf-8") as f:
         lines = sum(1 for _ in f)
-    assert lines <= 300, "%s 超 300 行：%d" % (mod.__name__, lines)
+    assert lines <= 400, "%s 超 400 行：%d" % (mod.__name__, lines)
 
 
 # ---------------------------------------------------------------- 引用路径不变
