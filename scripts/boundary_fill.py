@@ -25,25 +25,41 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s\-/—、（）()【】「」]", "", str(s or ""))
 
 
-def map_chapters(modules: list[str], chapters: dict) -> dict[str, str]:
-    """模块名 → 章节 key；按归一化后的标题互相包含匹配，一对一优先。"""
+def resolve_texts(modules: list[str], chapters: dict) -> dict[str, str]:
+    """模块名 → 章节正文。两种项目结构都要吃得下：
+
+    ① 章节标题就是模块名（有的项目一章一模块）→ 标题归一化后相等/互相包含；
+    ② 章节被拆成「功能描述/字段与业务规则」等碎片，标题里没有模块名（另一种项目
+       结构）→ 在正文里找模块名，取提及次数最多的那一组父章节，拼回整段正文。
+    """
     out: dict[str, str] = {}
+    parents: dict[str, list[str]] = {}
+    for key, ch in chapters.items():
+        parents.setdefault(str(key).rsplit(".", 1)[0], []).append(key)
     for m in modules:
         k = _norm(m)
         if not k:
             continue
-        best = None
+        hit = None
         for key, ch in chapters.items():
             t = _norm(ch.get("title"))
             if not t:
                 continue
             if t == k:
-                best = key
+                hit = key
                 break
-            if best is None and (k in t or t in k) and min(len(k), len(t)) >= 6:
-                best = key
-        if best:
-            out[m] = best
+            if hit is None and (k in t or t in k) and min(len(k), len(t)) >= 6:
+                hit = key
+        if hit:
+            out[m] = str(chapters[hit].get("text") or "")
+            continue
+        best, best_n = None, 0
+        for par, keys in parents.items():
+            n = sum(str(chapters[x].get("text") or "").count(m) for x in keys)
+            if n > best_n:
+                best, best_n = par, n
+        if best and best_n >= 2:
+            out[m] = "\n".join(str(chapters[x].get("text") or "") for x in parents[best])
     return out
 
 
@@ -81,13 +97,13 @@ def main(argv=None) -> int:
     base = list(cases)  # 原有行：write_delivery 只认这些 id
     chapters = chapter_scope.load_chapters(a.project)
     mods = list(dict.fromkeys(str(c.get("模块") or "") for c in cases))
-    mapping = map_chapters(mods, chapters)
+    mapping = resolve_texts(mods, chapters)
 
     added, gaps = 0, []
     for mod, key in mapping.items():
         mine = [c for c in cases if str(c.get("模块") or "") == mod]
         menu = next((str(c.get("页面菜单") or "") for c in mine if c.get("页面菜单")), mod)
-        new, g = bs.plan(mod, menu, mine, str(chapters[key].get("text") or ""))
+        new, g = bs.plan(mod, menu, mine, mapping[mod])
         gaps.extend(g)
         # 去重按「模块 + 标题」：不同模块可以有同名边界（100 行上限各模块都有）
         have = {(str(c.get("模块") or ""), str(c.get("用例标题") or "")) for c in cases}
