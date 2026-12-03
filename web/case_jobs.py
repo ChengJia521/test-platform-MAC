@@ -205,6 +205,20 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
                                        # 部分失败要落进「说明与覆盖自检」，评审打开
                                        # 文件就能看到哪几个单元没产出
                                        "missing_units": out.get("missing_units") or []})
+        # R4（2026-12-03）：按 audit8 的 D/I 判据确定性回灌缺失的文本要素。位置在
+        # 补层之后（补层会合并/改写用例行）、最终落盘之前——落在后面补的内容就进
+        # 不了交付稿。persist 只回写「前置条件/备注」两列，版式与编号一字不动。
+        try:
+            from core.generator import audit_backfill
+            out["cases"], _bf = audit_backfill.backfill(
+                out.get("cases") or [], project=project, requirement=requirement)
+            if _bf["changed"]:
+                _path = str(out.get("file") or "")
+                if _path and os.path.exists(_path):
+                    audit_backfill.persist(_path, out["cases"])
+                _append_steps(jid, [f"[审计回灌] {audit_backfill.summary(_bf)}"])
+        except Exception as e:  # noqa: BLE001  回灌失败不该拖垮已成功的生成
+            _append_steps(jid, [f"[审计回灌] 跳过：{type(e).__name__}: {e}"])
         timings = out.get("timings") or []
         llm_elapsed = float(out.get("llm_elapsed") or 0)
         # 耗时留痕：一行汇总（模型名取最后一次调用的），供和网关单请求超时窗口比对。

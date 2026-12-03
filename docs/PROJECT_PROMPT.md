@@ -67,6 +67,11 @@ env -u PYTHONPATH .venv/Scripts/python.exe -m pytest tests -q -p no:randomly
 `case_agent.llm.get_llm()`（`web_agent` 复用）、`generator/health.py` 的健康检查链。
 配置写坏时保留上一份可用配置，错误见 `model_config.status()["error"]`。
 
+**审计回灌**（`core/generator/audit_backfill.py` → `web/case_jobs._work`）：补层跑完、
+质量自检之前，按 audit8 的 D（前置四要素）/I（清理说明）判据确定性补一遍文本，
+不改判据不调模型，找不到依据（项目没登记账号/base_url、菜单不在真机菜单树、步骤为空）
+就不补并计入 `skipped`。判据正则直接 import `audit8_dims`，**尺子只有一把**。
+
 **字段校验矩阵**（`core/generator/field_spec.py` → `field_matrix.py` →
 `web/case_jobs._supplement_matrix`）：用例落库后**不经过模型**再补一轮逐字段校验用例。
 长度三种写法口径不同，改之前先看这几条：

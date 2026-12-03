@@ -8,6 +8,46 @@
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
 > 最近更新：2026-12-03（前置章注入两轮 A/B 证伪、整体回滚 `b7edfb4`，见文末「前置章」段）；2026-11-25（prompt 内容不改——两轮真机 A/B 证伪；长度口径统一到 §0.5 token 闸，基线红灯销项，见文末新「第一句话」）；2026-11-24（跨角色全链路目标完成 ✅；**主用例质量闭环目标也已完成 ✅**：两份交付 xlsx 原地修复写回，用并集基线（章节库全文∪补充需求文件）审计，冷链/商数均 18/20 zeros=[]、非豁免维度 B/C/D/F/G/I 全 2/2、无 0 分项。差的 2 分经独立复审 m03923 逐条举证属产品文案/业务口径/范围约束/业务本质——冷链 A 的 231400 是平台侧 bug 已修 `20462a4`，其余非平台能确定性修，维持 18/20 不刷分；audit8 verdict=conditional 因门槛≥19 是自造指标。详见下方「主用例质量闭环」段；**system prompt 质量优化已交付 ✅**，见下方专段；2026-11-23 补记：商数模块补全已成功（新交付 26sheet/312条/全链路20，commit `1ffaabd` 修 gen_plan 深度不齐）；冷链「13模块0用例」「44条需补用例」经三层实测均为命名映射假象无需补；生成侧质量优化（V3空壳句71条/V9照抄53条）列为新会话任务，见 §四十。）
 
+## ✅ 2026-12-03 R4：audit8 D/I 确定性回灌 + 交付稿判定改目录约定 + 结构映射棘轮定性
+
+- **① 回灌**：新增 `core/generator/audit_backfill.py`（245 行，纯函数
+  `backfill(cases, project="", requirement="") -> (cases, 统计)`，另 `persist`/`summary`）。
+  判据正则直接 import `audit8_dims`（`_D_PARTS`/`_D_NEG`/`_WRITE_ACT`/`_CLEANUP`/`_strip_paren`）
+  与 `quality_close._CLEANUP_NOTE`——**尺子只有一把，没改 audit8 一行**。补的依据：
+  账号= `env_profile.accounts[].role`；环境= `env_profile.base_url`；入口= 项目 `entry`
+  > `menu_tree.paths()` 已核实 > `menu_tree.path_of(project, module)`；数据起始= 仅当
+  测试步骤非空时的 `pre_data.statement()`。任一找不到依据就不补、记 `skipped` 并写原因。
+  接线 `web/case_jobs.py::_work`：`_supplement_matrix` 之后、`quality_check.check_batch`
+  之前，补完 `persist()` 只回写「前置条件/备注」两列（按 编号+标题 定位，跨 sheet 允许重号）。
+- **实测（商数 12 章交付稿只读拷贝）**：文件 359 条目 = 交付页 336 + 派生「全链路用例」
+  23（CH-*）。**交付 336 条口径 before 就是 D=2 I=2（"前置四要素齐全"），after 仍 2/2**；
+  任务书里"D 1/2 I 1/2"是**含派生页 359 条**口径：before D=1 I=1 → after D=1 **I=2**。
+  D 补 49 处、I 补 20 处，改写 23 条，skipped 23 条全是「入口路径：页面菜单未在真机
+  菜单树/路由表核实」（CH-* 的模块是流程名不是菜单）。persist 实测写 43 个单元格、
+  文件 23 行变化（前置 23 / 备注 20），行数与页数一致。再跑一次 changed=0（幂等）。
+  UI-256/257/258/259/092/202 一字未动（本来齐全）。
+- **根因登记**：交付稿 D/I 缺口的真正来源是 `scripts/boundary_fill.py` —— 它 `import
+  scripts.repair_six_dims.write_delivery` 原地写 xlsx，绕过 `spec_io.write_workbook`
+  （因此不过 `pre_cond.enrich`、不过 `quality_close`）。本轮按最小改动只在 `_work` 主链路
+  兜底；要不要把回灌塞进 boundary_fill 另议（会连带它的单 sheet 模块列口径问题）。
+- **② 交付稿判定**：新增 `tests/_delivery_utils.py::is_delivery_file`，**选目录约定**
+  （`**/_backup/`、`**/archive/`）+ 文件名兜底（备份/前/回写/副本/bak/copy/dry/tmp/旧）。
+  不选"最新 mtime"：mtime 在 clone/checkout 后全被重置，换机器扫出的集合不同会假红，且备份名
+  （`…-重拍派生页前-*`）恰恰比正稿新，选出来还是错的。`test_case_ids.py` 的 `_deliveries()`
+  与结构映射棘轮都改用该谓词。**33 → 32 份**：少了
+  `【商用大数据】-UI测试用例-20261202-备份-20261202-181355.xlsx`（名字就写着备份，本就该排除）。
+- **③ 结构映射 39 条**：选**丙·保留棘轮并写明**。甲已实测证伪——三份各跑
+  `refresh_selfcheck.refresh_derived` 都成功（自检页 51/51/60 行），补拍后缺口仍是
+  13/13/13（合计 39）；根因在结构映射生成器只按 PRD 功能单元产出，补边界追加的模块
+  在 PRD 无对应单元，改它等于改尺子。乙（移出 cases/**）只是让棘轮空转，且这 3 份是
+  商数 125/289 条口径唯一留档。3 份 = `…-20261202.xlsx`(13)、`…-20261202-补边界后.xlsx`(13)、
+  `…-20261203-3.1.1.1、3.1.1.2等10章.xlsx`(13)，明细已写进测试 docstring。
+- **遗留**：追加行序号接在无编号行后会出现「2./3.」跳号（`pre_cond._renumber` 只在
+  write_workbook 路径跑），属外观；`boundary_fill` 未接回灌（见上）。
+- **验证**：`python -m pytest tests -q -p no:randomly` → 2751 passed / 1 failed
+  （`test_ui_element_names.py::test_time_span_within_limit_asserts_both_values`，已用
+  `git stash` 在 HEAD 复跑证明是既有红灯，非本轮）/ 2 skipped。
+
 ## ✅ 2026-12-03 编号分配收敛 + 追加用例原子重拍派生页（commit 5ffd2d0 / a406d07 / 94912cb）
 
 - **编号唯一实现**：`core/agents/case_agent/case_ids.py::next_case_ids(wb, prefix, n, also)`。

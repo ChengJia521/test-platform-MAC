@@ -12,6 +12,7 @@ from openpyxl import Workbook, load_workbook
 from core.agents.case_agent.case_ids import next_case_ids
 from core.agents.case_agent.spec_def import ID_COL, STANDARD_COLS
 from scripts.check_case_ids import duplicates, scan
+from tests._delivery_utils import delivery_files, is_delivery_file
 
 COL = {h: i for i, h in enumerate(STANDARD_COLS)}
 
@@ -84,9 +85,23 @@ def test_append_xlsx_does_not_borrow_next_sheet_range(tmp_path):
 
 
 def _deliveries():
-    root = Path(__file__).resolve().parents[1] / "data/projects"
-    return [f for f in root.glob("*/cases/**/*.xlsx")
-            if not any(k in f.name for k in ("补边界前", "重编编号前", "回写", "重拍派生页前"))]
+    return delivery_files()
+
+
+def test_delivery_file_predicate(tmp_path):
+    """交付稿判定：目录/文件名约定说了算，新备份命名不会再被扫进来。"""
+    ui = tmp_path / "proj" / "cases" / "ui"
+    for name in ("【P】-UI测试用例-20261203.xlsx", "【P】-UI测试用例-20261203-v2备份.xlsx",
+                 "【P】-UI测试用例-20261203-dryrun.xlsx",
+                 "【P】-UI测试用例-20261203-重拍派生页前-2230.xlsx"):
+        (ui / name).parent.mkdir(parents=True, exist_ok=True)
+        (ui / name).touch()
+    ok = {p.name for p in ui.iterdir() if is_delivery_file(p)}
+    assert ok == {"【P】-UI测试用例-20261203.xlsx"}
+    arch = tmp_path / "proj" / "archive" / "ui" / "old.xlsx"
+    arch.parent.mkdir(parents=True)
+    arch.touch()
+    assert not is_delivery_file(arch)
 
 
 def test_no_duplicate_ids_in_existing_deliveries():
@@ -106,9 +121,23 @@ def test_no_duplicate_ids_in_existing_deliveries():
 def test_structure_map_covers_all_ids_or_ratchet():
     """结构映射/需求追溯表里出现的编号并集必须覆盖全部用例编号。
 
-    2026-12-03 两份当前交付件（商数 12 章 336 条、冷链 1219 条）实测 0 漏；
-    剩 39 条漏在 3 份 20261202 历史稿上——它们的结构映射只有 11 行、功能单元
-    没覆盖补边界追加的模块，属生成期缺口，不是编号问题。只许减不许增。
+    2026-12-03 两份当前交付件（商数 12 章 336 条、冷链 1219 条）实测 0 漏。
+    棘轮 39 全部来自 3 份商数历史稿，每份漏 13 条（详见断言消息）：
+
+    - `【商用大数据】-UI测试用例-20261202.xlsx`（125 条，漏 UI-113~118 等 13）
+    - `【商用大数据】-UI测试用例-20261202-补边界后.xlsx`（125 条，同上 13）
+    - `【商用大数据】-UI测试用例-20261203-3.1.1.1、3.1.1.2等10章.xlsx`（289 条，漏 UI-277~282 等 13）
+
+    为什么暂不修（2026-12-03 实测，选了"丙·保留棘轮并写明"）：
+    ① "补拍一次降到 0" 已证伪——三份各跑 `refresh_selfcheck.refresh_derived`
+       都返回成功（自检页 51/51/60 行），重算后缺口仍是 13/13/13。根因在结构映射
+       生成器：它只按 PRD 功能单元产出，补边界追加的模块在 PRD 里没有对应单元，
+       改它属于改尺子，不在本轮。
+    ② 移出 `cases/**` 只是让棘轮空转，并不消除缺口，且这 3 份是商数 125/289 条
+       口径的唯一留档，移走就再没有"补边界前 vs 补边界后"的对照物。
+    ③ SESSION_STATE.md:29 已把这三份记作"历史稿"，不是当前交付件；当前交付件是
+       `…-20261203-1、2等12章.xlsx`，0 漏。
+    只许减不许增：新增漏覆盖会直接红。
     """
     files = _deliveries()
     if not files:
