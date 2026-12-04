@@ -26,6 +26,15 @@
 - 2026-12-02 18:52 #1 控件自造硬闸落地
 - 2026-12-02 19:20 商数稿 B/H/I 全清（19/20 可交付）
 
+## ✅ 2026-12-04 全量跑暴露的三项缺陷（非功能章节/流程闸门/不可判定预期）
+
+- **非功能章节不进生成单元**：新增 `core/generator/chapter_kind.py` + `config/chapter_kind.json`，判据全结构——标题命中文档管理词表 / 正文行数≥3 且元信息行占比≥0.6 / 汇总章（`container=True` 且正文<400 字且标题带汇总词）；正文为空的章节只按标题判（docx 章节树没有正文，曾因此误排「角色管理」）。`scripts/gen_cases.py` 章节模式与 `web/case_jobs.create` 都先过滤并留痕（`[gen] 已排除非功能章节 N 个`、`[单元] …`）。冷链 496 章排除 82，`4.41` 名字由兜底「4. 功能需求详述」修正为「全量冷藏车位置更新」（`_fix_weak_names`/`_norm`/`_by_menu_tail` 从 `gen_plan.py` 迁入 `chapter_kind.py`，该文件 411→<400 行）。
+- **流程闸门放宽为结构性「串得起来」**：`chain_cases.quality_filter` 单角色不再一律丢——角色≥2 或跨页面（`【按钮】` 节点≥2，或编号步骤≥3 且 ≥2 个不同页面名词）即保留；单角色单页面仍按模块内用例丢弃。PRD 有显式旅程时 `_journey_block` 把旅程/分支清单下发并要求备注写「来源流程：…」，`coverage_gap._flow_gap` 先按该标记精确匹配再回退关键词（`备注` 也进匹配 blob，因为写出层会丢掉自定义列）。
+- **不可判定预期（S5）**：`config/fuzzy_expected.json` 三式（否定式断言/无实体动词/模糊形容词），`case_semantics._s5` 只统计不改写，自检页单行给出条数+分类+前 10 编号，`delivery_verdict` 计入 reasons（有残留即不可能 ready）。提示词侧在预期规则里补「禁页面加载X/页面无报错提示/显示行/入口可用填空」，受 §0.5 token 闸约束只做最小增量（8499 内，同时保住 `test_prompt_scene_contract` 与 `test_case_prompt_unify` 两条字面契约）。
+- 真跑：`--project 冷链流程对齐 --chapters 2.4,4.2,4.10,4.13`，184s、64 条、6 个模块（无「修订记录/发布计划/验收与上线检查」，问题一消除）；流程 4/10（旅程用例的「来源流程」标记未落盘，靠关键词命中；机制已改为写备注）；S5 8 条=12%（全为否定式断言）；verdict reject（总分 15 + 未覆盖 110/298）。产物与日志在 `data/eval/flow_align_verify/冷链-20261204/`，临时项目已归档到 `data/eval/full_run_verify/冷链全量验证-tmp_project/`，`data/projects/` 无 xlsx 变更。
+- 闸门：`test_no_new_hardcoded_vocab`/`test_criteria_comments_are_generic`/`test_file_size_budget`/`test_prompt_ondemand`/`test_prompt_scene_contract`/`test_case_prompt_unify`/`test_docx_parent_chapters_kept` 全绿；新增 `tests/test_chapter_kind.py`(6)、`tests/test_flow_alignment.py`(6)。
+- 遗留：旅程标记靠备注（写出层无自定义列）；S5 的「无实体动词」式只覆盖「显示行/显示结果」两族，其它无实体动词需补配置正则；非功能章节词表靠标题词，新 PRD 出现新文档章节名要补 `config/chapter_kind.json`。
+
 ## ✅ 2026-12-04 需求点识别只认结构 + 分母按本次范围 + 判定接覆盖（本轮）
 
 **改了什么**

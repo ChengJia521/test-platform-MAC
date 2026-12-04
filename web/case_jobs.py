@@ -127,6 +127,14 @@ def create(project: str, kind: str, requirement: str,
                           f"同时跑会互相覆盖交付文件，等它结束再点生成。")
             return jid
     ctx = regen_ctx or None
+    dropped: list[dict] = []
+    if keys:
+        # 非功能章节（修订记录/发布计划/验收标准…）当生成单元会产出测「PRD 文档本身」
+        # 的用例，在生成前就排掉并留痕；判据见 core/generator/chapter_kind.py
+        from core.generator import chapter_kind, chapter_scope
+        _ch = chapter_scope.load_chapters(project)
+        if _ch:
+            keys, dropped = chapter_kind.filter_keys(list(keys), _ch)
     _new_job(jid, project=project, kind=kind, keys=list(keys or []),
              unit_titles=dict(unit_titles or {}),
              type="regen" if ctx else "full", regen_ctx=ctx,
@@ -135,6 +143,9 @@ def create(project: str, kind: str, requirement: str,
              diff=str(diff or "").strip(),
              base_file=str(base_file or "").strip(),
              cases=[], quality=None)
+    if dropped:
+        from core.generator import chapter_kind as _ck
+        _append_steps(jid, ["[单元] " + _ck.describe(dropped)])
     _spawn(jid, _work, requirement, project, kind)
     return jid
 

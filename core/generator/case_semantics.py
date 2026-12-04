@@ -245,6 +245,35 @@ def _s3(cases: list[dict], module_of) -> tuple[list[dict], list[dict]]:
     return strict_out, wide_out
 
 
+_FUZZY: list[tuple[str, "re.Pattern"]] | None = None
+
+
+def _fuzzy() -> list:
+    """不可判定预期的检测式（config/fuzzy_expected.json，换项目只改配置）。"""
+    global _FUZZY
+    if _FUZZY is None:
+        import json
+        from pathlib import Path as _P
+        cfg = _P(__file__).resolve().parents[2] / "config" / "fuzzy_expected.json"
+        try:
+            pats = json.loads(cfg.read_text(encoding="utf-8")).get("patterns") or []
+        except Exception:                  # noqa: BLE001  配置缺失就不做该检查，不猜词表
+            pats = []
+        _FUZZY = [(p.get("name") or "?", re.compile(p.get("regex") or "(?!)"))
+                  for p in pats if p.get("regex")]
+    return _FUZZY
+
+
+def _s5(c: dict) -> dict | None:
+    """S5：预期里出现不可判定表述（只报不改，供 verdict 降级与人工确认）。"""
+    exp = str(c.get("预期结果") or "")
+    hit = [name for name, rx in _fuzzy() if exp and rx.search(exp)]
+    if not hit:
+        return None
+    return {"id": c.get("用例编号") or "", "module": c.get("模块") or "",
+            "kinds": hit, "text": exp}
+
+
 def scan(cases: list[dict], module_of=None) -> dict:
     """逐条/逐对扫描 S1–S4，返回 {S1:[], S2:[], S3:[], S4:[]}。
 
@@ -258,10 +287,12 @@ def scan(cases: list[dict], module_of=None) -> dict:
     return {"S1": [x for x in map(_s1, items) if x],
             "S2": [x for x in map(_s2, items) if x],
             "S3": strict, "S3_wide": wide,
-            "S4": [x for x in map(_s4, items) if x]}
+            "S4": [x for x in map(_s4, items) if x],
+            "S5": [x for x in map(_s5, items) if x]}
 
 
-_LABEL = {"S1": "矛盾", "S2": "空槽", "S3": "等价组", "S4": "含糊"}
+_LABEL = {"S1": "矛盾", "S2": "空槽", "S3": "等价组", "S4": "含糊",
+          "S5": "不可判定预期"}
 
 
 def line(res: dict) -> str:
@@ -305,4 +336,14 @@ def rows(res: dict) -> list[tuple[str, str]]:
     wide = res.get("S3_wide") or []
     out.append(("用例语义 S3 宽口径",
                 f"{len(wide)} 组（含跨模块同模板，仅供参考，勿直接合并）"))
+    s5 = res.get("S5") or []
+    if s5:
+        kinds: dict[str, int] = {}
+        for it in s5:
+            for k in it.get("kinds") or []:
+                kinds[k] = kinds.get(k, 0) + 1
+        detail = "、".join(f"{k} {v}" for k, v in kinds.items())
+        out.append(("需人工确认的不可判定预期",
+                    f"{len(s5)} 条（{detail}）；前 10 个编号：{ids(s5[:10])}；"
+                    f"只统计不改写，逐条给可观测实体后才可判通过"))
     return out

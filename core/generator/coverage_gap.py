@@ -21,6 +21,8 @@
 
 from __future__ import annotations
 
+import re
+
 import io
 import json
 import os
@@ -167,10 +169,14 @@ def _flow_gap(cases: list[dict], requirement: str, project: str) -> dict:
         return dict(empty, unrecognized=ex["unrecognized_chapters"],
                     note="本次需求范围不含流程章节，流程覆盖未评估")
     blobs = [" ".join(str(c.get(k) or "") for k in
-                      ("用例标题", "测试步骤", "预期结果", "模块"))
+                      ("用例标题", "测试步骤", "预期结果", "模块", "备注"))
              for c in cases or []]
+    tagged = [str(c.get("来源流程") or c.get("备注") or "") for c in cases or []]
     missing, covered = [], 0
     for f in scope:
+        # 写了「来源流程」字段的按名字精确匹配；没写才回退关键词宽松匹配
+        _nm = re.sub(r"^\s*旅程\s*\d+[A-Za-z]?\s*[：:]\s*", "", str(f["name"]))
+        by_tag = any(_nm and _nm in tg for tg in tagged)
         hit = 0
         for step in f["steps"]:
             kws = flow_extract.keywords(step)
@@ -181,7 +187,7 @@ def _flow_gap(cases: list[dict], requirement: str, project: str) -> dict:
             key = _branch_key(br)
             if any(key in b for b in blobs):
                 hit_branches.append(key)
-        if hit >= 2:
+        if by_tag or hit >= 2:
             covered += 1
             lost = [b for b in f["branches"] if _branch_key(b) not in hit_branches]
             if lost:

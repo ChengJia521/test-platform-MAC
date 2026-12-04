@@ -91,6 +91,12 @@ python scripts/platform_cli.py validate data/projects/我的项目/config/precon
 **需人工补 / 需求未写 / 可接受**（纯查询页不计入缺陷），另报需求点未覆盖数；需人工补 >0
 的稿子**不给 ready**。自检页紧随其后有一行「覆盖缺口」汇总 + ≤10 条明细。
 
+**非功能章节不进生成单元**（`core/generator/chapter_kind.py` + `config/chapter_kind.json`）：
+生成前按结构判据排掉「修订记录 / 发布计划 / 验收标准 / 术语与缩略语」这类 PRD 文档章节——
+命中通用文档标题词表，或标题与正文都没有页面/按钮/字段类结构信号，或正文很短、功能在子章节里
+的汇总章。被排除的章节写进日志（`[单元] 已排除非功能章节 N 个：…`），不静默跳过。词表在
+`config/`，换 PRD 只改配置。
+
 **流程覆盖**（`core/generator/flow_extract.py` → `coverage_gap.flow_gap`）：按「旅程/流程」标题
 把 PRD 的 `[A] → [B]`、`↘ [分支]` 切成流程，只搬原文不编步骤；编号相邻的章节只进「疑似依赖」
 建议（`inferred`/待确认），不当流程用。用例命中流程中 ≥2 个步骤关键词算覆盖，分支缺失单列。

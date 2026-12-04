@@ -239,7 +239,8 @@ def _unit_name(prefix: str, chapters: dict, keys: list[str], path: str) -> str:
     # 有菜单出处时，优先挑和菜单末段对得上的候选——一页里常先提导航父项
     # （「资源可视化」）再提本页（「线路画像」），盲取第一个会拿到父项，
     # 与交付稿的模块名对不上（2026-11-17 实测对齐率 63%→72% 就靠这一步）。
-    for cand in _by_menu_tail(cands, path):
+    from core.generator.chapter_kind import by_menu_tail
+    for cand in by_menu_tail(cands, path):
         return cand
     if cands:
         return cands[0]
@@ -251,25 +252,6 @@ def _unit_name(prefix: str, chapters: dict, keys: list[str], path: str) -> str:
 def _strip_code(s: str) -> str:
     """去掉 PRD 功能标题的编号前缀（FR-UCA-005 使用反馈 → 使用反馈）。"""
     return re.sub(r"^\s*[A-Za-z]{2,4}(?:-[A-Za-z]{2,4}){1,2}-\d{1,4}\s+", "", str(s or "")).strip()
-
-
-def _norm(text: str) -> str:
-    """比较用归一：去空白/分隔符/箭头（与 gate_sections._module_norm 同口径）。"""
-    return re.sub(r"[\s>＞\-—–_·/]+", "", str(text or ""))
-
-
-def _by_menu_tail(cands: list[str], path: str) -> list[str]:
-    """候选按「与菜单路径末段的贴合度」重排：同名 → 末段含它 → 它含末段。"""
-    if not path:
-        return []
-    segs = [_norm(s) for s in re.split(r"[>＞]", path) if s.strip()]
-    tail = segs[-1] if segs else ""
-    if not tail:
-        return []
-    same = [c for c in cands if _norm(c) == tail]
-    inside = [c for c in cands if _norm(c) and _norm(c) in tail and c not in same]
-    outside = [c for c in cands if tail in _norm(c) and c not in same and c not in inside]
-    return same + inside + outside
 
 
 _HINT: dict[tuple[int, str], str] = {}
@@ -339,10 +321,17 @@ def build(project: str) -> dict:
     if not prefixes or len(prefixes) > MAX_UNITS:   # 层级判歪（一章一节）：退回最浅层
         prefixes = sorted({k.rsplit(".", 1)[0] if "." in k else k for k in chapters},
                           key=lambda x: [int(n) for n in re.findall(r"\d+", x)] or [0])
+    from core.generator import chapter_kind
     units: list[dict] = []
+    excluded: list[dict] = []
     for p in prefixes:
         keys = unit_keys(chapters, p)
         if not keys:
+            continue
+        _res = chapter_kind.unit_role(chapters, p, len(keys) > 1)
+        if _res["role"] == "doc_structure":
+            excluded.append({"key": p, "title": chapter_kind.title_of(chapters, p),
+                             "reason": _res["reason"]})
             continue
         text = "\n".join(str((chapters.get(k) or {}).get("text") or "") for k in keys)[:MAX_TEXT]
         units.append({"name": "", "key": p, "keys": keys, "chars": len(text),
@@ -350,6 +339,8 @@ def build(project: str) -> dict:
     _assign_menus(project, units, chapters)
     for u in units:
         u["name"] = _unit_name(u["key"], chapters, u["keys"], u["menu"])
+    from core.generator import chapter_kind as _ck
+    _ck.fix_weak_names(units, chapters)
     _fill_menus_by_name(project, units)
     from core.generator import fact_names as _fn
     _fn.fill_menus_by_entry(units, chapters)
@@ -373,7 +364,9 @@ def build(project: str) -> dict:
         "ok": True, "project": project, "level": lv, "units": units,
         "gaps": gaps, "ungrounded": ungrounded,
         "summary": {"units": len(units), "chars": chars, "blocks": blocks,
-                    "grounded": len(units) - len(ungrounded), "gaps": len(gaps)},
+                    "grounded": len(units) - len(ungrounded), "gaps": len(gaps),
+                    "excluded": len(excluded)},
+        "excluded": excluded,
         "hint": ("%d 个生成单元 / %d 字 / 预估 %d 块（≈%d 次模型调用）；"
                  "%d/%d 单元有真机菜单出处；真机有 %d 项功能 PRD 未写"
                  % (len(units), chars, blocks, blocks,

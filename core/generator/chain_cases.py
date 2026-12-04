@@ -31,11 +31,11 @@ _SYSTEM = """你是资深测试设计专家。基于给定的需求片段编写�
 3. 步骤用文字描述真实页面操作，写明以谁操作；不要写纯技术实现链路（前端/服务/接口/第三方内部调用），
    也不要接口级动作（调用接口/服务端返回）。
 4. 预期结果必须可判定（写明具体状态/提示/数据变化），禁止"按规则处理/以实测为准"这类空话。
-5. 只写有多种业务主体接力的整体业务链路（发起方→处理方→结果回流→发起方再操作）；
-   单一角色连续操作（如同一用户连续查询/导出/翻页，即便中途经过系统校验或第三方查询）
-   属于模块内用例，不要写在这里。
-   每条用"涉及角色"字段列出参与操作的**不同业务主体**（发起方、处理方；
-   系统/第三方只是工具、不算主体），至少两个不同主体。
+5. 写「串得起来」的链路：多种业务主体接力（发起方→处理方→结果回流→发起方再操作），
+   或**单一角色但跨 ≥2 个页面**的主流程（如进入门户→绑定资源→申请授权→查看结果）。
+   只有单一角色且全程不跨页面的增删改查（同一列表页翻页/导出）不要写在这里。
+   每条用"涉及角色"字段列出参与操作的不同业务主体（系统/第三方只是工具、不算主体），
+   单一主体跨页面链路照写，角色字段只填实际出现的那个主体。
    涉及角色必须与测试步骤里实际出现的主体一致：步骤里只有发起方自己在操作、
    没有处理方介入的，就如实只标发起方（这类会被正确丢弃），
    绝不要为了让链路看起来跨主体而编造步骤里根本没出现的审核/运营角色。
@@ -46,6 +46,8 @@ _FLOW_START = ("下载", "上传", "录入", "提交", "新增", "选择", "查�
 _FLOW_PROC = ("校验", "审核", "处理", "回源", "分析", "优化", "落库", "轮询", "解析", "编排", "检索")
 _FLOW_BACK = ("返回", "反馈", "结果", "页面", "列表", "提示", "展示", "查看", "重新上传", "重新提交")
 _PAGE_WORD = re.compile(r"页面|列表|提示|展示|反馈|结果")
+# 页面名词：判「跨页面」时只认这些实体词，不认「显示/展示」这类观察动词
+_PAGE_NOUN = re.compile(r"页面|列表|弹窗|详情|表单|入口")
 # 步骤编号：跨项目通用的结构信号。真链路 3~6 步，单步伪链路 1 步——
 # 比枚举动作词可靠（领域词/按钮词都枚举不完，见历史 12 类业务误杀）。
 _STEP_NUM = re.compile(r"(?:^|[；;。\n])\s*\d+[.、)]")
@@ -176,10 +178,17 @@ def quality_filter(cases: list[dict]) -> tuple[list[dict], dict]:
         # 三段流转词全命中 / 跨页面节点≥2 / 步骤编号≥3。单步伪链路三者皆无才丢。
         nodes = _ui_buttons(blob)
         steps_n = len(_STEP_NUM.findall(steps))
-        if (stages < 3 and nodes < 2 and steps_n < 3) or not _PAGE_WORD.search(blob):
+        # 链路完整（任一即算）：三段流转词全命中 / 跨页面节点≥2 / 编号步骤≥3
+        # 且正文出现≥2 个不同页面名词。单步伪链路三者皆无才丢。
+        classic = (stages >= 3 or nodes >= 2 or steps_n >= 3) and bool(_PAGE_WORD.search(blob))
+        cross_page = (nodes >= 2
+                      or (steps_n >= 3 and len(set(_PAGE_NOUN.findall(blob))) >= 2))
+        if not (classic or cross_page):
             dropped["链路不完整"] += 1
             continue
-        if len(_roles(c)) < 2:
+        # 单角色不一定是伪链路：单角色跨多个页面的主流程（进入门户→绑定资源→申请授权）
+        # 正是维护者要的「串起来」。只有角色单一且没跨页面才算模块内增删改查。
+        if len(_roles(c)) < 2 and not cross_page:
             dropped["单主体"] += 1
             continue
         key = _dedup_key(c.get("用例标题") or "")
@@ -201,6 +210,7 @@ def _normalize(d: dict) -> dict | None:
         steps = "\n".join(f"{i + 1}. {str(s).strip()}" for i, s in enumerate(steps))
     return {
         "用例标题": title,
+        "来源流程": str(d.get("来源流程") or "").strip(),
         "前置条件": str(d.get("前置条件") or "").strip(),
         "测试步骤": str(steps).strip(),
         "预期结果": str(d.get("预期结果") or "").strip(),
@@ -209,6 +219,29 @@ def _normalize(d: dict) -> dict | None:
         "模块": "跨角色全链路",
         "优先级": str(d.get("优先级") or "P1").strip(),
     }
+
+
+def _journey_block(chapters: dict) -> tuple[str, list[str]]:
+    """PRD 里有显式旅程时，把旅程/分支清单当作业表下发（按旅程逐条交）。"""
+    try:
+        from core.generator import flow_extract
+        flows = [f for f in flow_extract.extract(chapters).get("flows") or []
+                 if f.get("source") == "explicit" and f.get("steps")]
+    except Exception:                      # noqa: BLE001  切不出旅程就退回原提示
+        return "", []
+    if not flows:
+        return "", []
+    import re as _re
+    lines = ["【本次 PRD 写明的旅程清单（按旅程逐条交作业，不许自由发挥）】"]
+    flows = [dict(f, name=_re.sub(r"^\s*旅程\s*\d+[A-Za-z]?\s*[：:]\s*", "", f["name"]))
+             for f in flows]
+    for f in flows[:12]:
+        lines.append("- 旅程「%s」：%s" % (f["name"], " → ".join(f["steps"])))
+        for br in (f.get("branches") or [])[:8]:
+            lines.append("    分支：%s" % br)
+    lines.append("要求：每个旅程至少一条用例，旅程下的每个分支各写一条；"
+                 "备注开头写「来源流程：%s」这样的旅程标题原文。" % flows[0]["name"])
+    return "\n".join(lines), [f["name"] for f in flows[:12]]
 
 
 def generate(chapters: dict, project: str, invoke=None,
@@ -237,8 +270,11 @@ def generate(chapters: dict, project: str, invoke=None,
     stats["source_chapters"] = len(nums)
 
     from langchain_core.messages import HumanMessage, SystemMessage
+    journey_text, journey_names = _journey_block(chapters)
+    stats["journeys"] = journey_names
     human = (
-        _chain_block(fragments)
+        ((journey_text + "\n\n") if journey_text else "")
+        + _chain_block(fragments)
         + "\n\n====== 章节原文 ======\n" + material
         + "\n\n请为上述链路编写端到端跨角色/跨页面用例，每条严格按"
           "「发起方操作 → 处理方 → 结果回流 → 发起方再操作」串联，覆盖每个分支。"

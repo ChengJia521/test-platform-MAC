@@ -121,6 +121,13 @@ def main() -> int:
             if not keys_arg:
                 print("[gen] --chapters 里没有合法章节号；先 --list-chapters 看可用章节")
                 return 2
+        from core.generator import chapter_kind
+        keys_arg, _dropped = chapter_kind.filter_keys(keys_arg, chapters)
+        if _dropped:
+            print(f"[gen] {chapter_kind.describe(_dropped)}", flush=True)
+        if not keys_arg:
+            print("[gen] 选中章节全被判为非功能章节（文档管理/模板结构），没有可生成的单元")
+            return 2
         bg = chapter_scope.normalize_keys(args.background, chapters) if args.background else []
         bg += chapter_scope.load_default_background(args.project)
         req = chapter_scope.compose(keys_arg, chapters, extra="", change_text="",

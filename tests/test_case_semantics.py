@@ -126,7 +126,7 @@ def test_scan_does_not_mutate_and_reports_all_four():
     before = [dict(c) for c in cases]
     res = cs.scan(cases, module_of=lambda c: c["模块"])
     assert cases == before
-    assert set(res) == {"S1", "S2", "S3", "S3_wide", "S4"}
+    assert set(res) == {"S1", "S2", "S3", "S3_wide", "S4", "S5"}
     assert len(res["S1"]) == 1 and len(res["S2"]) == 1 and len(res["S4"]) == 1
     assert cs.line(res).startswith("[语义自检] S1 矛盾 1｜S2 空槽 1｜S3 等价组 0｜S4 含糊 1")
     rows = cs.rows(res)

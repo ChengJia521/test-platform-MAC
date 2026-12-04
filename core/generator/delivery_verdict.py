@@ -102,6 +102,7 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "",
                "audit_uneval": uneval, "audit_eff_total": eff_total,
                "S1": len(res["S1"]), "S2": len(res["S2"]),
                "S3": len(res["S3"]), "S4": len(res["S4"]),
+               "S5": len(res.get("S5") or []),
                "S1_ids": _nums(res["S1"]), "S2_ids": _nums(res["S2"]),
                "S4_ids": _nums(res["S4"]),
                "empty_steps": len(empty_steps), "empty_steps_ids": _nums(empty_steps),
@@ -143,6 +144,16 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "",
         reasons.append(f"S2 预期空槽残留 {len(res['S2'])} 条：{_nums(res['S2'])}")
     if res["S4"]:
         reasons.append(f"S4 含糊兜底残留 {len(res['S4'])} 条：{_nums(res['S4'])}")
+    s5 = res.get("S5") or []
+    if s5:
+        kinds: dict[str, int] = {}
+        for it in s5:
+            for k in it.get("kinds") or []:
+                kinds[k] = kinds.get(k, 0) + 1
+        detail = "、".join(f"{k} {n}" for k, n in kinds.items())
+        reasons.append("不可判定预期 %d 条（%.0f%%，%s）：前 10 个编号 %s"
+                       % (len(s5), 100.0 * len(s5) / max(1, len(items)), detail,
+                          _nums(s5[:10])))
     if untyped:
         reasons.append(f"缺类型前缀 {len(untyped)} 条：{_nums(untyped)}")
     if metrics["gap_need_fix"]:
