@@ -32,13 +32,23 @@ def test_s1_expiry_flow_is_not_contradiction():
     assert cs._s1(c) is None
 
 
-def test_s1_soft_contradiction_needs_logged_in_line():
-    """会话过期 + 已登录，但用例跟登录无关 → 报；没有「已登录」行 → 不报。"""
-    hit = _c("UI-1031", "会话过期后该用户不计入在线数",
+def test_s1_logged_in_then_expired_is_legal_sequence():
+    """裁决 F：已登录 + 会话已过期是合法时序（初始态 + 操作前提），不报。
+
+    冷链 UI-1031 曾因此被误判为矛盾并长期留在残留里。
+    """
+    seq = _c("UI-1031", "会话过期后该用户不计入在线数",
              pre="1. 平台运营账号已登录\n2. 该账号会话已过期")
+    assert cs._s1(seq) is None
+    # 只有「会话已过期」也不报（没有登录侧，谈不上矛盾）
+    assert cs._s1(_c("UI-9", "会话过期", pre="1. 会话已过期")) is None
+
+
+def test_s1_not_logged_with_account_row_is_contradiction():
+    """真矛盾：未登录/无有效会话 与 账号与角色/登录后 同时出现。"""
+    hit = _c("UI-010", "未登录访问跳转登录页",
+             pre="1. 未登录系统，无有效会话\n2. 账号与角色：user_001\n5. 登录后经菜单「查询」进入")
     assert cs._s1(hit)["kind"] == "S1"
-    no = _c("UI-9", "会话过期后该用户不计入在线数", pre="1. 会话已过期")
-    assert cs._s1(no) is None
 
 
 # ---- S2 预期空槽 -----------------------------------------------------------
@@ -174,8 +184,8 @@ def test_semantics_not_written_to_pending():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    src = (root / "web/case_jobs.py").read_text(encoding="utf-8")
-    start = src.index("case_semantics", src.index("_maybe_repair_quality(jid"))
+    src = (root / "web/case_quality_pipeline.py").read_text(encoding="utf-8")
+    start = src.index("_report_semantics")
     block = src[start:start + 600]
     # 接线块只追加日志；一旦出现 pending，就是混进了要产品方回答的清单
     assert "_append_steps" in block and "pending" not in block

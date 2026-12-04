@@ -96,7 +96,7 @@ def _patch_s2(body: str) -> str:
             continue
         out = out[:v.end()] + S2_MARK + out[v.end():]
     m = cs._S2_DANGLE.search(out)
-    if m and S2_MARK not in m.group(0) and cs._slot_ok(out, m.start()):
+    if m and S2_MARK not in m.group(0) and cs._dangle_ok(out, m.start()):
         v = _VERB.match(out, m.start())
         if v:
             out = out[:v.end()] + S2_MARK + "。"

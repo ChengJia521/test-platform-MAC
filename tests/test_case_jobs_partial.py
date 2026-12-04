@@ -100,41 +100,40 @@ def test_resnap_selfcheck_after_backfill_and_repair(monkeypatch, tmp_path):
     只钉接线：真重拍逻辑由 tests/test_selfcheck_consistency.py 覆盖。
     """
     from scripts import refresh_selfcheck
-    from web import case_jobs
+    from web import case_quality_pipeline as pipe
 
     xlsx = tmp_path / "交付.xlsx"
     xlsx.write_bytes(b"x")                      # 只需要存在
     calls, steps = [], []
-    monkeypatch.setattr(case_jobs, "_append_steps",
-                        lambda jid, ss: steps.extend(ss))
+    log = lambda jid, ss: steps.extend(ss)      # noqa: E731
     monkeypatch.setattr(refresh_selfcheck, "refresh_derived",
                         lambda p, proj="", req="": (calls.append((p, proj, req))
                                                     or {"ok": True}))
 
-    case_jobs._resnap_selfcheck("jid", {"file": str(xlsx)}, "商用大数据", "需求原文")
+    pipe._resnap("jid", {"file": str(xlsx)}, "商用大数据", "需求原文", log)
     assert calls == [(str(xlsx), "商用大数据", "需求原文")]
     assert any("自检页重拍" in s for s in steps)
 
     # 没有文件就不硬拍（空路径 / 已被删掉的稿）
     calls.clear()
-    case_jobs._resnap_selfcheck("jid", {"file": ""}, "P", "R")
-    case_jobs._resnap_selfcheck("jid", {"file": str(tmp_path / "没这文件.xlsx")}, "P", "R")
+    pipe._resnap("jid", {"file": ""}, "P", "R", log)
+    pipe._resnap("jid", {"file": str(tmp_path / "没这文件.xlsx")}, "P", "R", log)
     assert calls == []
 
 
 def test_resnap_selfcheck_failure_keeps_chain_alive(monkeypatch, tmp_path):
     """重拍失败只记日志，不能把一次成功的生成判成 error。"""
     from scripts import refresh_selfcheck
-    from web import case_jobs
+    from web import case_quality_pipeline as pipe
 
     xlsx = tmp_path / "交付.xlsx"
     xlsx.write_bytes(b"x")
     steps = []
-    monkeypatch.setattr(case_jobs, "_append_steps", lambda jid, ss: steps.extend(ss))
+    log = lambda jid, ss: steps.extend(ss)      # noqa: E731
 
     def boom(*_a, **_k):
         raise RuntimeError("派生页炸了")
 
     monkeypatch.setattr(refresh_selfcheck, "refresh_derived", boom)
-    case_jobs._resnap_selfcheck("jid", {"file": str(xlsx)}, "P", "R")
+    pipe._resnap("jid", {"file": str(xlsx)}, "P", "R", log)
     assert any("跳过" in s for s in steps)

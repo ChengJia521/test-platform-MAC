@@ -263,22 +263,9 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         _maybe_chain(jid, out, project)  # 增益产物：失败只记日志，不改主用例/返回结构
         # 预期结果返修：就地改写 V3/V9 的预期列（也改了 out["cases"]），失败只记日志。
         _maybe_repair_quality(jid, out, requirement, project)
-        # 语义修正：返修（会重写预期列）之后、重拍（按最终文本算自检页）之前。
-        try:
-            from core.generator import case_semantics_fix as _cf
-            _path = str(out.get("file") or "")
-            if _path and os.path.exists(_path):
-                out["cases"], _cf_st = _cf.fix(out.get("cases") or [], project=project)
-                _cf.persist(_path, out["cases"])
-                _append_steps(jid, [_cf.line(_cf_st)])
-        except Exception as e:  # noqa: BLE001  修正失败不该拖垮已成功的生成
-            _append_steps(jid, [f"[语义修正] 跳过：{type(e).__name__}: {e}"])
-        try:
-            from core.generator import case_semantics as _cs
-            _append_steps(jid, [_cs.line(_cs.scan(out.get("cases") or []))])
-        except Exception as e:  # noqa: BLE001  附加信息，不该拖垮生成
-            _append_steps(jid, [f"[语义自检] 跳过：{type(e).__name__}: {e}"])
-        _resnap_selfcheck(jid, out, project, requirement)
+        # 语义修正 + 语义自检 + 自检页重拍：顺序与理由见模块 docstring。
+        from web.case_quality_pipeline import run as _quality_pipeline
+        _quality_pipeline(jid, out, project, requirement)
         # 上面那次 quality 是返修前算的，必须回炉；这里的数描述「用户最终拿到的用例」。
         missing = out.get("missing_units") or []
         try:
@@ -302,23 +289,6 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
     except Exception as e:  # noqa: BLE001
         _finish(jid, status="error", error=f"{type(e).__name__}: {e}")
 
-
-def _resnap_selfcheck(jid: str, out: dict, project: str, requirement: str) -> None:
-    """文本被改过之后重拍结构映射/追溯/自检页（派生页是纯函数，不回灌就写着旧分数）。
-
-    重拍失败只记日志：派生页是附加信息，不该把一次成功的生成判成失败。
-    """
-    path = str(out.get("file") or "")
-    if not path or not os.path.exists(path):
-        return
-    try:
-        from scripts.refresh_selfcheck import refresh_derived
-        r = refresh_derived(path, project or "", requirement or "")
-    except Exception as e:  # noqa: BLE001  派生页坏了不该拖垮生成
-        _append_steps(jid, [f"[自检页重拍] 跳过：{type(e).__name__}: {e}"])
-        return
-    _append_steps(jid, ["[自检页重拍] ok" if r.get("ok")
-                        else f"[自检页重拍] 未重拍：{r}"])
 
 
 def _running_same(project: str, kind: str) -> list[str]:

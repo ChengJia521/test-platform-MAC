@@ -177,14 +177,18 @@ def test_verdict_ch_cases_do_not_count_as_untyped(fake_audit):
 
 # ---- 接线顺序（源码守卫） -------------------------------------------------
 def test_work_runs_fix_after_repair_before_resnap():
-    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                     "web", "case_jobs.py")
-    src = open(p, encoding="utf-8").read()
-    i_repair = src.index("_maybe_repair_quality(jid, out")
-    i_fix = src.index("case_semantics_fix as _cf")
-    i_persist = src.index("_cf.persist(")
-    i_resnap = src.index("_resnap_selfcheck(jid, out, project, requirement)")
-    assert i_repair < i_fix < i_persist < i_resnap
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src = open(os.path.join(root, "web", "case_jobs.py"), encoding="utf-8").read()
+    pipe = open(os.path.join(root, "web", "case_quality_pipeline.py"),
+                encoding="utf-8").read()
+    # _work 里：返修之后才调质量后处理（修正绝不能早于返修，否则预期列被覆盖）
+    assert src.index("_maybe_repair_quality(jid, out") < src.index(
+        "from web.case_quality_pipeline import run as _quality_pipeline")
+    # 后处理内部（run 的调用顺序）：修正+落盘 → 自检日志 → 重拍
+    i_fix = pipe.index("_fix_semantics(jid, out")
+    i_log = pipe.index("_report_semantics(jid, out")
+    i_resnap = pipe.index("_resnap(jid, out, project, requirement")
+    assert i_fix < i_log < i_resnap and "_cf.persist(" in pipe
 
 
 def test_selfcheck_puts_verdict_first():

@@ -27,6 +27,11 @@ D. S1–S4 命中不进「待澄清清单」——那份清单只放需要产品
    会让产品方分不清哪些真要他回答（见 `rows` 与 `web/case_jobs._work` 的接线）。
 E. S2 只认逗号不认冒号；逗号后接引号/书名号放过；不为「逗号置于动宾之间」加白名单
    （中文不合法、真实 0 例）——见 `_S2_SLOT` 定义处的注释。
+F. S2 的 `_S2_DANGLE` 必须带 `re.M`，并配合主语收尾判定 `_dangle_ok`——句末动词只有
+   在「裸主语 + 动词」或「动词自起分句」时才算空槽；「…列表页，恢复列表展示」里
+   展示 是宾语尾巴（CH-001 曾被误补成「…展示（文案待实测确认）。」）。
+   S1 要区分「未登录与账号/登录行并存」（真矛盾）与「已登录 + 会话已过期」（合法
+   时序，如冷链 UI-1031）——只认前者，`未登录` 用完整词组不用裸子串。
 """
 
 from __future__ import annotations
@@ -38,10 +43,7 @@ import re
 # 软矛盾：「会话已过期」+「已登录」——多是时间序（先登录后过期），只有用例本身讲
 # 「过期→跳登录页」时才真矛盾，所以软矛盾额外看标题/步骤像不像登录流程。
 _S1_HARD = re.compile(r"未登录|无有效会话")
-_S1_SOFT = re.compile(r"会话已过期|会话过期")
 _S1_LOGIN = re.compile(r"账号与角色|登录后")
-_S1_LOGGED = re.compile(r"已登录")
-_S1_FLOW = re.compile(r"跳转登录|登录页|重新登录|再次登录")
 _S1_RECOVER = re.compile(r"重新登录|再次登录|重新进入|重新打开")   # 恢复流程，不算矛盾
 
 # ---- S2 预期空槽 -----------------------------------------------------------
@@ -59,8 +61,15 @@ _S1_RECOVER = re.compile(r"重新登录|再次登录|重新进入|重新打开")
 #   冷链「逗号后接汉字」123 例绝大多数是「提示删除成功，…」（动宾粘着，逗号在宾语后），
 #   本就匹配不到。
 _S2_SLOT = re.compile(r"(?:提示|显示|出现|展示)[，,]\s*(?![「『\"“【])")
-_S2_DANGLE = re.compile(r"(?:提示|显示|出现|展示)[，,：:]?\s*$")
+# 句末动词：必须同时是「裸主语 + 动词」的整句，否则 展示/显示 是宾语里的字
+# （裁决 F，2026-12-04）：CH-001「…返回查询结果列表页，恢复列表展示」里 展示 是
+# 「列表展示」的名词尾巴，不是"动词后无宾语"。re.M 让 $ 只认行尾（_lines 已按行切，
+# 这里防的是正文里出现软换行）。
+_S2_DANGLE = re.compile(r"(?:提示|显示|出现|展示)[，,：:]?[ \t]*$", re.M)
+# 句末动词前面只允许一个裸主语；"恢复列表"这类动宾短语一律不算（见 _dangle_ok）。
 _SUBJ_END = re.compile(r"(?:页面|系统|界面|弹窗|按钮|列表|图表|区域|输入框)$")
+# 句末动词的从句必须只有裸主语：直接复用 `_SUBJ_END` 的词表，不另立一份。
+_SUBJ_ONLY = re.compile("^" + _SUBJ_END.pattern)   # 复用主语词表，别新增一份
 _REF = re.compile(r"【[^】]{1,40}】")      # 按钮/页面引用：抹成固定占位，不算取值差异
 
 # ---- S3 等价类重复 ---------------------------------------------------------
@@ -101,13 +110,8 @@ def _s1(case: dict) -> dict | None:
         other = [x for x in pre if _S1_LOGIN.search(x)]
         if other:
             return _hit(case, "S1", f"「{hard[0]}」 vs 「{other[0]}」")
-    soft = [x for x in pre if _S1_SOFT.search(x)]
-    if soft:
-        flow = _S1_FLOW.search("%s\n%s" % (case.get("用例标题") or "",
-                                           case.get("测试步骤") or ""))
-        logged = [x for x in pre if _S1_LOGGED.search(x)]
-        if logged and not flow:
-            return _hit(case, "S1", f"「{soft[0]}」 vs 「{logged[0]}」")
+    # 「已登录 + 会话已过期」是合法时序（初始态 + 操作前提），不是矛盾——
+    # 只认「未登录/无有效会话」与「账号与角色/登录后」并存（裁决 F，2026-12-04）。
     return None
 
 
@@ -129,11 +133,27 @@ def _slot_ok(body: str, start: int) -> bool:
 def _s2(case: dict) -> dict | None:
     for line in _lines(case.get("预期结果") or ""):
         body = _STEP_NO.sub("", line)
-        for pat in (_S2_SLOT, _S2_DANGLE):
-            for m in pat.finditer(body):
-                if _slot_ok(body, m.start()):
-                    return _hit(case, "S2", body)
+        for m in _S2_SLOT.finditer(body):
+            if _slot_ok(body, m.start()):
+                return _hit(case, "S2", body)
+        for m in _S2_DANGLE.finditer(body):
+            if _dangle_ok(body, m.start()):
+                return _hit(case, "S2", body)
     return None
+
+
+def _dangle_ok(body: str, start: int) -> bool:
+    """句末动词的收尾资格：从句首（上一个标点后）到动词之间必须**只有一个裸主语**。
+
+    「弹窗提示」「页面出现」= 主语 + 动词，真空槽；
+    「恢复列表展示」「…按方向数据标点显示」= 前一段已经是完整谓语，动词只是宾语尾巴。
+    只认裸主语而不用 `_slot_ok`：`_slot_ok` 看结尾两字，会把「恢复列表」的「列表」
+    当主语收尾——CH-001 正是这样被误判的。
+    """
+    clause = re.split(r"[，。；、：\n]", body[:start])[-1].strip()
+    if not clause:          # 动词自己起一个分句（"…弹窗，提示"）→ 真空槽
+        return True
+    return bool(_SUBJ_ONLY.match(clause))
 
 
 _S4_NOUN = re.compile(r"(?:文案|内容|文字|措辞|提示语)$")
