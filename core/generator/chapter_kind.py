@@ -1,10 +1,13 @@
-"""章节角色判定：这一章是「产品功能」还是「PRD 文档结构」。
+"""章节角色判定：这一章是「可测内容」还是「PRD 文档结构」。
 
-判据只用结构信号，不认业务词，也不认某份 PRD 的章节号：
-1. 标题命中 `config/chapter_kind.json` 的文档管理类词表 → 文档结构；
-2. 正文与标题都**没有** UI 结构信号（页面/按钮/字段/操作…）→ 文档结构；
-3. 容器章节（正文很短且有子章节）→ 文档结构（功能由子章节覆盖）。
-否则算功能章节。词表放配置，换 PRD 只改配置不改代码。
+方向是黑名单 + 默认保留：只排「确定没有测试点」的文档内容，判不出来一律留
+（最坏是多生成一点，不许漏掉有用的）。
+1. 有可测结构先救回：条目标题（验收类）、状态迁移箭头、上报采集、规范句；
+2. 标题命中文档管理类词表 → 文档结构；
+3. 自述「不涉及」且整章没有页面/字段类信号 → 文档结构；
+4. 封面/版本表这类元信息表格 → 文档结构；
+5. 汇总容器章节（正文很短、功能在子章节里）→ 文档结构。
+页面/字段类词表只作辅助信号，不单独构成排除理由。词表在 config/，换 PRD 只改配置。
 """
 
 from __future__ import annotations
@@ -43,26 +46,32 @@ def classify(title: str, text: str | None = "", has_children: bool = False,
              container: bool = False) -> dict:
     """返回 {"role": "functional"|"doc_structure", "reason": str}。纯函数。
 
-    container=True 时额外判「容器章节」：正文很短、有子章节、标题带需求/文档/计划
-    这类汇总词（例如「4. 功能需求详述」）——它本身不是页面，功能在子章节里。
-    生成单元（功能层父章节）不要开这一条，否则会把正常功能父章误排。
+    方向是「黑名单判文档 + 默认保留」：判不出来一律留，宁可多生成一点，
+    不许把有测试点的章节（条目标题/状态迁移/上报采集/规范句）当文档排掉。
+
+    container=True 时额外判「汇总章节」：正文很短（< container_chars）、有子章节、
+    标题带汇总词（需求/文档/计划/说明/详述）——它本身没有正文内容，功能在子章节里。
     """
     cfg = _config()
     bare = _clean_title(title)
+    body = str(text or "")
+    # 1) 有可测结构的先救回来：条目标题、状态迁移箭头、埋点、规范句
+    keep = _hits(bare, cfg.get("keep_title_words") or [])
+    if keep:
+        return {"role": "functional", "reason": ""}
+    for pat in cfg.get("keep_body_patterns") or []:
+        if pat and pat in body:
+            return {"role": "functional", "reason": ""}
+    # 2) 标题是文档管理类章节 → 排除（验收类标题不在该表里，见 keep_title_words）
     doc = _hits(bare, cfg.get("doc_title_words") or [])
-    ui = cfg.get("ui_signals") or []
     if doc:
         return {"role": "doc_structure", "reason": f"标题命中文档管理类词「{doc}」"}
-    if text is None or not str(text).strip():
-        # 只判标题：没有正文可比，不能按「无 UI 信号」排（docx 章节树常无正文）；
-        # 但汇总词（需求/文档/计划/说明/详述）出现在标题里仍是文档结构名的特征
-        cw = _hits(bare, cfg.get("container_words") or [])
-        if cw and not _hits(bare, ui):
-            return {"role": "doc_structure", "reason": f"标题含汇总词「{cw}」"}
-        return {"role": "functional", "reason": ""}
-    # 正文本身是元信息表格/字段清单（封面表、版本表、术语表）→ 文档结构。
-    # 只看「没有 UI 词」会把正文极短的功能章也判成文档结构，故要求正文行数足够。
-    rows = [ln for ln in str(text or "").splitlines() if ln.strip()]
+    # 3) 自述「本功能不涉及…」且整章没有 UI 结构词 → 无测试点（只有很短的自述句）
+    _na = cfg.get("not_applicable") or "不涉及"
+    if _na and _na in body and not _hits(body, cfg.get("ui_signals") or []):
+        return {"role": "doc_structure", "reason": "正文自述不涉及，且无页面/字段类结构"}
+    # 4) 封面/版本表这类元信息表格
+    rows = [ln for ln in body.splitlines() if ln.strip()]
     if len(rows) >= 3:
         from core.generator import doc_meta
         meta = 0
@@ -74,10 +83,9 @@ def classify(title: str, text: str | None = "", has_children: bool = False,
                 meta += 1
         if meta >= len(rows) * float(cfg.get("meta_row_ratio") or 0.6):
             return {"role": "doc_structure", "reason": "正文主要是元信息字段行"}
-    if not _hits(f"{bare}\n{text or ''}", ui) and container:
-        return {"role": "doc_structure", "reason": "标题与正文都没有页面/按钮/字段类结构信号"}
+    # 5) 汇总容器章节
     if (container and has_children
-            and len((text or "").strip()) < int(cfg.get("container_chars") or 400)
+            and len(body.strip()) < int(cfg.get("container_chars") or 200)
             and _hits(bare, cfg.get("container_words") or [])):
         return {"role": "doc_structure", "reason": "汇总章节（正文短、功能在子章节里）"}
     return {"role": "functional", "reason": ""}
@@ -108,6 +116,50 @@ def filter_keys(keys: list[str], chapters: dict) -> tuple[list[str], list[dict]]
         else:
             kept.append(k)
     return kept, dropped
+
+
+def unjudged(keys: list[str], chapters: dict) -> list[dict]:
+    """没有任何结构信号、靠「默认保留」留下的章节（日志里点名，不静默）。"""
+    out: list[dict] = []
+    cfg = _config()
+    for k in keys:
+        info = chapters.get(k) or {}
+        bare = _clean_title(str(info.get("title") or ""))
+        body = str(info.get("text") or "")
+        if _hits(bare, cfg.get("keep_title_words") or []):
+            continue
+        if any(p and p in body for p in (cfg.get("keep_body_patterns") or [])):
+            continue
+        if classify(bare, body)["role"] == "doc_structure":
+            continue
+        out.append({"key": k, "title": str(info.get("title") or "")})
+    return out
+
+
+def summarize_kept(keys: list[str], chapters: dict) -> str:
+    """保留章节里的可测内容清单，写进日志证明它们真的进了生成。"""
+    cfg = _config()
+    track = [("条目标题类", cfg.get("keep_title_words") or []),
+             ("规范句", cfg.get("keep_body_patterns") or [])]
+    parts: list[str] = []
+    for label, words in track:
+        n = 0
+        for k in keys:
+            info = chapters.get(k) or {}
+            body = str(info.get("title") or "") + str(info.get("text") or "")
+            if any(w and w in body for w in words):
+                n += 1
+        if n:
+            parts.append(f"{label} {n} 章")
+    return "已纳入可测内容：" + "、".join(parts) if parts else ""
+
+
+def describe_unjudged(items: list[dict], limit: int = 12) -> str:
+    if not items:
+        return ""
+    names = [f"{d['title'] or d['key']}" for d in items[:limit]]
+    more = "" if len(items) <= limit else f" 等 {len(items)} 个"
+    return f"未判定章节 {len(items)} 个（已保留）：{'、'.join(names)}{more}"
 
 
 def describe(dropped: list[dict], limit: int = 12) -> str:

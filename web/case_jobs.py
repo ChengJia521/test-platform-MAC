@@ -128,13 +128,14 @@ def create(project: str, kind: str, requirement: str,
             return jid
     ctx = regen_ctx or None
     dropped: list[dict] = []
+    chapters: dict = {}
     if keys:
         # 非功能章节（修订记录/发布计划/验收标准…）当生成单元会产出测「PRD 文档本身」
         # 的用例，在生成前就排掉并留痕；判据见 core/generator/chapter_kind.py
         from core.generator import chapter_kind, chapter_scope
-        _ch = chapter_scope.load_chapters(project)
-        if _ch:
-            keys, dropped = chapter_kind.filter_keys(list(keys), _ch)
+        chapters = chapter_scope.load_chapters(project)
+        if chapters:
+            keys, dropped = chapter_kind.filter_keys(list(keys), chapters)
     _new_job(jid, project=project, kind=kind, keys=list(keys or []),
              unit_titles=dict(unit_titles or {}),
              type="regen" if ctx else "full", regen_ctx=ctx,
@@ -143,9 +144,12 @@ def create(project: str, kind: str, requirement: str,
              diff=str(diff or "").strip(),
              base_file=str(base_file or "").strip(),
              cases=[], quality=None)
+    from core.generator import chapter_kind as _ck
     if dropped:
-        from core.generator import chapter_kind as _ck
         _append_steps(jid, ["[单元] " + _ck.describe(dropped)])
+    _summary = _ck.summarize_kept(list(keys or []), chapters)
+    if _summary:
+        _append_steps(jid, ["[单元] " + _summary])
     _spawn(jid, _work, requirement, project, kind)
     return jid
 

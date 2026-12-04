@@ -15,15 +15,32 @@ def test_doc_titles_are_excluded_with_reason():
     ch = {
         "0.2": _ch("修订记录", "V1.0 2025-01-01 张三 初稿"),
         "8.1": _ch("里程碑", "M1 需求冻结 / M2 联调完成"),
-        "9.1": _ch("验收标准", "全部用例通过"),
         "1.6": _ch("术语与缩略语", "巡检点：需要定期检查的设备位置"),
         "10": _ch("10. 开放问题", "待定"),
     }
     kept, dropped = ck.filter_keys(list(ch), ch)
     assert kept == []
-    assert {d["key"] for d in dropped} == {"0.2", "8.1", "9.1", "1.6", "10"}
+    assert {d["key"] for d in dropped} == {"0.2", "8.1", "1.6", "10"}
     assert all(d["reason"] for d in dropped)
-    assert "已排除非功能章节 5 个" in ck.describe(dropped)
+    assert "已排除非功能章节 4 个" in ck.describe(dropped)
+
+
+def test_acceptance_criteria_is_kept_as_test_source():
+    """验收标准是最直接的测试点来源，不能被当文档排掉。"""
+    ch = {"4.1.10": _ch("（10）验收标准", "1. 台账总数与导出文件行数一致；2. 删除后列表不再显示")}
+    assert ck.filter_keys(list(ch), ch)[0] == ["4.1.10"]
+
+
+def test_state_machine_with_arrow_kept_and_not_applicable_dropped():
+    arrow = _ch("（7）状态机（如涉及）", "待审核 →（审核通过）→ 已审核；待审核 →（驳回）→ 已驳回")
+    na = _ch("（7）状态机（如涉及）", "本功能不涉及状态机。")
+    assert ck.classify(arrow["title"], arrow["text"])["role"] == "functional"
+    assert ck.classify(na["title"], na["text"])["role"] == "doc_structure"
+
+
+def test_tracking_plan_is_kept():
+    ch = {"4.1.9": _ch("（9）埋点与数据上报", "点击「导出」上报 export_click 事件，参数含条数")}
+    assert ck.filter_keys(list(ch), ch)[0] == ["4.1.9"]
 
 
 def test_functional_chapters_survive_even_with_doc_words_in_body():
@@ -35,10 +52,13 @@ def test_functional_chapters_survive_even_with_doc_words_in_body():
     assert kept == ["4.1.1", "4.1.2"] and dropped == []
 
 
-def test_chapter_without_ui_signal_is_doc_structure():
-    ch = {"2.3": _ch("成功指标", "上线三个月内日活达到 2000；巡检完成率 90%")}
+def test_unjudgeable_chapter_is_kept_by_default():
+    """没有任何识别信号也保留，只点名不丢弃（宁多生成不漏）。"""
+    ch = {"2.3": _ch("交互逻辑", "按主体归入部门并取角色权限")}
     kept, dropped = ck.filter_keys(list(ch), ch)
-    assert kept == [] and dropped[0]["reason"].startswith("标题与正文都没有")
+    assert kept == ["2.3"] and dropped == []
+    assert ck.unjudged(["2.3"], ch)[0]["key"] == "2.3"
+    assert "未判定章节 1 个（已保留）" in ck.describe_unjudged(ck.unjudged(["2.3"], ch))
 
 
 def test_container_chapter_is_excluded_only_when_asked():
@@ -53,14 +73,15 @@ def test_container_chapter_is_excluded_only_when_asked():
     assert res["role"] == "functional"                  # 不开 container 时不排
 
 
-def test_title_only_mode_ignores_missing_ui_signals():
+def test_title_only_mode_keeps_unknown_titles():
     assert ck.classify("全量冷藏车位置更新", None)["role"] == "functional"
-    assert ck.classify("4. 功能需求详述", None)["role"] == "doc_structure"
+    assert ck.classify("某个没见过的章节名", None)["role"] == "functional"
+    assert ck.classify("4. 功能需求详述", None, has_children=True, container=True)["role"] == "doc_structure"
 
 
 def test_config_words_are_not_in_core_code():
-    """词表必须在 config/，代码里不出现业务词表。"""
+    """词表必须在 config/，代码里不出现词表内容。"""
     import pathlib
     src = pathlib.Path(ck.__file__).read_text(encoding="utf-8")
-    for w in ("修订记录", "发布计划", "验收标准", "术语与缩略语"):
+    for w in ("修订记录", "发布计划", "验收标准", "术语与缩略语", "里程碑"):
         assert w not in src

@@ -125,6 +125,12 @@ def main() -> int:
         keys_arg, _dropped = chapter_kind.filter_keys(keys_arg, chapters)
         if _dropped:
             print(f"[gen] {chapter_kind.describe(_dropped)}", flush=True)
+        _summary = chapter_kind.summarize_kept(keys_arg, chapters)
+        if _summary:
+            print(f"[gen] {_summary}", flush=True)
+        _unjudged = chapter_kind.describe_unjudged(chapter_kind.unjudged(keys_arg, chapters))
+        if _unjudged:
+            print(f"[gen] {_unjudged}", flush=True)
         if not keys_arg:
             print("[gen] 选中章节全被判为非功能章节（文档管理/模板结构），没有可生成的单元")
             return 2
