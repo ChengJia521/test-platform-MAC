@@ -79,6 +79,11 @@ python scripts/platform_cli.py validate data/projects/我的项目/config/precon
 幂等/依赖补全、质量基准台、耗时留痕、打回反哺、生成提速、熔断、P0 体检、
 句式规则、UI 子集、模型配置——全部机制细节见 **`docs/生成与质量深潜.md`**
 （2026-11-04 自 README 原文搬迁，README 从此不再重复维护它们）。
+**语义修正与可交付判定**（`core/generator/case_semantics_fix.py` + `delivery_verdict.py`）：
+生成收尾按 S1（前置自相矛盾）/S2（预期空槽）/S4（含糊兜底）就地补或改、S3（同模板换值）只往
+备注加评审标注——不改标题、不改编号、不删用例；随后按 audit8 分数 + 语义残留 + 空步骤/空预期
+打三档（`ready` / `conditional` / `reject`），写进「说明与覆盖自检」页第一行 `可交付判定`。
+判据与干预边界见 `docs/PROJECT_PROMPT.md` §四。
 ## 多项目复用与配置外置
 
 配置分两层，**平台级管全局，项目级管差异**：

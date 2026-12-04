@@ -87,6 +87,17 @@ env -u PYTHONPATH .venv/Scripts/python.exe -m pytest tests -q -p no:randomly
 并行、还会丢掉 pre_cond 的重编号/去重自愈。留它是为旁路（`scripts/boundary_fill` 等直写
 xlsx 的脚本）真出缺口时有痕迹。判据正则直接 import `audit8_dims`，**尺子只有一把**。
 
+**语义修正 + 可交付判定**（`core/generator/case_semantics_fix.py`、
+`core/generator/delivery_verdict.py` → `web/case_jobs._work`、`sheets_selfcheck`）：
+返修之后、重拍自检页之前，按 `case_semantics` 的同一把尺子就地干预——S1 只删「账号与角色…」
+「登录后经菜单…」行（当前置声明未登录/无有效会话时），S2 把 `提示，X` 补成
+`提示（文案待实测确认），X`（**不编造文案**），S4 把「以实际表现为准并记录」改成
+「记录实际表现（需人工确认可判定性）」，S3 **只**往备注追加「与 UI-xxx 为同一场景的不同取值，
+评审可择一保留」（不删用例、不改标题/编号）。每处留 `{编号,类型,原文,新文,依据}`，重复跑零变化。
+判定三档：`ready`=audit8 无 0 分维 + S1/S2/S4 残留 0 + 步骤/预期非空 + 无未标类型（`CH-` 除外）；
+`conditional`=总分 ≥16 且无 0 分维，其余不满足；`reject`=有 0 分维 / 总分 <16 / 有空步骤或空预期。
+写成自检页第一行 `可交付判定 | ready（可直接用）｜audit8 19/20｜S1 0｜S2 0｜S3 5组(已标注)｜S4 0`。
+
 **字段校验矩阵**（`core/generator/field_spec.py` → `field_matrix.py` →
 `web/case_jobs._supplement_matrix`）：用例落库后**不经过模型**再补一轮逐字段校验用例。
 长度三种写法口径不同，改之前先看这几条：
