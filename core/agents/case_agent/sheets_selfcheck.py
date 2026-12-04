@@ -128,14 +128,16 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
     try:
         from core.generator import coverage_gap as _cg
         gap = _cg.report(cases, str(meta.get("requirement") or ""),
-                         str(meta.get("project") or ""))
+                         str(meta.get("project") or ""),
+                         scope_keys=meta.get("scope_keys"))
     except Exception:  # noqa: BLE001  缺口统计失败不该让写盘失败
         gap = None
     # 可交付判定放最前（比 8 维分数更靠前）：评审第一问是「能不能交」，分数是解释。
     try:
         from core.generator.delivery_verdict import row as _vrow
         rows.append(_vrow(cases, str(meta.get("requirement") or ""),
-                          str(meta.get("project") or ""), coverage_gap=gap))
+                          str(meta.get("project") or ""), coverage_gap=gap,
+                          scope_keys=meta.get("scope_keys")))
     except Exception as e:  # noqa: BLE001  判定失败不该让写盘失败
         rows.append(("可交付判定", f"未判定（{type(e).__name__}: {e}）"))
     # 覆盖缺口：汇总一行 + 明细（需人工补的排前面）。只报不改——补用例等于编造。

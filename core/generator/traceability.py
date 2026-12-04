@@ -60,7 +60,8 @@ _HEADER_HINTS = ("场景", "触发", "预期", "步骤", "说明", "备注", "�
 _TABLE_SEP = re.compile(r"^\s*\|?[\s:|\-]+\|?\s*$")
 _HEADING_RE = re.compile(r"^#{1,6}\s")
 # 纯图表引用（「【表1】」「【图4】」）与图注（「图2 改版-…」）不是需求点。
-_REF_RE = re.compile(r"^【?[表图]\d+】?(?:\s|$)")
+# 图注/表注：`【表2】修订记录` 这种标题也一并拦（带尾注的旧写法会漏）。
+_REF_RE = re.compile(r"^【[表图]\d+】|^[表图]\d+(?:\s|$)")
 # 表头行：所有单元格都是列名停用词（「字段/控件/必填/取值/示例/说明」…）。
 _HEADER_WORDS = {"字段", "控件", "必填", "可选", "取值", "示例", "说明", "场景",
                  "描述", "功能点", "功能路径", "ui控件", "ui", "名称", "类型",
@@ -110,10 +111,28 @@ def extract_points(text: str, prefix: str = "REQ") -> list[dict]:
         seen.add(body)
         points.append({"id": pid, "text": body})
 
+    # 元信息判据统一放 doc_meta（结构判据，不认业务词），这里只做表格状态机。
+    from core.generator.doc_meta import is_meta_header, is_meta_row
+
+    meta_table = False  # 进了「项目/内容」这类元信息表就整表跳过，直到表格结束
+    meta_rows = 0
     for raw in str(text or "").splitlines():
         line = raw.strip()
+        if line and not line.startswith("|"):
+            meta_table, meta_rows = False, 0
         if not line or _HEADING_RE.match(line) or _REF_RE.match(line):
             continue
+        if line.startswith("|") and not _TABLE_SEP.match(line):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if is_meta_header(cells):
+                meta_table, meta_rows = True, 0
+                continue
+            if meta_table:
+                if is_meta_row(cells):
+                    meta_rows += 1
+                    continue
+                # 表头像元信息但出现真实内容行：这张表不是元信息表，按普通表处理
+                meta_table = False
         # 元信息 / 整行加粗的使用说明 / 图注都不是需求点。前两者尤其致命：
         # 双文档头部的「**这一块只用来理解改动背景…**」会被当成一条需求，
         # 于是「覆盖了 78%」里有一部分在覆盖一句说明书（2026-11-04 实测）。

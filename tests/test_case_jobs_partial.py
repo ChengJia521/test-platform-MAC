@@ -107,11 +107,15 @@ def test_resnap_selfcheck_after_backfill_and_repair(monkeypatch, tmp_path):
     calls, steps = [], []
     log = lambda jid, ss: steps.extend(ss)      # noqa: E731
     monkeypatch.setattr(refresh_selfcheck, "refresh_derived",
-                        lambda p, proj="", req="": (calls.append((p, proj, req))
-                                                    or {"ok": True}))
+                        lambda p, proj="", req="", scope=None: (
+                            calls.append((p, proj, req, scope)) or {"ok": True}))
 
     pipe._resnap("jid", {"file": str(xlsx)}, "商用大数据", "需求原文", log)
-    assert calls == [(str(xlsx), "商用大数据", "需求原文")]
+    assert calls == [(str(xlsx), "商用大数据", "需求原文", None)]
+    # 生成期带了章节范围就透传：覆盖分母必须按本次范围算
+    pipe._resnap("jid", {"file": str(xlsx), "scope_keys": ["1.1"]},
+                 "P", "R", log)
+    assert calls[-1][3] == ["1.1"]
     assert any("自检页重拍" in s for s in steps)
 
     # 没有文件就不硬拍（空路径 / 已被删掉的稿）

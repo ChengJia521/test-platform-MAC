@@ -56,7 +56,8 @@ def _report_gap(jid: str, out: dict, requirement: str, project: str, log) -> Non
     """覆盖缺口进日志：缺什么必须看得见，不许静默。"""
     try:
         from core.generator import coverage_gap as _cg
-        gap = _cg.report(out.get("cases") or [], requirement or "", project or "")
+        gap = _cg.report(out.get("cases") or [], requirement or "", project or "",
+                         scope_keys=out.get("scope_keys"))
         log(jid, ["[覆盖缺口] " + _cg.summary_line(gap)])
     except Exception as e:  # noqa: BLE001  附加信息，不该拖垮生成
         log(jid, [f"[覆盖缺口] 跳过：{type(e).__name__}: {e}"])
@@ -71,7 +72,8 @@ def _resnap(jid: str, out: dict, project: str, requirement: str, log) -> None:
         return
     try:
         from scripts.refresh_selfcheck import refresh_derived
-        r = refresh_derived(path, project or "", requirement or "")
+        r = refresh_derived(path, project or "", requirement or "",
+                            out.get("scope_keys"))
     except Exception as e:  # noqa: BLE001  派生页坏了不该拖垮生成
         log(jid, [f"[自检页重拍] 跳过：{type(e).__name__}: {e}"])
         return

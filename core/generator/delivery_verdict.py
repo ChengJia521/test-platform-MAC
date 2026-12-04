@@ -27,6 +27,10 @@ LEVELS = {"ready": "可直接用", "conditional": "有条件交付", "reject": "
 _TYPES = ("【正向】", "【异常】", "【边界】")
 _TOP = 5          # 每类最多列 5 个编号
 _TOTAL_MIN = 16   # 与 audit8 的 conditional 档同口径（20 分制）
+# 需求点未覆盖占比：>20% 说明有真实 PRD 功能没用例，able 交付但必须写明待办；
+# >50% 说明覆盖的是少数，交出去等于让执行人自己发现「大部分没测」。
+_POINTS_COND = 0.2
+_POINTS_REJECT = 0.5
 _NO_BASELINE = "未提供需求基线"
 _ANOMALY = "判定异常"
 
@@ -48,7 +52,8 @@ def _nums(items, limit=_TOP) -> str:
 
 
 def verdict(cases: list[dict], requirement: str = "", project: str = "",
-            coverage_gap: dict | None = None) -> dict:
+            coverage_gap: dict | None = None,
+            scope_keys: list[str] | None = None) -> dict:
     """返回 {level, reasons, metrics}，level ∈ {"ready","conditional","reject"}。
 
     `coverage_gap` 由 `coverage_gap.report` 算出；不传就地算（纯确定性，不调模型）。
@@ -58,7 +63,8 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "",
     if coverage_gap is None:
         try:
             from core.generator import coverage_gap as _cg
-            coverage_gap = _cg.report(items, requirement or "", project or "")
+            coverage_gap = _cg.report(items, requirement or "", project or "",
+                                      scope_keys=scope_keys)
         except Exception as e:  # noqa: BLE001  缺口统计失败不能静默放行
             coverage_gap = {"error": "%s: %s" % (type(e).__name__, e),
                             "summary": {"need_fix": 0}}
@@ -106,6 +112,8 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "",
                "gap_points_real": int(gs.get("points_real") or 0),
                "gap_points_total": int(gs.get("points_total") or 0),
                "gap_points_evaluated": bool(gs.get("points_evaluated", True)),
+               "gap_points_scoped": bool(gs.get("points_scoped")),
+               "gap_points_ids": list((coverage_gap.get("points") or {}).get("real_ids") or []),
                "gap_modules": int(gs.get("modules") or 0),
                "gap_missing_boundary": int(gs.get("missing_boundary") or 0),
                "gap_missing_abnormal": int(gs.get("missing_abnormal") or 0),
@@ -149,30 +157,73 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "",
         reasons.append(f"流程 {metrics['flow_missing']}/{metrics['flow_total']} 个未覆盖："
                        + "、".join(names))
 
+    # 需求点覆盖：分母已评估且真实功能点占比过高时，交付结论不能是 ready
+    ratio = (metrics["gap_points_real"] / metrics["gap_points_total"]
+             if metrics["gap_points_evaluated"] and metrics["gap_points_total"] else 0.0)
+    metrics["points_ratio"] = round(ratio, 3)
+    if ratio > _POINTS_COND:
+        ids = "、".join(metrics["gap_points_ids"][:_TOP])
+        reasons.append("需求点未覆盖 %d/%d（%.0f%%）：%s" % (
+            metrics["gap_points_real"], metrics["gap_points_total"],
+            ratio * 100, ids or "（编号缺失）"))
+
     hard = (bool(zero) or bool(anomalies)
             or (eff_total is not None and eff_total < _TOTAL_MIN)
-            or bool(empty_steps) or bool(empty_exp))
+            or bool(empty_steps) or bool(empty_exp)
+            or ratio > _POINTS_REJECT)
     if hard:
         level = "reject"
     elif not reasons:
         level = "ready"
     else:
         level = "conditional"
-    return {"level": level, "reasons": reasons, "metrics": metrics}
+    out = {"level": level, "reasons": reasons, "metrics": metrics}
+    bad = self_consistent(out)
+    if bad:
+        # 自洽性兜底：ready 却带着缺口，说明判据漏了一条，按 conditional 交并写清原因
+        if out["level"] == "ready":
+            out["level"] = "conditional"
+        out["reasons"].extend(bad)
+    return out
+
+
+def self_consistent(v: dict) -> list[str]:
+    """ready 时所有缺口类指标必须为 0 或达标；返回矛盾说明（空列表=一致）。"""
+    m = (v or {}).get("metrics") or {}
+    if (v or {}).get("level") != "ready":
+        return []
+    bad: list[str] = []
+    for key, label in (("S1", "S1 前置矛盾"), ("S2", "S2 预期空槽"),
+                       ("S4", "S4 含糊兜底"), ("empty_steps", "空步骤"),
+                       ("empty_expected", "空预期"), ("gap_need_fix", "需人工补缺口"),
+                       ("flow_missing", "未覆盖流程")):
+        n = int(m.get(key) or 0)
+        if n:
+            bad.append("自洽性矛盾：判定 ready 但%s %d 条" % (label, n))
+    ratio = float(m.get("points_ratio") or 0)
+    if ratio > _POINTS_COND:
+        bad.append("自洽性矛盾：判定 ready 但需求点未覆盖 %.0f%%" % (ratio * 100))
+    if m.get("audit_anomalies"):
+        bad.append("自洽性矛盾：判定 ready 但存在判据异常 %s"
+                   % "、".join(m["audit_anomalies"]))
+    return bad
 
 
 def _gap_text(m: dict) -> str:
     if not m["gap_points_evaluated"]:
         return "覆盖缺口 需补 %d（已检查 %d 个模块 / 需求点未评估）" % (
             m["gap_need_fix"], m["gap_modules"])
-    return "覆盖缺口 需补 %d（已检查 %d 个模块 / %d 个需求点）" % (
-        m["gap_need_fix"], m["gap_modules"], m["gap_points_total"])
+    scope = "本次章节" if m.get("gap_points_scoped") else "整份需求"
+    return "覆盖缺口 需补 %d（已检查 %d 个模块 / %d 个需求点，分母=%s）；未覆盖 %d（%.0f%%）" % (
+        m["gap_need_fix"], m["gap_modules"], m["gap_points_total"], scope,
+        m["gap_points_real"], float(m.get("points_ratio") or 0) * 100)
 
 
 def row(cases: list[dict], requirement: str = "", project: str = "",
-        coverage_gap: dict | None = None) -> tuple[str, str]:
+        coverage_gap: dict | None = None,
+        scope_keys: list[str] | None = None) -> tuple[str, str]:
     """自检页第一行：判定在前，诊断分放最后并标注「诊断参考」。"""
-    v = verdict(cases, requirement, project, coverage_gap)
+    v = verdict(cases, requirement, project, coverage_gap, scope_keys)
     m = v["metrics"]
     total = m["audit_total"]
     if total is None:

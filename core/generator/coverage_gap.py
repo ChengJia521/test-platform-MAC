@@ -81,7 +81,27 @@ def _groups(cases: list[dict]) -> dict[str, dict]:
     return out
 
 
-def _points(cases: list[dict], requirement: str, project: str, t: dict) -> dict:
+def _scope_text(project: str, scope_keys: list[str]) -> str:
+    """本次生成范围的正文：只取勾选章节（含子章节），不掺背景依赖。
+
+    `scope_keys` 必须是生成时的实际输入（章节号），不能从产物反推——那会
+    里有覆盖的模块才进分母，覆盖率永远接近 100%（循环自证）。
+    """
+    from core.generator import chapter_scope
+
+    chapters = chapter_scope.load_chapters(project) if project else {}
+    if not chapters:
+        return ""
+    keys = [k for k in chapters
+            if any(k == s or k.startswith(str(s) + ".") for s in scope_keys)]
+    return chapter_scope.build_requirement(keys, chapters) if keys else ""
+
+
+def _points(cases: list[dict], requirement: str, project: str, t: dict,
+            scope_keys: list[str] | None = None) -> dict:
+    scoped = _scope_text(project, scope_keys) if scope_keys else ""
+    if scoped:
+        requirement = scoped
     if not requirement:
         # 未提供需求基线时报「未评估」，不报 0：0 会被读成"全查过了，没缺口"
         return {"evaluated": False, "total": 0, "covered": 0, "uncovered": 0,
@@ -101,7 +121,8 @@ def _points(cases: list[dict], requirement: str, project: str, t: dict) -> dict:
             real.append(p)
     return {"total": res["total_points"], "covered": res["covered_points"],
             "uncovered": len(res.get("uncovered") or []), "real": len(real),
-            "real_ids": [str((p or {}).get("id") or "") for p in real[:10]]}
+            "real_ids": [str((p or {}).get("id") or "") for p in real[:10]],
+            "scoped": bool(scoped)}
 
 
 def _branch_key(branch: str) -> str:
@@ -179,8 +200,13 @@ def _flow_gap(cases: list[dict], requirement: str, project: str) -> dict:
             "suggestions": ex["suggestions"], "note": note}
 
 
-def report(cases: list[dict], requirement: str = "", project: str = "") -> dict:
-    """按模块统计三类缺口，返回结构化清单（每条形如 模块/类别/原因/建议动作）。"""
+def report(cases: list[dict], requirement: str = "", project: str = "",
+           scope_keys: list[str] | None = None) -> dict:
+    """按模块统计三类缺口，返回结构化清单（每条形如 模块/类别/原因/建议动作）。
+
+    `scope_keys`：本次生成的章节号。传了就用这些章节（含子章节）当需求点分母，
+    没传则用整份 `requirement`，并在 note 里写明「仅供参考」。
+    """
     t = _terms()
     groups = _groups(cases)
     miss_b, miss_a = [], []
@@ -199,7 +225,7 @@ def report(cases: list[dict], requirement: str = "", project: str = "") -> dict:
                 bucket.append({"module": module, "count": len(items), "cause": cause,
                                "cause_label": _CAUSE_LABEL[cause],
                                "advice": _ADVICE[cause]})
-    pts = _points(cases, requirement, project, t)
+    pts = _points(cases, requirement, project, t, scope_keys)
     fg = _flow_gap(cases, requirement, project)
     summary = {
         "need_fix": sum(1 for x in miss_b + miss_a if x["cause"] == "need_fix"),
@@ -213,6 +239,7 @@ def report(cases: list[dict], requirement: str = "", project: str = "") -> dict:
         "flow_total": fg.get("total", 0), "flow_covered": fg.get("covered", 0),
         "flow_evaluated": bool(fg.get("evaluated")),
         "points_evaluated": bool(pts.get("evaluated", True)),
+        "points_scoped": bool(pts.get("scoped")),
     }
     return {"missing_boundary": miss_b, "missing_abnormal": miss_a, "points": pts,
             "flow_gap": fg, "summary": summary}
@@ -223,9 +250,16 @@ def summary_line(gap: dict) -> str:
     s = (gap or {}).get("summary") or {}
     if not s:
         return "未统计"
-    pts = ("需求点未覆盖 %d 个（其中真实功能点 %d / 共 %d 个需求点）" % (
-        s.get("points_uncovered", 0), s.get("points_real", 0), s.get("points_total", 0))
-        if s.get("points_evaluated", True) else "需求点覆盖：未评估（未提供需求基线）")
+    if not s.get("points_evaluated", True):
+        pts = "需求点覆盖：未评估（未提供需求基线）"
+    elif s.get("points_scoped"):
+        pts = ("需求点未覆盖 %d 个（其中真实功能点 %d / 共 %d 个需求点，"
+               "分母=本次生成章节）" % (s.get("points_uncovered", 0),
+                                     s.get("points_real", 0), s.get("points_total", 0)))
+    else:
+        pts = ("需求点未覆盖 %d 个（其中真实功能点 %d / 共 %d 个需求点，"
+               "分母为整份需求，覆盖率仅供参考）" % (s.get("points_uncovered", 0),
+                                              s.get("points_real", 0), s.get("points_total", 0)))
     flow = ("流程覆盖 %d/%d" % (s.get("flow_covered", 0), s.get("flow_total", 0))
             if s.get("flow_evaluated") else "流程覆盖：未评估")
     return ("缺边界 %d 个模块（需补 %d / 需求未写 %d / 可接受 %d）；缺异常 %d 个模块；"

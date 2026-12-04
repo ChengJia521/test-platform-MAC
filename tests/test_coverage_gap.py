@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import sys
+
 from core.generator import coverage_gap as cg
 from core.generator import delivery_verdict as dv
 
@@ -94,3 +96,70 @@ def test_points_unevaluated_instead_of_zero_when_no_requirement():
     line = cg.summary_line(g)
     assert "需求点覆盖：未评估" in line
     assert "本轮共检查 1 个模块 / 1 条用例" in line
+
+
+# --- 分母口径：本次生成范围 vs 整份需求（2026-12-04） -------------------------
+
+def _fake_chapters(monkeypatch):
+    from core.generator import chapter_scope
+
+    chapters = {
+        "1": {"title": "车辆管理", "text": "车辆管理正文。"},
+        "1.1": {"title": "新增车辆", "text": "车牌号为必填项，长度不超过 8 位。"},
+        "2": {"title": "角色管理", "text": "角色管理正文。"},
+        "2.1": {"title": "新增角色", "text": "角色名称必填，不可重名。"},
+    }
+    monkeypatch.setattr(chapter_scope, "load_chapters", lambda p: chapters)
+    return chapters
+
+
+def test_scope_keys_shrinks_denominator(monkeypatch):
+    """传 scope_keys 就用这些章节（含子章节）当分母，不再拿整份 PRD 吓人。"""
+    chapters = _fake_chapters(monkeypatch)
+    from core.generator import chapter_scope
+
+    full = chapter_scope.build_requirement(list(chapters), chapters)
+    cases = [{"模块": "车辆管理", "用例标题": "【正向】新增车辆成功",
+              "用例步骤": "1. 输入车牌号；2. 保存", "预期结果": "保存成功"}]
+    wide = cg.report(cases, full, "随便一个项目")
+    narrow = cg.report(cases, full, "随便一个项目", scope_keys=["1"])
+    assert wide["summary"]["points_total"] > narrow["summary"]["points_total"]
+    assert narrow["summary"]["points_scoped"] is True
+    assert wide["summary"]["points_scoped"] is False
+    assert "分母=本次生成章节" in cg.summary_line(narrow)
+    assert "分母为整份需求，覆盖率仅供参考" in cg.summary_line(wide)
+
+
+def test_self_consistent_flags_ready_with_uncovered_points():
+    """ready 但需求点未覆盖过半 = 页面自相矛盾，必须能被自查抓出来。"""
+    from core.generator.delivery_verdict import self_consistent
+
+    bad = {"level": "ready", "metrics": {"points_ratio": 0.6, "S1": 0, "S2": 0,
+                                         "S4": 0, "empty_steps": 0,
+                                         "empty_expected": 0, "gap_need_fix": 0,
+                                         "flow_missing": 0}}
+    assert any("需求点未覆盖" in s for s in self_consistent(bad))
+    ok = {"level": "ready", "metrics": {"points_ratio": 0.0, "gap_need_fix": 0}}
+    assert self_consistent(ok) == []
+
+
+def test_verdict_never_ready_when_points_mostly_uncovered(monkeypatch):
+    """覆盖很差时不允许 ready：要么 conditional（>20%）要么 reject（>50%）。"""
+    from core.generator import delivery_verdict as dv
+
+    gap = {"missing_boundary": [], "missing_abnormal": [],
+           "points": {"evaluated": True, "total": 100, "uncovered": 30,
+                      "real": 30, "real_ids": ["REQ-1", "REQ-2"]},
+           "flow_gap": {"evaluated": False, "total": 0, "covered": 0,
+                        "missing": [], "note": ""},
+           "summary": {"cases": 3, "modules": 1, "need_fix": 0,
+                       "points_total": 100, "points_real": 30,
+                       "points_evaluated": True}}
+    gap_mod = sys.modules["core.generator.coverage_gap"]
+    monkeypatch.setattr(gap_mod, "report", lambda *a, **k: gap)
+    cases = [{"模块": "M", "用例标题": "【正向】A", "用例步骤": "1. x；2. y",
+              "预期结果": "z"}]
+    v = dv.verdict(cases, "需求原文" * 50, "项目")
+    assert v["level"] != "ready"
+    assert any("需求点未覆盖" in r for r in v["reasons"])
+    assert not dv.self_consistent(v)

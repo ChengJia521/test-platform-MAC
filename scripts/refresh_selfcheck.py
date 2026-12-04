@@ -76,7 +76,8 @@ def _pending_rows(wb) -> list[dict]:
     return out
 
 
-def _meta_from(wb, project: str, requirement: str, pending: int) -> dict:
+def _meta_from(wb, project: str, requirement: str, pending: int,
+               scope_keys: list[str] | None = None) -> dict:
     """从稿子本身还原 write_workbook 的 meta（依据文档/版本/章节取自自检页）。"""
     doc = ver = chapters = ""
     if SHEET in wb.sheetnames:
@@ -97,9 +98,13 @@ def _meta_from(wb, project: str, requirement: str, pending: int) -> dict:
         requirement = chapter_scope.compose(
             keys, ch, extra="", change_text="",
             background=chapter_scope.load_default_background(project), with_deps=True)
-    return {"requirement": requirement, "project": project, "source_doc": doc,
+    meta = {"requirement": requirement, "project": project, "source_doc": doc,
             "version": ver, "chapters": chapters, "pending_count": pending,
             "id_style": "v32" if "用例明细" in wb.sheetnames else ""}
+    if scope_keys:
+        # 覆盖分母按本次勾选章节算，页面才敢写「分母=本次生成章节」
+        meta["scope_keys"] = [str(k) for k in scope_keys]
+    return meta
 
 
 def _case_titles(wb) -> set:
@@ -113,7 +118,8 @@ def _case_titles(wb) -> set:
             if [str(c.value or "").strip() for c in ws[1]][:5] == COLS[:5]}
 
 
-def refresh_derived(path: str, project: str = "", requirement: str = "") -> dict:
+def refresh_derived(path: str, project: str = "", requirement: str = "",
+                    scope_keys: list[str] | None = None) -> dict:
     """重拍结构映射/追溯表/评审表/矩阵/自检页，返回 {ok, before, after}。
 
     幂等：同一份稿子连跑两次，页数与内容稳定（派生页是 (cases, meta) 的纯函数）。
@@ -127,7 +133,7 @@ def refresh_derived(path: str, project: str = "", requirement: str = "") -> dict
         return {"ok": False, "why": "没有可读的用例 sheet"}
     cases = [dict(c, 模块=name) for name, rows in groups.items() for c in rows]
     pending = _pending_rows(wb)
-    meta = _meta_from(wb, project, requirement, len(pending))
+    meta = _meta_from(wb, project, requirement, len(pending), scope_keys)
     # 结构映射页要的是「模块 → 落盘编号」，只能从稿子现场还原（顺序即 sheet 顺序）
     meta["module_ids"] = {name: [str(c.get("用例编号") or "") for c in rows
                                 if c.get("用例编号")]

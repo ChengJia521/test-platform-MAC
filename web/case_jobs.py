@@ -265,6 +265,9 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         _maybe_repair_quality(jid, out, requirement, project)
         # 语义修正 + 语义自检 + 自检页重拍：顺序与理由见模块 docstring。
         from web.case_quality_pipeline import run as _quality_pipeline
+        # 覆盖分母要按「这次勾了哪些章节」算，不能拿整库需求——否则覆盖率
+        # 永远低得没有参考价值；scope 从生成输入透传，禁止从产物反推。
+        out["scope_keys"] = _keys
         _quality_pipeline(jid, out, project, requirement)
         # 上面那次 quality 是返修前算的，必须回炉；这里的数描述「用户最终拿到的用例」。
         missing = out.get("missing_units") or []
