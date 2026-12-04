@@ -5,6 +5,8 @@
 收紧会漏掉真问题，两个方向都在这里钉住。
 """
 
+import pytest
+
 from core.generator import case_semantics as cs
 
 
@@ -179,3 +181,21 @@ def test_semantics_not_written_to_pending():
     assert "_append_steps" in block and "pending" not in block
     assert "case_semantics" in (root / "core/agents/case_agent/sheets_selfcheck.py").read_text(
         encoding="utf-8")
+
+
+# ---- 裁决 E：S2 只认逗号不认冒号（2026-12-04）------------------------------
+@pytest.mark.parametrize("exp,hit", [
+    ("1、弹窗不关闭，页面提示，列表无新增", True),
+    ("1、页面提示，跳转登录页", True),
+    ("1、页面提示，", True),                       # _S2_DANGLE
+    ("1、页面提示：", True),                       # 行尾冒号仍报（_S2_DANGLE）
+    ("1、页面提示：无数据", False),                # 冒号引导宾语
+    ("1、页面提示：「创建成功」", False),          # 引号预查
+    ("1、页面提示删除成功，列表不再展示", False),  # 动宾粘着，逗号在宾语后
+    ("1、页面出现必填校验提示，未产生新的提交结果", False),  # 裁决 A/_slot_ok
+    ("1、页面展示结果列表", False),                # 有宾语
+])
+def test_s2_comma_only_rulings(exp, hit):
+    """裁决 E 的九条边界：只认逗号、冒号引导宾语放过、引号宾语放过。"""
+    got = cs._s2(_c("UI-400", exp=exp)) is not None
+    assert got is hit, exp
