@@ -105,7 +105,10 @@ def _semantics_rows(cases: list[dict]) -> list[tuple[str, str]]:
         from core.generator import case_semantics
         return case_semantics.rows(case_semantics.scan(cases))
     except Exception as e:  # noqa: BLE001  语义自检失败不该让写盘失败
-        return [(f"用例语义 S{k}", f"未检测（{type(e).__name__}: {e}）") for k in (1, 2, 3, 4)]
+        msg = f"未检测（{type(e).__name__}: {e}）"
+        # 与 case_semantics.rows 同为 5 行：宽口径分列，兜底也不能少一行
+        return ([(f"用例语义 S{k}", msg) for k in (1, 2, 3, 4)]
+                + [("用例语义 S3 宽口径", msg)])
 
 
 def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],

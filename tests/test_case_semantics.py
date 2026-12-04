@@ -119,7 +119,8 @@ def test_scan_does_not_mutate_and_reports_all_four():
     assert cs.line(res).startswith("[语义自检] S1 矛盾 1｜S2 空槽 1｜S3 等价组 0｜S4 含糊 1")
     rows = cs.rows(res)
     assert [r[0] for r in rows] == ["用例语义 S1 矛盾", "用例语义 S2 空槽",
-                                    "用例语义 S3 等价组", "用例语义 S4 含糊"]
+                                    "用例语义 S3 等价组", "用例语义 S4 含糊",
+                                    "用例语义 S3 宽口径"]
     assert rows[2][1] == "0 条"
 
 
@@ -129,5 +130,52 @@ def test_ids_group_row_names_first_group():
            "S3": [{"group": ["UI-014", "UI-015", "UI-016"], "reason": "取值仅『a/b』不同"}],
            "S3_wide": [{"group": ["UI-037", "UI-040"], "reason": "换字段"}]}
     assert cs.ids(res["S3"]) == "1 组，首组 UI-014、UI-015、UI-016"
-    assert cs.rows(res)[2] == ("用例语义 S3 等价组",
-                               "1 组，首组 UI-014、UI-015、UI-016；另有 1 组换字段/对象待评审（不是重复）")
+    rows = cs.rows(res)
+    assert rows[2] == ("用例语义 S3 等价组",
+                       "1 组，首组 UI-014、UI-015、UI-016；建议评审前人工复核")
+    assert rows[4] == ("用例语义 S3 宽口径",
+                       "1 组（含跨模块同模板，仅供参考，勿直接合并）")
+
+
+# ---- 四条口径裁决（2026-12-04，维护者定）-----------------------------------
+def test_s2_required_hint_is_not_slot():
+    """裁决 A：『页面出现必填校验提示，未产生…』不算空槽（出现=动词，提示是名词宾语）。"""
+    assert cs._s2(_c("UI-300", exp="1. 页面出现必填校验提示，未产生新的提交结果。")) is None
+
+
+def test_s2_real_slot_still_reported():
+    """对照组：动词前有主语收尾、真的没有宾语 → 仍要报，防谓词闸误伤真空槽。"""
+    assert cs._s2(_c("UI-301", exp="1. 页面提示，")) is not None
+    assert cs._s2(_c("UI-302", exp="1. 页面显示，未产生提交")) is not None
+    assert cs._s2(_c("UI-303", exp="1. 弹窗提示，")) is not None
+
+
+def test_s3_wide_not_in_main_count():
+    """裁决 B：scan() 的 S3 与 S3_wide 分列；宽口径单独一行且标「仅供参考，勿直接合并」。"""
+    steps = "1. 进入「车辆查询」页\n2. 在车牌颜色下拉选择「%s」\n3. 点击【查询】"
+    cases = [_c("UI-310", steps=steps % "蓝色"), _c("UI-311", steps=steps % "黄色")]
+    res = cs.scan(cases, module_of=lambda c: c["模块"])
+    assert (len(res["S3"]), len(res["S3_wide"])) == (1, 0)
+    # 换的是字段名 → 只进宽桶，主数保持 0
+    wsteps = "1、清空「%s」。\n2、点击【查询】。"
+    wide_cases = [_c("UI-312", steps=wsteps % "仓库名称"),
+                  _c("UI-313", steps=wsteps % "仓库地址")]
+    res = cs.scan(wide_cases, module_of=lambda c: c["模块"])
+    assert len(res["S3"]) == 0 and len(res["S3_wide"]) == 1
+    wide_row = [r for r in cs.rows(res) if "宽口径" in r[0]]
+    assert wide_row == [("用例语义 S3 宽口径",
+                         "1 组（含跨模块同模板，仅供参考，勿直接合并）")]
+
+
+def test_semantics_not_written_to_pending():
+    """裁决 D：语义命中只出日志与自检页，不写进「待澄清清单」/ pending。"""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    src = (root / "web/case_jobs.py").read_text(encoding="utf-8")
+    start = src.index("case_semantics", src.index("_maybe_repair_quality(jid"))
+    block = src[start:start + 600]
+    # 接线块只追加日志；一旦出现 pending，就是混进了要产品方回答的清单
+    assert "_append_steps" in block and "pending" not in block
+    assert "case_semantics" in (root / "core/agents/case_agent/sheets_selfcheck.py").read_text(
+        encoding="utf-8")

@@ -14,6 +14,17 @@ case_dedup 的取舍）、不写盘。它的消费方只有两处：`web/case_jo
 
 判据里只允许通用结构词（登录/提示/以实际表现为准），不认任何业务字段名——业务差异
 由「步骤归一后的取值」自己体现，不靠词表。
+
+口径裁决（2026-12-04，维护者定，别重新讨论）：
+
+A. `_slot_ok` 白名单保留——「页面出现必填校验提示」里 出现 才是谓语、提示 是名词宾语，
+   删掉它会把 S2 从约 3–5 条虚增到约 58 条且全是误报（详见 `_slot_ok` docstring）。
+B. S3 主数只报严格桶，宽桶 `S3_wide` 分列展示、标「仅供参考，勿直接合并」——
+   跨模块同模板可能是真覆盖，参照 `case_dedup` 同款取舍（见 `_s3`）。
+C. 不许放宽 `_skeleton` 归一化去把 48 抹平成 92——放宽拉进组的误报代价高于漏报
+   （见 `_skeleton` docstring）。
+D. S1–S4 命中不进「待澄清清单」——那份清单只放需要产品方回答的问题，平台自查问题混入
+   会让产品方分不清哪些真要他回答（见 `rows` 与 `web/case_jobs._work` 的接线）。
 """
 
 from __future__ import annotations
@@ -33,6 +44,7 @@ _S1_RECOVER = re.compile(r"重新登录|再次登录|重新进入|重新打开")
 
 # ---- S2 预期空槽 -----------------------------------------------------------
 # 还必须确认这个动词是句子的谓语——"必填校验提示，未产生…"里的「提示」是名词尾巴。
+# 两道正则之后的 `_slot_ok` 闸是判据正确性的一部分，别当白名单删：见 _slot_ok docstring。
 _S2_SLOT = re.compile(r"(?:提示|显示|出现|展示)[，,：:]\s*(?=$|[不未且并])")
 _S2_DANGLE = re.compile(r"(?:提示|显示|出现|展示)[，,：:]?\s*$")
 _SUBJ_END = re.compile(r"(?:页面|系统|界面|弹窗|按钮|列表|图表|区域|输入框)$")
@@ -87,6 +99,14 @@ def _s1(case: dict) -> dict | None:
 
 
 def _slot_ok(body: str, start: int) -> bool:
+    """命中动词前必须有主语收尾，才说明它是谓语——这是判据正确性，不是妥协。
+
+    冷链 58 条 S2 命中里，绝大多数是「页面出现必填校验提示，未产生新的提交结果。」
+    在这句里 出现 才是动词，必填校验提示 是它的宾语；提示 是名词的一部分，不是
+    "动词后无宾语"。上一版正则 (提示|显示|出现|展示)[，,] 会把这种合法结构误判为
+    空槽，本闸正是修这个误判的。任何后来者若删掉它「简化判据」，会把 S2 数字从约
+    3–5 条虚增到约 58 条，且全是误报。
+    """
     prev = body[:start].rstrip()
     if not prev:
         return True
@@ -127,6 +147,9 @@ def _skeleton(steps: str) -> tuple[str, list[str], list[str]]:
     """步骤骨架 + 被抹掉的值 + 每个值前面的字面（判断是「字段名」还是「取值」）。
 
     编号/标点/空白先抹掉，再抹引号内容与数字；【】里的按钮/页面引用固定成 {ref}。
+
+    归一化只处理引号内取值与显式数字/车牌，不做更宽的文本归一——放宽会把跨模块同模板
+    拉进组内，误报代价高于漏报（裁决 C，2026-12-04）。别为了「数字更好看」去放宽。
     """
     text = _PUNCT.sub("", _STEP_NO.sub("", str(steps or "")))
     toks: list[str] = []
@@ -151,7 +174,7 @@ def _s3(cases: list[dict], module_of) -> tuple[list[dict], list[dict]]:
     地址"），这是不同覆盖点，只作为「同模板成组」的线索交评审，**不能直接合并**。
 
     实测：10 组抽样里严格组 0 例、宽口径 10 例，所以两者必须分开报——混在一起就是把
-    真覆盖算成多余用例。
+    真覆盖算成多余用例（`case_dedup` 同款取舍：「个人≤30 / 非个人≤100」是真覆盖不是重复）。
     """
     buckets: dict[tuple[str, str], list[tuple[dict, list[str], list[str]]]] = {}
     for c in cases:
@@ -234,9 +257,20 @@ def ids(items: list[dict], limit: int = 5) -> str:
 
 
 def rows(res: dict) -> list[tuple[str, str]]:
-    """自检页 4 行（`sheets_selfcheck` 直接拼进表格）。"""
+    """自检页 5 行（`sheets_selfcheck` 直接拼进表格）：S1–S4 主数 + S3 宽口径分列。
+
+    宽口径必须单独一行并写明「仅供参考，勿直接合并」（裁决 B）：主数只报可安全合并的
+    严格桶，否则 48 会被读成 92、评审照着重合就丢覆盖。
+    命中行追加「建议评审前人工复核」——S1–S4 是平台自查，不进待澄清清单（裁决 D）。
+    """
+    out: list[tuple[str, str]] = []
+    for k in ("S1", "S2", "S3", "S4"):
+        items = res.get(k) or []
+        text = ids(items)
+        if items:
+            text += "；建议评审前人工复核"
+        out.append((f"用例语义 {k} {_LABEL[k]}", text))
     wide = res.get("S3_wide") or []
-    return [(f"用例语义 {k} {_LABEL[k]}",
-             ids(res.get(k) or []) + (f"；另有 {len(wide)} 组换字段/对象待评审（不是重复）"
-                                      if k == "S3" and wide else ""))
-            for k in ("S1", "S2", "S3", "S4")]
+    out.append(("用例语义 S3 宽口径",
+                f"{len(wide)} 组（含跨模块同模板，仅供参考，勿直接合并）"))
+    return out
