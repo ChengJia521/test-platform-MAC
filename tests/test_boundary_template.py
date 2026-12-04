@@ -13,7 +13,9 @@ def test_long_value_template_is_concrete():
     assert row, cases
     text = row[0]["测试步骤"] + row[0]["预期结果"]
     assert "超出常规长度" not in text
-    assert "50 个字符" in text
+    # 2026-12-04：不再写死「50 个字符」——需求没写上限时不许编数值，
+    # 写明"具体上限需求未写明，以实测为准"；有上限走 _limits 的真实数值分支。
+    assert "具体上限需求未写明" in text
     assert "异常" not in text
 
 

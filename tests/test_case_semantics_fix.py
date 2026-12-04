@@ -157,7 +157,8 @@ def test_verdict_reject_on_empty_steps(fake_audit):
 
 
 def test_verdict_reject_on_zero_dim_or_low_total(fake_audit):
-    fake_audit(score=15, dims={"A": 0, "C": 2})
+    # 非 A 维的 0 分才是稿件问题；A 维无需求基线属"未评估"，另有用例钉住
+    fake_audit(score=15, dims={"A": 2, "C": 0})
     assert dv.verdict([_c("UI-204", exp="1、列表显示 3 条")])["level"] == "reject"
 
 
@@ -165,7 +166,59 @@ def test_verdict_row_is_first_line_format(fake_audit):
     fake_audit()
     label, body = dv.row([_c("UI-205", exp="1、列表显示 3 条记录")])
     assert label == "可交付判定"
-    assert body.startswith("ready（可直接用）｜audit8 19/20｜S1 0｜S2 0｜S3 0组(已标注)｜S4 0")
+    assert body.startswith("ready（可直接用）｜空步骤 0（共 1 条）｜语义残留 0（S1 0/S2 0/S4 0，共 1 条）")
+    # 每个 0 都带分母，分数放最后并标"诊断参考"
+    assert "覆盖缺口 需补 0（已检查 1 个模块" in body
+    assert body.endswith("审计 19/20（诊断参考）")
+
+
+def test_verdict_a_unevaluated_does_not_demote(fake_audit):
+    """没传需求基线时 A 维记 0 是判据口径，不能因此把稿子判死。"""
+    fake_audit(score=17, dims={"A": 0, "B": 2, "C": 2, "D": 2, "E": 2,
+                               "F": 2, "G": 2, "H": 1, "I": 2, "J": 2})
+    v = dv.verdict([_c("UI-206", exp="1、列表显示 3 条记录")], requirement="")
+    assert v["level"] != "reject", v["reasons"]
+    assert not any("0 分维度" in r for r in v["reasons"])
+    assert v["metrics"]["audit_uneval"] == ["A"]
+    _label, body = dv.row([_c("UI-206", exp="1、列表显示 3 条记录")])
+    assert "审计 17/18（A 未评估，诊断参考）" in body
+
+
+def test_verdict_judge_anomaly_blocks_ready(fake_audit):
+    """判据自己抛异常（按 1 分计）时分数不可信：页面写明，且不得判 ready。"""
+    fake_audit(score=19)
+    from core.generator import audit8
+
+    def _bad(cases, requirement="", project=""):
+        return {"score": 19, "summary": "x", "zero_items": [],
+                "scores": [{"dim": "A", "score": 1,
+                            "evidence": "A判定异常：ValueError，按 1 分计"}]}
+    import pytest as _pytest
+    m = _pytest.MonkeyPatch()
+    m.setattr(audit8, "audit", _bad)
+    try:
+        v = dv.verdict([_c("UI-207", exp="1、列表显示 3 条记录")])
+        _label, body = dv.row([_c("UI-207", exp="1、列表显示 3 条记录")])
+    finally:
+        m.undo()
+    assert v["level"] != "ready"
+    assert any("判定器异常" in r for r in v["reasons"])
+    assert "【判定器异常】A" in body
+
+
+def test_verdict_uncovered_flow_makes_conditional(fake_audit):
+    fake_audit()
+    gap = {"summary": {"need_fix": 0, "points_evaluated": True, "modules": 1,
+                       "cases": 1, "points_total": 5},
+           "missing_boundary": [], "missing_abnormal": [],
+           "flow_gap": {"evaluated": True, "total": 3, "covered": 1,
+                        "missing": [{"name": "旅程 2：绑定车辆"},
+                                    {"name": "旅程 3：仓库绑定"}]}}
+    v = dv.verdict([_c("UI-208", exp="1、列表显示 3 条记录")], coverage_gap=gap)
+    assert v["level"] == "conditional"
+    assert any("流程 2/3" in r and "旅程 2" in r for r in v["reasons"])
+    _label, body = dv.row([_c("UI-208", exp="1、列表显示 3 条记录")], coverage_gap=gap)
+    assert "流程 1/3" in body
 
 
 def test_verdict_ch_cases_do_not_count_as_untyped(fake_audit):

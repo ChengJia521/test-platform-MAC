@@ -86,6 +86,15 @@ python scripts/platform_cli.py validate data/projects/我的项目/config/precon
 覆盖缺口由 `core/generator/coverage_gap.py` 统计：按模块报「缺边界/缺异常」并区分
 **需人工补 / 需求未写 / 可接受**（纯查询页不计入缺陷），另报需求点未覆盖数；需人工补 >0
 的稿子**不给 ready**。自检页紧随其后有一行「覆盖缺口」汇总 + ≤10 条明细。
+
+**流程覆盖**（`core/generator/flow_extract.py` → `coverage_gap.flow_gap`）：按「旅程/流程」标题
+把 PRD 的 `[A] → [B]`、`↘ [分支]` 切成流程，只搬原文不编步骤；编号相邻的章节只进「疑似依赖」
+建议（`inferred`/待确认），不当流程用。用例命中流程中 ≥2 个步骤关键词算覆盖，分支缺失单列。
+没有流程章节的 PRD 一律写「流程覆盖：未评估」而不是 0。
+
+**边界值对齐 PRD 上限**（`quality_close.boundary_cases`）：需求写明「≤128 字」就生成
+127/128/129 三条边界值；没写上限时写「具体上限需求未写明，以实测为准」，不再写死「50 个字符」。
+结项判据见 `docs/用例质量结项标准.md`。
 判据与干预边界见 `docs/PROJECT_PROMPT.md` §四。
 ## 多项目复用与配置外置
 

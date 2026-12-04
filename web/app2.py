@@ -2017,7 +2017,7 @@ UI_ENV_FILE = os.path.join(ROOT, "data", "ui_env.json")
 def _load_ui_env(project: str | None = None) -> dict:
     """按项目读测试环境：选了项目只读该项目 env_profile.json，没选才用全局兜底。
 
-    全局 ui_env.json 是早期单项目遗留（存的是某一份冷链地址），所有项目共用会串，
+    全局 ui_env.json 是早期单项目遗留（存的是某一份某项目地址），所有项目共用会串，
     所以一旦传了 project 就绝不再掺全局——某项目没配就显示空，让用户去配。
     字段统一成 url / user / pass，供各视图与执行链共用。
     """

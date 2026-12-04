@@ -73,3 +73,24 @@ def test_verdict_ready_when_gap_only_acceptable(monkeypatch):
     v = dv.verdict(cases, coverage_gap=cg.report(cases))
     assert v["level"] == "ready", v["reasons"]
     assert v["metrics"]["gap_need_fix"] == 0
+
+
+# ---- 分母 / 未评估 / 全链路排除（2026-12-04 维护者：孤立 0 会被读成"查过了没缺口"） ----
+def _case(cid, title, module="车辆查询", steps="输入车牌号后点击查询", exp="列表显示结果"):
+    return {"用例编号": cid, "用例标题": title, "模块": module,
+            "测试步骤": steps, "预期结果": exp}
+
+
+def test_ch_cases_are_not_counted_as_business_modules():
+    cases = [_case(f"UI-00{i}", "【正向】查询") for i in range(1, 4)]
+    cases += [_case(f"CH-00{i}", "全链路：查询到导出", module="全链路") for i in range(1, 3)]
+    g = cg.report(cases)
+    assert g["summary"]["modules"] == 1 and g["summary"]["cases"] == 3
+
+
+def test_points_unevaluated_instead_of_zero_when_no_requirement():
+    g = cg.report([_case("UI-001", "【正向】查询")])
+    assert g["summary"]["points_evaluated"] is False
+    line = cg.summary_line(g)
+    assert "需求点覆盖：未评估" in line
+    assert "本轮共检查 1 个模块 / 1 条用例" in line

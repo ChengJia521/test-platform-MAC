@@ -179,3 +179,24 @@ def test_close_fixes_stored_fallback_expectation():
     out, rep = qc.close([stored])
     assert rep["observable_fixed"] == 1
     assert "页面无报错提示" in out[0]["预期结果"]
+
+
+def test_boundary_uses_prd_field_limit():
+    """需求写明「≤128 字」时边界值必须是 127/128/129，不能沿用写死的超长定性句。"""
+    got = qc.boundary_cases(
+        "某模块", "某菜单",
+        [{"测试步骤": "1、在【输入框】输入 1 后点击【查询】。"}],
+        qc._limits("输入框：文本，必填，不超过 128 个字符"))
+    long_case = next(c for c in got if "上限" in c["用例标题"])
+    assert long_case["用例标题"] == "【边界】输入长度为上限127/128/129时被正确接受与拦截"
+    assert "127 个、128 个、129 个" in long_case["测试步骤"]
+    assert "129 个字符时出现" in long_case["预期结果"]
+
+
+def test_boundary_without_limit_does_not_invent_a_number():
+    got = qc.boundary_cases(
+        "某模块", "某菜单",
+        [{"测试步骤": "1、在【输入框】输入 1 后点击【查询】。"}])
+    long_case = next(c for c in got if "超长" in c["用例标题"])
+    assert "具体上限需求未写明" in long_case["测试步骤"]
+    assert "50 个字符" not in long_case["测试步骤"]

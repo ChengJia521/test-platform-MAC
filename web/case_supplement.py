@@ -200,7 +200,7 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         # 放在配额裁剪**之后**——缺口修复用例是覆盖面兜底，不能被配额当普通
         # 用例裁掉（P0-1 的教训）；close 本身幂等（模块已有该类用例就不再补）。
         from core.generator import quality_close
-        merged, qc_stat = quality_close.close(merged)
+        merged, qc_stat = quality_close.close(merged, requirement)
         if qc_stat["anomaly_added"] or qc_stat["boundary_added"] or qc_stat["cleanup_fixed"]:
             _append_steps(jid, [f"[质量闭环] 补清理 {qc_stat['cleanup_fixed']}、"
                                 f"异常 {qc_stat['anomaly_added']}、边界 {qc_stat['boundary_added']}"])

@@ -97,8 +97,33 @@ def observable_backfill(cases: list[dict]) -> int:
     return fixed
 
 
+def _limits(requirement: str) -> dict[str, int]:
+    """需求正文里各字段的长度上限（`field_spec` 已能抽「≤128 字」「最多 10 辆」）。"""
+    try:
+        from core.generator import field_spec
+
+        specs = field_spec.extract(requirement or "")
+    except Exception:  # noqa: BLE001  抽不到上限就退回定性写法，不编数值
+        return {}
+    return {str(s.get("name") or "").strip(): int(s.get("max_len") or 0)
+            for s in specs if s.get("max_len")}
+
+
+def _limit_for(field: str, module: str, limits: dict[str, int]) -> int:
+    if not limits:
+        return 0
+    for name, n in limits.items():
+        if name and (name == field or name in field or field in name):
+            return n
+    for name, n in limits.items():
+        if name and name in module:
+            return n
+    return 0
+
+
 def boundary_cases(module: str, menu: str,
-                   cases: list[dict] | None = None) -> list[dict]:
+                   cases: list[dict] | None = None,
+                   limits: dict[str, int] | None = None) -> list[dict]:
     """两条通用边界用例（空值 / 超长），断言可观测、不编造文案与阈值。
 
     控件取自本模块**已有用例**（`_ab._anchor`）；取不到就一条都不产出，并在
@@ -117,21 +142,35 @@ def boundary_cases(module: str, menu: str,
         return _ab._case(title, module, menu, steps, expects, "P1",
                          note="通用边界兜底；具体校验文案与阈值以实测为准。")
 
+    n = _limit_for(field, module, limits or {})
+    if n:
+        # 需求写明了上限就用真实数值：边界值必须是「上限-1 / 上限 / 上限+1」，
+        # 写死 50 个字符对「≤128 字」的字段既不越界也测不出上限。
+        long_case = mk(
+            _BOUNDARY_PREFIX + f"输入长度为上限{n - 1}/{n}/{n + 1}时被正确接受与拦截",
+            [f"在【{field}】分别输入 {n - 1} 个、{n} 个、{n + 1} 个字符后点击【{submit}】。",
+             "观察输入框接受的字符数与页面提示。"],
+            [f"输入 {n - 1} 个与 {n} 个字符时被正常接受；输入 {n + 1} 个字符时出现"
+             "长度限制提示或无法继续输入。",
+             "页面未崩溃，且未发起新查询（结果区无变化）。"])
+    else:
+        long_case = mk(
+            _BOUNDARY_PREFIX + "输入超长内容时长度被限制",
+            [f"在【{field}】连续输入超长内容（具体上限需求未写明，以实测为准）"
+             f"后点击【{submit}】。", "观察输入框接受的字符数与页面提示。"],
+            ["输入框未接受全部字符（截断到上限）或出现长度限制提示，"
+             "记录实际接受的长度。",
+             "页面未崩溃，且未发起新查询（结果区无变化）。"])
     return [
         mk(_BOUNDARY_PREFIX + "必填项为空时提交被拦截",
            [f"将【{field}】清空后点击【{submit}】。", "观察页面提示。"],
            ["页面出现必填校验提示，未产生新的提交结果。",
             "页面未崩溃，填写合法值后再次提交，页面提示提交成功。"]),
-        mk(_BOUNDARY_PREFIX + "输入超长内容时长度被限制",
-           [f"在【{field}】连续输入 50 个字符（超出任何字段的长度上限）后点击【{submit}】。",
-            "观察输入框内的字符数与页面提示。"],
-           ["输入框未接受全部 50 个字符（截断到上限）或出现长度限制提示，"
-            "以页面实际表现为准并记录。",
-            "页面未崩溃，且未发起查询（结果区无变化）。"]),
+        long_case,
     ]
 
 
-def close(cases: list[dict]) -> tuple[list[dict], dict]:
+def close(cases: list[dict], requirement: str = "") -> tuple[list[dict], dict]:
     """对用例列表做确定性质量闭环修复。
 
     不改动入参（浅拷贝每条）；返回 (修复后的新列表, 报告 dict)。
@@ -139,6 +178,7 @@ def close(cases: list[dict]) -> tuple[list[dict], dict]:
     确保新增用例本身也不会被 I 维度判为缺清理。
     """
     out = [dict(c) for c in cases]
+    limits = _limits(requirement)
     groups: dict[str, list[dict]] = {}
     for c in out:
         groups.setdefault(str(c.get("模块") or ""), []).append(c)
@@ -153,7 +193,7 @@ def close(cases: list[dict]) -> tuple[list[dict], dict]:
         added_anomaly.extend(_ab.backfill_module(module, menu, cs))
         # 边界：本模块无【边界】才补通用两条
         if not any(str(c.get("用例标题") or "").startswith(_BOUNDARY_PREFIX) for c in cs):
-            added_boundary.extend(boundary_cases(module, menu, cs))
+            added_boundary.extend(boundary_cases(module, menu, cs, limits))
 
     # 新生成的兜底用例做预期可观测化，避免"正常/成功"模糊结论触发 B 维度退化
     for c in added_anomaly + added_boundary:

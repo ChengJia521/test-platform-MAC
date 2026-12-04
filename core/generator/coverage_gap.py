@@ -59,6 +59,12 @@ def _classify(module: str, menu: str, text: str, requirement: str, t: dict) -> s
     return "need_fix"
 
 
+def _is_ch(case: dict) -> bool:
+    """全链路派生用例（CH-xxx）与交付结果同款判据，避免两处各判一套。"""
+    from core.generator.delivery_verdict import _is_ch as f
+    return f(case)
+
+
 def _groups(cases: list[dict]) -> dict[str, dict]:
     from core.generator.case_dedup import module_of
 
@@ -66,6 +72,8 @@ def _groups(cases: list[dict]) -> dict[str, dict]:
     for c in cases or []:
         if not isinstance(c, dict):
             continue
+        if _is_ch(c):
+            continue      # 全链路派生存量不是业务模块，混进来会报"该模块缺边界"
         m = str(module_of(c) or "").strip() or "（未标注模块）"
         g = out.setdefault(m, {"menu": "", "items": []})
         g["items"].append(c)
@@ -75,7 +83,9 @@ def _groups(cases: list[dict]) -> dict[str, dict]:
 
 def _points(cases: list[dict], requirement: str, project: str, t: dict) -> dict:
     if not requirement:
-        return {"total": 0, "covered": 0, "uncovered": 0, "real": 0, "real_ids": []}
+        # 未提供需求基线时报「未评估」，不报 0：0 会被读成"全查过了，没缺口"
+        return {"evaluated": False, "total": 0, "covered": 0, "uncovered": 0,
+                "real": 0, "real_ids": []}
     try:
         from core.generator import traceability
 
@@ -92,6 +102,81 @@ def _points(cases: list[dict], requirement: str, project: str, t: dict) -> dict:
     return {"total": res["total_points"], "covered": res["covered_points"],
             "uncovered": len(res.get("uncovered") or []), "real": len(real),
             "real_ids": [str((p or {}).get("id") or "") for p in real[:10]]}
+
+
+def _branch_key(branch: str) -> str:
+    """分支的关键词：冒号前的标签（「个人车主：提示…」→ 个人车主）。"""
+    text = str(branch or "").strip()
+    for sep in ("：", ":"):
+        if sep in text:
+            head = text.split(sep)[0].strip()
+            if 2 <= len(head) <= 20:
+                return head
+    return text[:12]
+
+
+def _flow_gap(cases: list[dict], requirement: str, project: str) -> dict:
+    """流程覆盖：PRD 里的旅程/流程有没有被用例串起来。
+
+    宽松匹配（标题+步骤+预期里命中 ≥2 个步骤关键词即算覆盖），宁可漏报：
+    流程原文切片不做同义改写，短路一步就可能把"部分覆盖"报成"已覆盖"。
+    """
+    from core.generator import chapter_scope, flow_extract
+
+    empty = {"evaluated": False, "total": 0, "covered": 0, "missing": [],
+             "unrecognized": [], "suggestions": [],
+             "note": "无章节目录，流程覆盖未评估"}
+    try:
+        chapters = chapter_scope.load_chapters(project) if project else {}
+    except Exception as e:  # noqa: BLE001  章节库缺失不该拖垮整份报告
+        return dict(empty, note="章节目录读取失败：%s" % e)
+    if not chapters:
+        return empty
+
+    ex = flow_extract.extract(chapters)
+    flows = ex["flows"]
+    if not flows:
+        return dict(empty, unrecognized=ex["unrecognized_chapters"],
+                    suggestions=ex["suggestions"], evaluated=False,
+                    note=ex["note"])
+    scope = [f for f in flows
+             if not requirement or str(f["name"]) in requirement
+             or str(f["chapter"]) in requirement]
+    if requirement and not scope:
+        return dict(empty, unrecognized=ex["unrecognized_chapters"],
+                    note="本次需求范围不含流程章节，流程覆盖未评估")
+    blobs = [" ".join(str(c.get(k) or "") for k in
+                      ("用例标题", "测试步骤", "预期结果", "模块"))
+             for c in cases or []]
+    missing, covered = [], 0
+    for f in scope:
+        hit = 0
+        for step in f["steps"]:
+            kws = flow_extract.keywords(step)
+            if any(k in b for k in kws for b in blobs):
+                hit += 1
+        hit_branches = []
+        for br in f["branches"]:
+            key = _branch_key(br)
+            if any(key in b for b in blobs):
+                hit_branches.append(key)
+        if hit >= 2:
+            covered += 1
+            lost = [b for b in f["branches"] if _branch_key(b) not in hit_branches]
+            if lost:
+                missing.append({"name": f["name"], "chapter": f["chapter"],
+                                "source": f["source"],
+                                "missing_branches": lost})
+        else:
+            missing.append({"name": f["name"], "chapter": f["chapter"],
+                            "source": f["source"], "matched_steps": hit,
+                            "missing_branches": [_branch_key(b) for b in f["branches"]]})
+    note = ("宽松匹配（命中流程中 ≥2 个步骤关键词即算覆盖），可能漏报更细分支；"
+            "步骤数 %d、分支数 %d 均来自 PRD 原文切片。") % (
+        sum(len(f["steps"]) for f in scope), sum(len(f["branches"]) for f in scope))
+    return {"evaluated": True, "total": len(scope), "covered": covered,
+            "missing": missing, "unrecognized": ex["unrecognized_chapters"],
+            "suggestions": ex["suggestions"], "note": note}
 
 
 def report(cases: list[dict], requirement: str = "", project: str = "") -> dict:
@@ -115,6 +200,7 @@ def report(cases: list[dict], requirement: str = "", project: str = "") -> dict:
                                "cause_label": _CAUSE_LABEL[cause],
                                "advice": _ADVICE[cause]})
     pts = _points(cases, requirement, project, t)
+    fg = _flow_gap(cases, requirement, project)
     summary = {
         "need_fix": sum(1 for x in miss_b + miss_a if x["cause"] == "need_fix"),
         "req_missing": sum(1 for x in miss_b + miss_a if x["cause"] == "req_missing"),
@@ -122,9 +208,14 @@ def report(cases: list[dict], requirement: str = "", project: str = "") -> dict:
         "missing_boundary": len(miss_b), "missing_abnormal": len(miss_a),
         "points_uncovered": pts.get("uncovered", 0), "points_real": pts.get("real", 0),
         "modules": len(groups),
+        "cases": sum(len(g["items"]) for g in groups.values()),
+        "points_total": pts.get("total", 0),
+        "flow_total": fg.get("total", 0), "flow_covered": fg.get("covered", 0),
+        "flow_evaluated": bool(fg.get("evaluated")),
+        "points_evaluated": bool(pts.get("evaluated", True)),
     }
     return {"missing_boundary": miss_b, "missing_abnormal": miss_a, "points": pts,
-            "summary": summary}
+            "flow_gap": fg, "summary": summary}
 
 
 def summary_line(gap: dict) -> str:
@@ -132,11 +223,16 @@ def summary_line(gap: dict) -> str:
     s = (gap or {}).get("summary") or {}
     if not s:
         return "未统计"
+    pts = ("需求点未覆盖 %d 个（其中真实功能点 %d / 共 %d 个需求点）" % (
+        s.get("points_uncovered", 0), s.get("points_real", 0), s.get("points_total", 0))
+        if s.get("points_evaluated", True) else "需求点覆盖：未评估（未提供需求基线）")
+    flow = ("流程覆盖 %d/%d" % (s.get("flow_covered", 0), s.get("flow_total", 0))
+            if s.get("flow_evaluated") else "流程覆盖：未评估")
     return ("缺边界 %d 个模块（需补 %d / 需求未写 %d / 可接受 %d）；缺异常 %d 个模块；"
-            "需求点未覆盖 %d 个（其中真实功能点 %d）") % (
+            "%s；%s（本轮共检查 %d 个模块 / %d 条用例）") % (
         s.get("missing_boundary", 0), s.get("need_fix", 0), s.get("req_missing", 0),
-        s.get("acceptable", 0), s.get("missing_abnormal", 0),
-        s.get("points_uncovered", 0), s.get("points_real", 0))
+        s.get("acceptable", 0), s.get("missing_abnormal", 0), pts, flow,
+        s.get("modules", 0), s.get("cases", 0))
 
 
 def detail_lines(gap: dict, limit: int = 10) -> list[tuple[str, str]]:
