@@ -38,9 +38,22 @@ def _nums(items, limit=_TOP) -> str:
     return "、".join(ids) + more
 
 
-def verdict(cases: list[dict], requirement: str = "", project: str = "") -> dict:
-    """返回 {level, reasons, metrics}，level ∈ {"ready","conditional","reject"}。"""
+def verdict(cases: list[dict], requirement: str = "", project: str = "",
+            coverage_gap: dict | None = None) -> dict:
+    """返回 {level, reasons, metrics}，level ∈ {"ready","conditional","reject"}。
+
+    `coverage_gap` 由 `coverage_gap.report` 算出；不传就地算（纯确定性，不调模型）。
+    「可接受」类缺口（纯查询页）不影响判定——把正常情况判成缺陷等于制造噪音。
+    """
     items = [c for c in (cases or []) if isinstance(c, dict)]
+    if coverage_gap is None:
+        try:
+            from core.generator import coverage_gap as _cg
+            coverage_gap = _cg.report(items, requirement or "", project or "")
+        except Exception as e:  # noqa: BLE001  缺口统计失败不能静默放行
+            coverage_gap = {"error": "%s: %s" % (type(e).__name__, e),
+                            "summary": {"need_fix": 0}}
+    gs = (coverage_gap or {}).get("summary") or {}
     res = cs.scan(items)
     try:
         from core.generator import audit8 as _a8
@@ -63,7 +76,12 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "") -> dict
                "S1_ids": _nums(res["S1"]), "S2_ids": _nums(res["S2"]),
                "S4_ids": _nums(res["S4"]),
                "empty_steps": len(empty_steps), "empty_expected": len(empty_exp),
-               "untyped": len(untyped), "cases": len(items)}
+               "untyped": len(untyped), "cases": len(items),
+               "gap_need_fix": int(gs.get("need_fix") or 0),
+               "gap_acceptable": int(gs.get("acceptable") or 0),
+               "gap_points_real": int(gs.get("points_real") or 0),
+               "gap_missing_boundary": int(gs.get("missing_boundary") or 0),
+               "gap_missing_abnormal": int(gs.get("missing_abnormal") or 0)}
 
     reasons: list[str] = []
     if zero:
@@ -82,6 +100,12 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "") -> dict
         reasons.append(f"S4 含糊兜底残留 {len(res['S4'])} 条：{_nums(res['S4'])}")
     if untyped:
         reasons.append(f"缺类型前缀 {len(untyped)} 条：{_nums(untyped)}")
+    if metrics["gap_need_fix"]:
+        mods = [x["module"] for x in (coverage_gap.get("missing_boundary") or [])
+                + (coverage_gap.get("missing_abnormal") or [])
+                if x.get("cause") == "need_fix"][:_TOP]
+        reasons.append("覆盖缺口 %d 个模块缺边界/异常类用例（需人工补）：%s"
+                       % (metrics["gap_need_fix"], "、".join(mods)))
 
     hard = bool(zero) or (total is not None and total < _TOTAL_MIN) or bool(empty_steps) or bool(empty_exp)
     if hard:
@@ -93,9 +117,10 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "") -> dict
     return {"level": level, "reasons": reasons, "metrics": metrics}
 
 
-def row(cases: list[dict], requirement: str = "", project: str = "") -> tuple[str, str]:
-    """自检页第一行：`可交付判定 | ready（可直接用）｜audit8 19/20｜S1 0｜…`。"""
-    v = verdict(cases, requirement, project)
+def row(cases: list[dict], requirement: str = "", project: str = "",
+        coverage_gap: dict | None = None) -> tuple[str, str]:
+    """自检页第一行：`可交付判定 | ready（可直接用）｜audit8 19/20｜S1 0｜…｜覆盖缺口 需补 3`。"""
+    v = verdict(cases, requirement, project, coverage_gap)
     m = v["metrics"]
     total = m["audit_total"]
     body = "｜".join([
@@ -105,6 +130,7 @@ def row(cases: list[dict], requirement: str = "", project: str = "") -> tuple[st
         "S2 %d" % m["S2"],
         "S3 %d组(已标注)" % m["S3"],
         "S4 %d" % m["S4"],
+        "覆盖缺口 需补 %d" % m["gap_need_fix"],
     ])
     return "可交付判定", body
 

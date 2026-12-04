@@ -196,3 +196,19 @@ def test_selfcheck_puts_verdict_first():
                      "core", "agents", "case_agent", "sheets_selfcheck.py")
     src = open(p, encoding="utf-8").read()
     assert src.index("delivery_verdict import row") < src.index('("交付结论"')
+
+
+def test_pipeline_fixes_the_written_file_not_memory():
+    """write_workbook 里 pre_cond.enrich 只改副本，落盘后前置才多出登录行。
+
+    所以干预必须读回交付文件再改；只看 out["cases"] 会漏掉全部 S1 残留。
+    另外预期返修会重写备注，清理句要在修正后按同一把尺子补回。
+    """
+    import io
+    import os
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src = io.open(os.path.join(root, "web", "case_quality_pipeline.py"),
+                  encoding="utf-8").read()
+    assert "read_workbook(_path)" in src, "语义修正必须基于落盘文本"
+    assert "_qc.fix_cleanup" in src, "返修会覆盖备注，清理句需补回"

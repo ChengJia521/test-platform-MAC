@@ -1,0 +1,20 @@
+{
+ "_meta": {
+  "purpose": "项目名/简称白名单：判据模块的注释里不许出现，通用性闸据此报红",
+  "note": "只用于测试扫描，不参与任何生成逻辑",
+  "exempt": "判据红线文件（audit8*.py / quality_repair_hook.py）一行不改，注释里的项目名作为历史证据保留"
+ },
+ "aliases": [
+  "商用大数据",
+  "商数",
+  "冷链物流综合平台",
+  "冷链",
+  "多式联运",
+  "支付交易",
+  "电商订单"
+ ],
+ "exempt_files": [
+  "core/generator/audit8_dims.py",
+  "web/quality_repair_hook.py"
+ ]
+}

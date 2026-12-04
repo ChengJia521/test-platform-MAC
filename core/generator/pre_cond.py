@@ -66,10 +66,10 @@ def _account(env: dict) -> str:
     """账号与角色一句话。
 
     字段口径（2026-12-03 修）：accounts 里 `role` 是角色、`user` 是登录名，两者语义不同。
-    - 只有 role：原样用（商数 `role=user_001` 这类把登录名填在 role 里的项目靠这条）
-    - 只有 user：用 user（冷链只写 user 也能读出账号，否则 D 维账号项恒缺）
+    - 只有 role：原样用（某项目 `role=user_001` 这类把登录名填在 role 里的项目靠这条）
+    - 只有 user：用 user（某项目只写 user 也能读出账号，否则 D 维账号项恒缺）
     - 两者都有：`user（role）`，登录名在前、角色在括注——执行人先要能登进去
-    - note 不提供角色（冷链的 note 是权限情况描述），只在名字后括注补充说明
+    - note 不提供角色（某项目的 note 是权限情况描述），只在名字后括注补充说明
     """
     accts = env.get("accounts") or []
     if isinstance(accts, dict):
@@ -208,7 +208,7 @@ def _sync_data(pre_text: str, body: str, module: str, menu: str) -> str:
                        build(module, menu, body).splitlines()[1]).rstrip("。")
     if not used:
         # 正文没用到池值 → 前置不许断言任何具体记录。只清「拿导航键冒充数据起始
-        # 状态」的行：2026-12-03 实测商数稿 190/336 条前置写同一车牌，步骤里 154 条
+        # 状态」的行：2026-12-03 实测某项目稿 190/336 条前置写同一车牌，步骤里 154 条
         # 压根没提车牌、36 条查的是别的车。data_sets 口径不含导航键值，不受影响。
         _kf, nav = pre_data.nav_value(project)
         if not nav or nav in str(body or ""):

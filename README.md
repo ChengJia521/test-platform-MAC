@@ -83,6 +83,9 @@ python scripts/platform_cli.py validate data/projects/我的项目/config/precon
 生成收尾按 S1（前置自相矛盾）/S2（预期空槽）/S4（含糊兜底）就地补或改、S3（同模板换值）只往
 备注加评审标注——不改标题、不改编号、不删用例；随后按 audit8 分数 + 语义残留 + 空步骤/空预期
 打三档（`ready` / `conditional` / `reject`），写进「说明与覆盖自检」页第一行 `可交付判定`。
+覆盖缺口由 `core/generator/coverage_gap.py` 统计：按模块报「缺边界/缺异常」并区分
+**需人工补 / 需求未写 / 可接受**（纯查询页不计入缺陷），另报需求点未覆盖数；需人工补 >0
+的稿子**不给 ready**。自检页紧随其后有一行「覆盖缺口」汇总 + ≤10 条明细。
 判据与干预边界见 `docs/PROJECT_PROMPT.md` §四。
 ## 多项目复用与配置外置
 

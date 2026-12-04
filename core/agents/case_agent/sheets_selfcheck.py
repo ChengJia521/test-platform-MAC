@@ -123,13 +123,29 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
     # 而不是「依据文档」这类元信息。8 维 16 分制，与 G1-G13 的生成期自检分开
     # 报——两套分数混在一张表里，会让人拿高分去汇报、到评审现场被打回。
     rows: list[tuple[str, str]] = []
+    # 覆盖缺口先算一次：判定行与明细行共用同一份结果，避免页面自相矛盾。
+    gap = None
+    try:
+        from core.generator import coverage_gap as _cg
+        gap = _cg.report(cases, str(meta.get("requirement") or ""),
+                         str(meta.get("project") or ""))
+    except Exception:  # noqa: BLE001  缺口统计失败不该让写盘失败
+        gap = None
     # 可交付判定放最前（比 8 维分数更靠前）：评审第一问是「能不能交」，分数是解释。
     try:
         from core.generator.delivery_verdict import row as _vrow
         rows.append(_vrow(cases, str(meta.get("requirement") or ""),
-                          str(meta.get("project") or "")))
+                          str(meta.get("project") or ""), coverage_gap=gap))
     except Exception as e:  # noqa: BLE001  判定失败不该让写盘失败
         rows.append(("可交付判定", f"未判定（{type(e).__name__}: {e}）"))
+    # 覆盖缺口：汇总一行 + 明细（需人工补的排前面）。只报不改——补用例等于编造。
+    if gap is not None:
+        try:
+            from core.generator import coverage_gap as _cg2
+            rows.append(("覆盖缺口", _cg2.summary_line(gap)))
+            rows.extend(_cg2.detail_lines(gap))
+        except Exception as e:  # noqa: BLE001  缺口统计失败不该让自检页写不出来
+            rows.append(("覆盖缺口", f"未统计（{type(e).__name__}: {e}）"))
     # 编号是模块内连号（test_case_gate.py 钉住「两个模块各有 UI-001 合法」），
     # F 维按 (模块, 编号) 判重；refresh_selfcheck 从 sheet 还原的用例没有模块字段，
     # 不回填就会被当成全局重号（实测 6 处假「编号重复」）。
@@ -141,7 +157,9 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
 
         _res = _a8.audit(cases, str(meta.get("requirement") or ""),
                          str(meta.get("project") or ""))
-        rows.append(("交付结论", _res["summary"]))
+        # 三档结论只由 delivery_verdict 给（第一行），这里只留分数与 0 分项，
+        # 否则 audit8 的「有条件交付」会和判定行的「ready」当面打架。
+        rows.append(("交付结论", str(_res["summary"]).split("｜", 1)[-1]))
         for _s in _res["scores"]:
             if _s["score"] < 2:
                 rows.append((f"审计 {_s['dim']} {_a8.DIMMETA[_s['dim']]}",
@@ -356,7 +374,7 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
 def _no_page_rows(groups: dict[str, list[dict]]) -> list[tuple[str, str]]:
     """整单元没有页面入口的模块单列一行：这类单元本就没有独立页面，留空不是缺数。
 
-    PRD 原文（冷链 4.35–4.38/4.41–4.43）写的是「无独立页面，用户可见表现为…」，
+    PRD 原文（某项目 4.35–4.38/4.41–4.43）写的是「无独立页面，用户可见表现为…」，
     此前空列被当成生成失败，评审反复追问（2026-12-01）。
     """
     blank = [m for m, cs in (groups or {}).items()

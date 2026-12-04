@@ -3,7 +3,7 @@
 
 2026-12-03：同一段「取最大号 +1」曾散在 boundary_fill / case_gap_fill /
 repair_delivered / delivery_fixes 四处，其中两处只扫目标 sheet，追加到前一个
-sheet 时正好撞进下一个 sheet 已占的号段（商数 25 组、冷链 137 组重号）。
+sheet 时正好撞进下一个 sheet 已占的号段（实测 25 组、137 组重号）。
 
 编号只认**全簿**最大号；前缀各自独立（UI 与 CH、T 互不影响）。
 写盘侧的对应实现是 spec_io.write_workbook（一次调用内 seq 单调递增），

@@ -18,6 +18,7 @@ def run(jid: str, out: dict, project: str = "", requirement: str = "") -> None:
 
     _fix_semantics(jid, out, project, _append_steps)
     _report_semantics(jid, out, _append_steps)
+    _report_gap(jid, out, requirement, project, _append_steps)
     _resnap(jid, out, project, requirement, _append_steps)
 
 
@@ -26,9 +27,17 @@ def _fix_semantics(jid: str, out: dict, project: str, log) -> None:
 
     try:
         from core.generator import case_semantics_fix as _cf
+        from core.generator import quality_close as _qc
         _path = str(out.get("file") or "")
         if _path and os.path.exists(_path):
-            out["cases"], _cf_st = _cf.fix(out.get("cases") or [], project=project)
+            # 必须改「交付文本」而不是内存：write_workbook 内的 pre_cond.enrich 补的是副本，
+            # 落盘后前置里才出现「账号与角色/登录后经菜单」行——只看内存会漏成 S1 残留。
+            from core.agents.case_agent.spec_io import read_workbook
+            cases = read_workbook(_path) or (out.get("cases") or [])
+            out["cases"], _cf_st = _cf.fix(cases, project=project)
+            # 预期返修会整段重写用例（含备注），quality_close 早先补的清理句会被覆盖掉，
+            # 这里按同一把尺子补一次（幂等，已是通用句，不编造）。
+            _qc.fix_cleanup(out["cases"])
             _cf.persist(_path, out["cases"])
             log(jid, [_cf.line(_cf_st)])
     except Exception as e:  # noqa: BLE001  修正失败不该拖垮已成功的生成
@@ -41,6 +50,16 @@ def _report_semantics(jid: str, out: dict, log) -> None:
         log(jid, [_cs.line(_cs.scan(out.get("cases") or []))])
     except Exception as e:  # noqa: BLE001  附加信息，不该拖垮生成
         log(jid, [f"[语义自检] 跳过：{type(e).__name__}: {e}"])
+
+
+def _report_gap(jid: str, out: dict, requirement: str, project: str, log) -> None:
+    """覆盖缺口进日志：缺什么必须看得见，不许静默。"""
+    try:
+        from core.generator import coverage_gap as _cg
+        gap = _cg.report(out.get("cases") or [], requirement or "", project or "")
+        log(jid, ["[覆盖缺口] " + _cg.summary_line(gap)])
+    except Exception as e:  # noqa: BLE001  附加信息，不该拖垮生成
+        log(jid, [f"[覆盖缺口] 跳过：{type(e).__name__}: {e}"])
 
 
 def _resnap(jid: str, out: dict, project: str, requirement: str, log) -> None:
