@@ -133,6 +133,7 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
                                         delivery_answers as ans,
                                         delivery_dangling as dangling,
                                         delivery_fixes as fixes,
+                                        delivery_gate as dgate,
                                         delivery_map as dmap,
                                         delivery_slim as slim, sheets,
                                         sheets_v32_delivery as dv, spec_io)
@@ -151,6 +152,8 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     # 1) 输入稿就地修复：补丁/整条新增/脱敏按输入稿的 UI 编号匹配，必须在
     #    写中间稿（编号换 V32 码）之前做，否则补丁匹配不到、静默落空（实测踩过）
     cases0 = spec_io.read_workbook(str(src))
+    # 交付门禁 before：在原始稿的深拷贝上量，不随后面就地修改而变
+    gate_before = dgate.measure(cases0, project, prd_text)
     evidence += fixes.add_cases(cases0, list(
         add_cases if add_cases is not None else cfg.get("add_cases") or []))
     evidence += fixes.redact_env_secrets(cases0)
@@ -265,6 +268,9 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     dv.apply_ids_to_workbook(wb, ids)
 
     # 6) 7 页稿 + Markdown + 两份可复算校验
+    # 交付门禁 after：同一批用例修完再量一次，只报集合差异（门禁会截断，不能报总数）
+    gate_after = dgate.measure(cases, project, prd_text)
+    evidence += dgate.evidence(gate_before, gate_after)
     wb7, rows, _links, bymod = slim.convert(wb, cfg)
     wb7.save(out)
     rc: dict[str, object] = {}
@@ -292,4 +298,5 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
             "pending": wb7["待澄清清单"].max_row - 1,
             # 本稿清单原文：导出追问文档时只导这些，免得把历史欠账塞给需求方
             "pending_texts": [str(it.get("question") or "") for it in pending],
+            "gate_open": dgate.exit_code(gate_after),
             "evidence": evidence, "checks": rc, "mid": str(mid)}

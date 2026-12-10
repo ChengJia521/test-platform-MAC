@@ -37,3 +37,13 @@ def test_exit_code_follows_remaining_blocks():
     assert dg.exit_code({}) == 0
     assert dg.exit_code({"_error": ["x"]}) == 0
     assert dg.exit_code({"G5": ["A"]}) == 1
+
+
+def test_pipeline_report_carries_gate_exit():
+    """管线报告必须带 gate_open，交付脚本靠它判退出码。"""
+    import inspect
+
+    from core.agents.case_agent import delivery_pipeline as pipe
+    src = inspect.getsource(pipe.run)
+    assert '"gate_open"' in src
+    assert "dgate.measure" in src and "dgate.evidence" in src
