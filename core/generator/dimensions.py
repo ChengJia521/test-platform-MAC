@@ -20,6 +20,8 @@
 
 from __future__ import annotations
 
+import re
+
 # 维度全集，顺序即报告里的展示顺序。
 DIM_ORDER = ("N", "B", "T", "E", "A", "D", "I", "S")
 
@@ -88,6 +90,9 @@ _READ_TITLE_KW = ("查询", "查看", "列表", "筛选", "搜索", "详情", "�
 # 「批量」不在此列：它只是限定词（批量检索/批量上图是读），真正的写会由
 # 提交/导入/上传等动词命中；只写「批量」的用例按 P1 写操作或 P2 读处理。
 _CORE_WRITE_KW = ("提交", "保存", "导入", "上传", "发布", "生成", "创建")
+# 名词化的同一批词不是动作：「任务创建时间」「创建人」是列名/字段名。
+# 只剥紧跟名词后缀的那一处，不改变别处的判定。
+_WRITE_NOUN = re.compile(r"(?:提交|保存|导入|上传|发布|生成|创建)(?:时间|日期|人|者)")
 
 
 def _text(case: dict) -> str:
@@ -95,6 +100,12 @@ def _text(case: dict) -> str:
     parts = [case.get("用例标题", ""), case.get("测试步骤", ""),
              case.get("预期结果", ""), case.get("备注", "")]
     return "\n".join(str(p or "") for p in parts).lower()
+
+
+def _action_text(case: dict) -> str:
+    """这条用例**发起**的动作：标题 + 步骤。预期/备注是结果，不是动作。"""
+    return "\n".join(str(case.get(k, "") or "")
+                     for k in ("用例标题", "测试步骤")).lower()
 
 
 def infer_dims(case: dict) -> list[str]:
@@ -145,9 +156,12 @@ def is_core_write(case: dict) -> bool:
     """关键写路径：提交/保存/导入/上传/发布/生成/创建 之一。
 
     「批量」是限定词不是动作，不计入——批量检索/批量上图属于读。
+    只在**标题 + 步骤**里找：预期与备注里的「创建时间」「生成明细」是结果描述，
+    不是这条用例发起的动作（2026-12-10 实测：正向用例里 32% 的关键词只出现在
+    预期/备注，列表列头「创建时间」会把纯查询用例抬成 P0）。
     """
-    text = _text(case)
-    return any(w in text for w in _CORE_WRITE_KW)
+    text = _action_text(case)
+    return any(w in _WRITE_NOUN.sub("", text) for w in _CORE_WRITE_KW)
 
 
 def policy_priority(case: dict) -> str:

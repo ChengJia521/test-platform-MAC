@@ -157,3 +157,22 @@ def test_title_positive_signal_infers_normal_dim_without_prefix():
     bad = _case("车辆历史轨迹查询-车牌号为空时提交被拦截",
                 "1、点击【查询】", "1、提示「车牌号不能为空」")
     assert "N" not in dim.infer_dims(bad)
+
+
+def test_expectation_only_keyword_is_not_a_core_write():
+    """列头「创建时间」这类只出现在预期里的词不代表这条用例发起了写动作。
+
+    2026-12-10 判例 UI-005/UI-029：纯查询用例因预期里的结果描述被抬成 P0，
+    正向 P1 被判「低于口径」。全库同口径实测 1317 → 829（不再误判 488 条）。
+    """
+    read = _case("【正向】下载中心按任务创建时间降序展示导出文件",
+                 "1、进入「下载中心」页面\n2、查看文件列表排序",
+                 "1、记录按任务创建时间降序排列，列头含创建时间")
+    assert not dim.is_core_write(read)
+    assert dim.policy_priority(read) == "P1"      # 下载本身仍是写，只是不属关键写路径
+    assert not [i for i in dim.priority_issues(read) if "P0" in i["detail"]]
+    # 动作在标题/步骤里时照旧命中。
+    assert dim.is_core_write(_case("【正向】提交并保存", "1、点击【保存】"))
+    # 名词化的同一批词不算动作。
+    assert not dim.is_core_write(_case("【正向】查看创建人与任务创建时间",
+                                      "1、查看列表"))
