@@ -29,3 +29,10 @@ def test_tab_switch_still_needs_one_step_one_action():
     """示例回归：句式放宽不能把「切换后列表显示」这类两句合成一句的写法放进来。"""
     codes = [i["code"] for i in check_step("切换至「租赁」页签后列表显示租赁仓库")]
     assert codes, "一句两个动作应被拦"
+
+
+def test_whole_sentence_assert_is_not_multi_action():
+    """「查看跳转后的页面地址」整句是一条断言，里面的「跳转」不是第二个动作。"""
+    assert check_step("查看跳转后的页面地址") == []
+    # 真两个动作照旧拦。
+    assert [i["code"] for i in check_step("点击【保存】并查看结果")] == ["VOCAB_MULTI"]

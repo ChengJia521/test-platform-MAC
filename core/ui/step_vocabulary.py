@@ -155,6 +155,11 @@ def check_step(step) -> list[dict]:
                        "detail": "环境等待类步骤（会话过期/后台处理完成），应写进前置条件或归人工执行"})
         return issues
     verbs = _verbs(text)
+    # 整句本身就是一句断言（「查看跳转后的页面地址」命中 VERIFY/assert_only）：
+    # 里面的「跳转/查看」是在描述要看什么，不产生第二个动作。
+    _whole = _match(_strip_mods(text))
+    if _whole and _whole[0].get("assert_only"):
+        return issues
     # 同一个动作重复出现（「在「备注」输入框输入」）不算两个动作，去重后再判；
     # 但**不同分句各带动词**（「点击菜单A，点击B」）是两个动作——去重会把它们
     # 合成一个、漏判成「缺对象」，链式翻译本来能逐句翻，先按 MULTI 提示拆句。
