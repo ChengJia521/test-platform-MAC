@@ -53,6 +53,8 @@ def main(argv=None) -> int:
     ap.add_argument("--no-check", action="store_true", help="不跑页间追溯自检")
     ap.add_argument("--no-validator", action="store_true", help="不跑 Step 6")
     ap.add_argument("--keep-mid", action="store_true", help="保留中间稿便于排查")
+    ap.add_argument("--allow-conditional", action="store_true",
+                    help="交付门禁仍有条目级阻断时也返回 0（有条件交付）")
     ap.add_argument("--questions-import", default="",
                     help="导入填好的追问文档（产品答复）后重新交付")
     ap.add_argument("--questions-export", default="",
@@ -126,6 +128,11 @@ def main(argv=None) -> int:
                                         only=rep.get("pending_texts"))
         print(f"[questions] 追问文档已导出：{total} 条（未闭环 {open_n} 条）")
     bad = [k for k in ("trace", "export") if rep["checks"].get(k)]
+    # 交付门禁是出口：还有条目级阻断就非 0，否则不可交付的批次照样 exit 0
+    if rep.get("gate_open") and not a.allow_conditional:
+        bad.append("gate")
+        print("[deliver] 交付门禁未清空：仍有条目级阻断"
+              "（确认可带病交付时加 --allow-conditional）")
     if rep["checks"].get("validator") == 1:  # step6 的 exit 1 = P0 阻塞
         bad.append("validator P0")
     return 1 if bad else 0
