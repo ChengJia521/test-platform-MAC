@@ -82,6 +82,16 @@ _DANGLE = re.compile(
 )
 
 
+# 自相矛盾（V12）：同一份预期里「列表有既有记录」与「列表 0 条」并存。
+# 两条都是纯语言模式：不带项目名、不带业务词，换项目同样成立。
+_LIST_HAS = re.compile(
+    r"(?:列表|结果区|表格)[^。，；\n]{0,10}(?:展示|显示)[^。，；\n]{0,6}(?:已绑定|已存在|该条|已有)")
+_LIST_ZERO = re.compile(
+    r"(?:列表|结果区|表格)[^。，；\n]{0,10}(?:显示|展示)[^。，；\n]{0,4}(?<!\d)(?:0|零)\s*[条行个]")
+# 移除类动作会让「先有后无」合法，出现即不判。
+_REMOVE_ACT = re.compile(r"删除|解绑|解除|移除|清除|重置|作废|失效|停用")
+
+
 def _strip_tail(s: str) -> str:
     """去句末编号/标点/空白，便于句尾比对（不破坏正文语义）。"""
     return re.sub(r"[\s。；;，,、/]+$", "", str(s)).strip()
@@ -153,6 +163,7 @@ RULES = {
     "V9": "预期直接照抄需求原文",
     "V10": "预期含悬空断言（变更动词后缺目标态/宾语，无法判 PASS/FAIL）",
     "V11": "整条用例只有访问 URL，没有可执行操作（不是可执行场景）",
+    "V12": "预期自相矛盾（既断言列表有既有记录，又断言列表 0 条）",
 }
 
 
@@ -189,6 +200,13 @@ def judge(case: dict, requirement: str = "") -> list[str]:
         # 只有「按…」后面没有结果落地时才算 V6（2026-12-02 实测 1 条误报）。
         if _COND_AS_STEP.search(e) and "后" not in e:
             bad.append("V6")
+    # V12：同一份预期里既说「列表展示已绑定/该条/已有记录」，又说「列表 0 条」，
+    # 且步骤里没有移除类动作。2026-12-10 判例 UI-020（前置已有绑定记录，预期 0 条）。
+    # 全库标定：25081 条 0 误报（POS 与 ZERO 从未在同一条里同时出现）。
+    _exp = "\n".join(expects)
+    if (_LIST_HAS.search(_exp) and _LIST_ZERO.search(_exp)
+            and not _REMOVE_ACT.search(str(case.get("测试步骤") or ""))):
+        bad.append("V12")
     pre = str(case.get("前置条件") or "")
     if len(_PRE.findall(pre)) < 3:
         bad.append("V7")
