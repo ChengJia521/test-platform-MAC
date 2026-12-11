@@ -142,3 +142,16 @@ def test_bracket_note_does_not_make_written_row_missing():
     assert "账号与角色" not in pre_cond._missing(pre)
     # 整行只有免责话术时仍然算缺
     assert "环境与版本" in pre_cond._missing(_pre("1. 环境与版本：未登记。"))
+
+
+def test_negative_outside_bracket_still_counts_as_missing():
+    """「账号与角色：未登记，需具备「X」的访问权限」仍是缺项（2026-12-11）。
+
+    判缺只问「免责话术在不在括号外」。负向词后面跟着一句权限说明不代表这一项写了：
+    账号是「未登记」。上一版按「剥括号后剩余字数」判，会把它放过。
+    """
+    pre = _pre("1. 账号与角色：未登记，需具备「交易对账」的访问权限。",
+               "2. 数据起始状态：环境已有记录",
+               "3. 环境与版本：http://x/ Chrome 最新版",
+               "4. 入口路径：登录后经菜单「甲页面」进入「甲页面」页。")
+    assert "账号与角色" in pre_cond._missing(pre)
