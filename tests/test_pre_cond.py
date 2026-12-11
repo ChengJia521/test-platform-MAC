@@ -125,3 +125,20 @@ def test_value_with_decimal_is_not_split():
     out = pre_cond.ensure(pre, "甲页面", "甲页面")
     assert "5. 5" in out, out
     assert len(out.splitlines()) == 4, out
+
+
+def test_bracket_note_does_not_make_written_row_missing():
+    """括号补充里标了【待确认】不等于这一项没写（2026-12-11 抽样实证）。
+
+    全库 5810 条前置写着「账号与角色：平台运营（…企业/车主侧无账号，相关场景标
+    【待确认】），需具备「X」的访问权限」——主体与权限都写清了，只是括号里对某个
+    场景留了待确认。整行带负向词就判缺，会把它们全判成缺项，`ensure` 还会再补一行
+    重复的账号行。
+    """
+    pre = _pre("1. 账号与角色：平台运营（企业/车主侧无账号，相关场景标【待确认】），需具备「甲」的访问权限。",
+               "2. 数据起始状态：环境已有记录",
+               "3. 环境与版本：http://x/ Chrome 最新版",
+               "4. 入口路径：登录后经菜单「甲页面」进入「甲页面」页。")
+    assert "账号与角色" not in pre_cond._missing(pre)
+    # 整行只有免责话术时仍然算缺
+    assert "环境与版本" in pre_cond._missing(_pre("1. 环境与版本：未登记。"))

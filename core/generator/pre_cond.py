@@ -173,6 +173,24 @@ from core.generator.pre_fmt import (  # noqa: E402
     split_merged as _split_merged)
 # 写着「未登记」等于没写：审计按缺项算，不许用一句免责话术把自己洗成合规。
 _NEG = re.compile(r"未登记|待补充|待确认|TODO|未配置|未知")
+# 括号里的补充说明先剥掉再判：实测 5803 条前置写着
+# 「账号与角色：平台运营（…企业/车主侧无账号，相关场景标【待确认】）…」，
+# 主体是明确的平台运营，只是括号里对某个场景标了待确认。整行带负向词就算缺，
+# 会把这类已写清的前置全判成缺项（2026-12-11 实测：账号项 6593 → 783）。
+_BRACKET = re.compile(r"[（(【\[][^）)】\]]*[）)】\]]")
+_MIN_ROW = 4
+
+
+def _substantive(row: str, key: str) -> bool:
+    """这一行除了标签和免责话术之外，还有没有实质内容。
+
+    先剥括号补充，再去掉标签前缀与负向词：「3. 环境与版本：未登记。」剩下的是
+    编号和标点，判缺；「账号与角色：平台运营（…标【待确认】），需具备…」剩下
+    主体与权限描述，判有。
+    """
+    s = _BRACKET.sub("", row)
+    s = re.sub(rf"^\s*\d*\s*[.、)）]?\s*{re.escape(key)}\s*[：:]?", "", s)
+    return len(_NEG.sub("", s).strip(" 。；;，,、：:") ) >= _MIN_ROW
 
 
 def _missing(pre: str) -> list[str]:
@@ -182,7 +200,8 @@ def _missing(pre: str) -> list[str]:
         named = [r for r in rows if _is_elem_row(r, key)]
         # 有明确标签行就只认标签行；没有标签（自由格式）才退回关键词全文搜
         hit = named or [r for r in rows if pat.search(r)]
-        if not hit or all(_NEG.search(r) for r in hit):
+        # 只有「整行都是免责话术」才算缺：行里有实质内容、负向词只在括号补充里时不算。
+        if not hit or all(_NEG.search(r) and not _substantive(r, key) for r in hit):
             miss.append(key)
     return miss
 
