@@ -92,8 +92,13 @@ _LIST_ZERO = re.compile(
 _REMOVE_ACT = re.compile(r"删除|解绑|解除|移除|清除|重置|作废|失效|停用")
 
 
+# 硬要素：缺了这条用例就没法执行或结论不可信。环境与版本不在其中（2026-12-11）：
+# PRD 里没有 base_url，人工执行也不依赖它写在用例里，它是 UI 自动化的增强项。
+_HARD_ELEMS = ("账号与角色", "数据起始状态", "入口路径")
+
+
 def missing_elems(pre: str) -> list[str]:
-    """前置条件缺哪几项要素（账号/数据/环境/入口）。口径复用 pre_cond，不另造词表。
+    """前置条件缺哪几项硬要素（账号/数据/入口）。口径复用 pre_cond，不另造词表。
 
     单独成函数而不并进 judge：judge 的返回值是「成立/不成立」的布尔结论，所有
     调用方都按 `if bad:` 处理；要素缺失是提示性的，混进去会被当成阻塞。口径本身
@@ -101,7 +106,7 @@ def missing_elems(pre: str) -> list[str]:
     """
     try:
         from core.generator import pre_cond
-        return list(pre_cond._missing(pre))
+        return [e for e in pre_cond._missing(pre) if e in _HARD_ELEMS]
     except Exception:  # noqa: BLE001  判不出来就不报，不让提示性判据炸掉判定
         return []
 

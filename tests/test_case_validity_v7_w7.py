@@ -24,8 +24,10 @@ def test_v7_no_longer_counts_keywords():
 
 
 def test_missing_elems_reports_each_element():
+    """只报硬要素：环境与版本是 UI 自动化的增强项，不判缺（2026-12-11）。"""
     miss = case_validity.missing_elems("已登录系统")
-    assert {"账号与角色", "环境与版本", "入口路径"} <= set(miss)
+    assert {"账号与角色", "入口路径"} <= set(miss)
+    assert "环境与版本" not in miss
     assert case_validity.missing_elems(
         "1. 账号与角色：admin\n2. 数据起始状态：已有数据\n"
         "3. 环境与版本：https://x.test\n4. 入口路径：菜单进入") == []
