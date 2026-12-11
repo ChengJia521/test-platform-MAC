@@ -22,10 +22,10 @@ _BASELINE = {
     "UI-011": ("Y", "", set()),
     "UI-016": ("N", "R5", {"G11"}),
     "UI-019": ("N", "R3", {"G11"}),
-    "UI-020": ("N", "R1", set()),        # 与前置矛盾，语义类，无规则覆盖
+    "UI-020": ("N", "R1", {"V12"}),      # 与前置矛盾 → V12 预期自相矛盾
     "UI-024": ("N", "R1", {"G11"}),
     "UI-027": ("Y", "", set()),
-    "UI-029": ("Y", "", {"G11"}),        # 第 6 步「审核状态显示」确实缺值 → 人工判 Y 待复核
+    "UI-029": ("N", "R1", {"G11"}),      # 第 6 步「审核状态显示」缺值 → 2026-12-11 人工复核改判 N
     "UI-031": ("Y", "", {"G5"}),
     "UI-033": ("Y", "", set()),
     "UI-035": ("N", "R3", {"G11", "G4"}),
@@ -37,12 +37,12 @@ _BASELINE = {
 }
 
 # 已知无规则覆盖的 N 条：改到它们被命中时，把对应条目从集合里删掉。
-_UNCOVERED_N = {"UI-020", "UI-051"}
+_UNCOVERED_N = {"UI-051"}
 
 
 def test_baseline_is_complete_and_consistent():
     assert len(_BASELINE) == 20
-    assert sum(1 for v in _BASELINE.values() if v[0] == "Y") == 10
+    assert sum(1 for v in _BASELINE.values() if v[0] == "Y") == 9   # UI-029 于 2026-12-11 复核改判 N
     assert {k for k, v in _BASELINE.items() if v[0] == "N" and not v[2]} == _UNCOVERED_N
 
 
@@ -55,4 +55,4 @@ def test_no_silent_flip(cid):
         assert reason == ""
     else:
         assert reason in {"R1", "R2", "R3", "R4", "R5", "R6"}, (cid, reason)
-    assert codes <= {"G1", "G4", "G5", "G6", "G7", "G8", "G11", "G12", "G13"}, (cid, codes)
+    assert codes <= {"G1", "G4", "G5", "G6", "G7", "G8", "G11", "G12", "G13", "V12"}, (cid, codes)
