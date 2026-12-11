@@ -67,7 +67,7 @@ def fix_once(cases: list[dict], project: str = "") -> tuple[list[dict], dict]:
     "fixed": 15, "skipped": 8}``；before/after 是问题码 → 命中条数。
     """
     from core.generator import case_shape, pre_cond
-    from core.generator.case_validity import judge
+    from core.generator.case_validity import judge, missing_elems
 
     if project:
         pre_cond.set_project(project)
@@ -84,7 +84,10 @@ def fix_once(cases: list[dict], project: str = "") -> tuple[list[dict], dict]:
     items: list[dict] = []
     for c in cases:
         codes = set(judge(c))
-        if not codes & {"V10", "V7"}:
+        # 前置补全按「缺哪项要素」触发，不再只看 V7：V7 收窄成只判空前置后，
+        # 缺入口/缺账号的用例一条都不会走到 ensure（2026-12-11 实测）。
+        miss_elems = missing_elems(str(c.get("前置条件") or ""))
+        if not (codes & {"V10", "V7"} or miss_elems):
             continue
         touched = False
         if "V10" in codes:
@@ -95,7 +98,7 @@ def fix_once(cases: list[dict], project: str = "") -> tuple[list[dict], dict]:
             if new != exp:
                 c["预期结果"] = new
                 touched = True
-        if "V7" in codes:
+        if "V7" in codes or miss_elems:
             pre = str(c.get("前置条件") or "")
             body = f"{c.get('测试步骤') or ''}\n{c.get('预期结果') or ''}"
             new = pre_cond.ensure(pre, str(c.get("模块") or ""),

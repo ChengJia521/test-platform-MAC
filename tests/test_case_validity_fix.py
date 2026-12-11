@@ -51,3 +51,19 @@ def test_v10_marked_as_pending_not_invented():
     # 标记后归入 V4（预期含待确认），这是有意的归类；V3 是「预期无落点」，
     # 与本次返修无关（V10 的样例本身就同时被 V3 判中），这里只要求 V10 消失。
     assert "V4" in case_validity.judge(out[0])
+
+
+def test_precondition_filled_on_element_gap_without_v7():
+    """缺要素就补前置，不再只看 V7（2026-12-11）。
+
+    V7 收窄成「只判空前置」后，前置写了但缺入口/账号的用例一条都走不到 ensure，
+    PRD 解析出的页面菜单因此永远补不进前置。
+    """
+    pre_cond.set_project("自测项目")
+    gap = {**_OK, "页面菜单": "系统管理 > 用户管理", "前置条件": "1. 库内已存在用户记录"}
+    assert "V7" not in case_validity.judge(gap)
+    assert "入口路径" in case_validity.missing_elems(gap["前置条件"])
+    out, info = case_validity_fix.fix_once([dict(gap)], project="自测项目")
+    entry = [r for r in out[0]["前置条件"].splitlines() if "入口路径" in r]
+    assert entry and "用户管理" in entry[0], out[0]["前置条件"]
+    assert info["fixed"] == 1
