@@ -87,6 +87,15 @@ def _validity_rows(cases: list[dict], meta: dict) -> list[tuple[str, str]]:
         rows = [("成立性核对（V1-V10）", head)]
         for k, v in res["by_rule"].items():
             rows.append((f"成立性 {k} {_cv.RULES[k]}", f"{v} 条"))
+        # 前置要素覆盖：只做提示行，不进 judge 的成立/不成立（那是布尔结论，
+        # 所有调用方按 `if bad:` 处理，提示混进去会被当成阻塞）。
+        miss: dict[str, int] = {}
+        for c in cases:
+            for elem in _cv.missing_elems(str(c.get("前置条件") or "")):
+                miss[elem] = miss.get(elem, 0) + 1
+        if miss:
+            rows.append(("前置要素覆盖",
+                         "｜".join(f"{k} {v} 条缺" for k, v in miss.items())))
         for d in res["details"][:5]:
             rows.append(("成立性样例",
                          f"{d['id']} [{','.join(d['rules'])}] {d['title'][:44]}"))

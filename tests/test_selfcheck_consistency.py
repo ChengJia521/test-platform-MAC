@@ -93,3 +93,10 @@ def test_missing_units_row_lists_unproduced_units():
 
 def test_no_missing_units_row_when_all_batches_produced():
     assert "未生成单元" not in _rows([_case(1)], {"requirement": PRD})
+
+
+def test_element_coverage_hint_row():
+    """前置要素覆盖是提示行：报缺哪几项，但不影响成立/不成立（2026-12-11）。"""
+    rows = _rows([_case(1)], {"requirement": PRD})
+    assert "前置要素覆盖" in rows
+    assert "条缺" in rows["前置要素覆盖"]
