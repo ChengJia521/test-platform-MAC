@@ -30,7 +30,7 @@ import re
 from collections import defaultdict
 from difflib import SequenceMatcher
 
-__all__ = ["judge", "judge_batch", "RULES", "_DANGLE", "_strip_tail"]
+__all__ = ["judge", "judge_batch", "RULES", "_DANGLE", "_strip_tail", "missing_elems"]
 
 # ---------------------------------------------------------------- 语言模式词表
 # 动作：一句步骤至少要有一个能落到界面上的动词。「等待 X 变为 Y」不是动作，
@@ -92,6 +92,20 @@ _LIST_ZERO = re.compile(
 _REMOVE_ACT = re.compile(r"删除|解绑|解除|移除|清除|重置|作废|失效|停用")
 
 
+def missing_elems(pre: str) -> list[str]:
+    """前置条件缺哪几项要素（账号/数据/环境/入口）。口径复用 pre_cond，不另造词表。
+
+    单独成函数而不并进 judge：judge 的返回值是「成立/不成立」的布尔结论，所有
+    调用方都按 `if bad:` 处理；要素缺失是提示性的，混进去会被当成阻塞。口径本身
+    来自 pre_cond（标签行优先、无标签才全文搜），共享层不写任何项目事实。
+    """
+    try:
+        from core.generator import pre_cond
+        return list(pre_cond._missing(pre))
+    except Exception:  # noqa: BLE001  判不出来就不报，不让提示性判据炸掉判定
+        return []
+
+
 def _strip_tail(s: str) -> str:
     """去句末编号/标点/空白，便于句尾比对（不破坏正文语义）。"""
     return re.sub(r"[\s。；;，,、/]+$", "", str(s)).strip()
@@ -99,10 +113,10 @@ def _strip_tail(s: str) -> str:
 # 注意：等待任务处理完成 / 等待回放结束 是异步测试里真实要做的步骤（等一个事件结束），
 # 不算「条件当操作」，所以 等待 不在这里；它已在 _ACT 里认作动作。
 _COND_AS_STEP = re.compile(r"^(?:口径待|若|按「|当.{0,8}时|假设)")
-# 前置四要素（V3.2 交付标准 / 项目 pre_cond）：账号、数据、环境、入口。
-# 前置四要素的可认措辞：账号侧也认「用户/权限/已登录」，数据侧也认「已存在/已准备」。
-# 2026-12-02 实测：写「用户已登录并具备仓库绑定权限」的用例被判缺账号，属判据词表过窄。
-_PRE = re.compile(r"账号|角色|用户|权限|数据|已存在|已准备|已录入|环境|版本|浏览器|入口|路径|菜单")
+# 前置条件最少实质字数（去编号/标点/空白后）。语言结构阈值，不是项目事实：
+# 短于这个长度写不成一句可复现的前置。全库 25081 条实测：命中 24 条，全部是空串。
+_MIN_PRE = 6
+_PUNCT = re.compile(r"[\s\W_]+")
 # 编号前缀；一张表里的步骤 / 预期行。
 _NUM = re.compile(r"^\s*\d{1,3}\s*[、.．)]\s*")
 
@@ -158,7 +172,7 @@ RULES = {
     "V4": "预期含不唯一/待确认/未定口径表述",
     "V5": "预期含不可观测的内部状态",
     "V6": "以条件当操作（缺 HOW）",
-    "V7": "前置条件缺四要素",
+    "V7": "前置条件未填写（空或占位）",
     "V8": "与另一条用例重复覆盖",
     "V9": "预期直接照抄需求原文",
     "V10": "预期含悬空断言（变更动词后缺目标态/宾语，无法判 PASS/FAIL）",
@@ -207,9 +221,12 @@ def judge(case: dict, requirement: str = "") -> list[str]:
     if (_LIST_HAS.search(_exp) and _LIST_ZERO.search(_exp)
             and not _REMOVE_ACT.search(str(case.get("测试步骤") or ""))):
         bad.append("V12")
+    # V7 只判「有没有写」：关键词计数曾被当成四要素判据，结果是「权限权限权限」
+    # 通过、「账号、环境」不通过（2026-12-11 复核）。要素覆盖是 W7 的事，逐项判。
     pre = str(case.get("前置条件") or "")
-    if len(_PRE.findall(pre)) < 3:
+    if len(_PUNCT.sub("", _NUM.sub("", pre))) < _MIN_PRE:
         bad.append("V7")
+
     # V9：预期整段照抄需求说明栏。三条豁免都是**合法形态**：
     # ① 需求明写的提示文案用「」按原文引用——先剥引号再比对；
     # ② 清单式断言（「区域可见：甲、乙、丙」）——短枚举项剥掉后只剩骨架；
