@@ -155,3 +155,21 @@ def test_negative_outside_bracket_still_counts_as_missing():
                "3. 环境与版本：http://x/ Chrome 最新版",
                "4. 入口路径：登录后经菜单「甲页面」进入「甲页面」页。")
     assert "账号与角色" in pre_cond._missing(pre)
+
+
+def test_unauthenticated_scenario_is_not_missing_account():
+    """前置要求「没登录」时，缺账号是故意的（2026-12-11 用户确认口径）。"""
+    pre = _pre("1. 当前浏览器会话未登录或会话已过期",
+               "2. 环境与版本：http://x/ Chrome 最新版",
+               "3. 入口路径：登录后经菜单「甲页面」进入「甲页面」页。")
+    assert "账号与角色" not in pre_cond._missing(pre)
+
+
+def test_role_word_counts_as_account():
+    """写了角色/管理员/成员/运营端就算账号已写：只写「已登录」才算缺。"""
+    assert "账号与角色" not in pre_cond._missing(
+        _pre("1. 账号：企业管理员登录", "2. 环境与版本：http://x/ Chrome",
+             "3. 入口路径：菜单进入"))
+    assert "账号与角色" in pre_cond._missing(
+        _pre("1. 已登录并进入「甲页面」", "2. 环境与版本：http://x/ Chrome",
+             "3. 入口路径：菜单进入"))
