@@ -160,7 +160,7 @@ _ELEMS = {k: re.compile(v) for k, v in (
     # 账号 = 用谁的账号：只写「已登录」不算（同一页面企业管理员能审批、企业成员不能、
     # 运营端进的是后台）。角色口径来自业务方 2026-12-11 的口述：企业成员/企业管理员/
     # 运营端账号。未登录、会话失效这类负向场景缺账号是故意的，由 _UNAUTH 豁免。
-    ("账号与角色", r"账号|账户|用户名|角色|权限|管理员|成员|运营端"),
+    ("账号与角色", r"账号|账户|用户名|角色|权限"),
     ("数据起始状态", r"已存在|已录入|已上传|已配置|数据(?:起始|准备|状态)|前置数据|现场构造"),
     ("环境与版本", r"环境|版本|http|浏览器"),
     # 入口 = 「怎么点到这个页面」，不是「有没有菜单权限」（2026-11-16 实测）：
@@ -194,10 +194,31 @@ def _negative(row: str) -> bool:
     return bool(_NEG.search(_BRACKET.sub("", row)))
 
 
+def _acct_re(project: str) -> re.Pattern:
+    """账号判据：通用词 ∪ 本项目配置里的角色名/账号名。
+
+    为什么不用固定词表（2026-12-11）：写死「管理员|成员|运营端」等于替所有项目
+    预设角色名——本项目真实写的「平台运营」「user_001」反被判缺，而根本没在用的
+    角色名被判齐全。词改从 config/env_profile.json 的 accounts 取，新项目自动覆盖。
+    """
+    names: list[str] = []
+    for a in (_cfg(project, "env_profile.json").get("accounts") or []):
+        if isinstance(a, dict):
+            for k in ("role", "user", "username"):
+                v = str(a.get(k) or "").strip()
+                if v:
+                    names.append(v)
+    extra = "|" + "|".join(re.escape(n) for n in dict.fromkeys(names)) if names else ""
+    return re.compile(_ELEMS["账号与角色"].pattern + extra)
+
+
 def _missing(pre: str) -> list[str]:
     rows = [r for r in str(pre or "").splitlines() if r.strip()]
     miss = []
+    acct = _acct_re(current_project())
     for key, pat in _ELEMS.items():
+        if key == "账号与角色":
+            pat = acct
         named = [r for r in rows if _is_elem_row(r, key)]
         # 有明确标签行就只认标签行；没有标签（自由格式）才退回关键词全文搜
         hit = named or [r for r in rows if pat.search(r)]

@@ -173,3 +173,34 @@ def test_role_word_counts_as_account():
     assert "账号与角色" in pre_cond._missing(
         _pre("1. 已登录并进入「甲页面」", "2. 环境与版本：http://x/ Chrome",
              "3. 入口路径：菜单进入"))
+
+
+# ---- 账号判据不许写死项目角色名（2026-12-11 独立复核后改）------------------
+# 曾经在共享层写死 `管理员|成员|运营端`：本仓真实项目写「平台运营」「user_001」
+# 反被判缺账号，而根本不在用的「企业管理员」被判齐全。判据改成「通用词 ∪ 本项目
+# 配置里的 accounts」，下面两条一红一绿才是真的成立。
+
+def _pre3(acct_line: str) -> str:
+    return _pre(acct_line,
+                "2. 环境与版本：http://x/ Chrome 最新版",
+                "3. 入口路径：登录后经菜单「甲」进入「甲」页")
+
+
+def test_own_project_role_counts_as_account(monkeypatch):
+    monkeypatch.setattr(pre_cond, "_cfg", lambda *a, **k: {"accounts": [{"role": "平台运营"}]})
+    pre_cond.set_project("甲项目")
+    try:
+        miss = pre_cond._missing(_pre3("1. 平台运营登录后进入「甲」页"))
+    finally:
+        pre_cond.set_project("")
+    assert "账号与角色" not in miss, miss
+
+
+def test_foreign_role_does_not_count(monkeypatch):
+    monkeypatch.setattr(pre_cond, "_cfg", lambda *a, **k: {})
+    pre_cond.set_project("乙项目")
+    try:
+        miss = pre_cond._missing(_pre3("1. 企业管理员登录后进入「甲」页"))
+    finally:
+        pre_cond.set_project("")
+    assert "账号与角色" in miss, miss
