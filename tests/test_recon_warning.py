@@ -8,7 +8,7 @@
 import os
 
 from core.ui import selector_map
-from web import case_jobs
+from web import recon_guard
 
 
 def _fake_kb(tmp_path, monkeypatch, *, selectors=None, states=None, projects=None):
@@ -24,7 +24,7 @@ def _fake_kb(tmp_path, monkeypatch, *, selectors=None, states=None, projects=Non
 
 def test_all_three_missing_warns(tmp_path, monkeypatch):
     _fake_kb(tmp_path, monkeypatch)
-    msg = case_jobs._recon_warning("利用率验证")
+    msg = recon_guard.warning("利用率验证")
     assert "侦察资产" in msg and "利用率验证" in msg
     assert "待确认" in msg
 
@@ -32,10 +32,10 @@ def test_all_three_missing_warns(tmp_path, monkeypatch):
 def test_partial_assets_do_not_warn(tmp_path, monkeypatch):
     # 只有 selectors 有目录：页面/菜单还能查到，不该报「全部无据」
     _fake_kb(tmp_path, monkeypatch, selectors="冷链物流综合平台")
-    assert case_jobs._recon_warning("冷链物流综合平台") == ""
+    assert recon_guard.warning("冷链物流综合平台") == ""
 
 
 def test_project_name_is_sanitized(tmp_path, monkeypatch):
     _fake_kb(tmp_path, monkeypatch)
-    msg = case_jobs._recon_warning("a/b")
+    msg = recon_guard.warning("a/b")
     assert "a-b" in msg, msg
