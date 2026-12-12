@@ -82,6 +82,16 @@ def _batch_hint(quota: int, unit: str, part: int, parts: int) -> str:
             "分隔、单条最多 5 个字段、阈值写进标题、预期写「各字段分别提示…」或"
             "「全部阻止提交」。文档没写状态机/权限矩阵/导出导入，就不要补这几类。"
             "单条步骤 3~6 句、预期一句话（一句一动作、带具体文案或数值）。"
+            "预期只写**执行人在页面上看得见的结果**（某列显示什么、提示什么、"
+            "跳到哪里），不写后台怎么做。"
+            "预期每句都要能判 PASS/FAIL：「页面提示/页面显示」后面必须接上看到了"
+            "什么（文档写了原话就写原话；没写就写「提示了哪类反馈」，例："
+            "「页面提示『请上传行驶证主页』」或「页面提示必填校验未通过，提交按钮"
+            "不可点」）。不要把「页面无报错提示」当成一句预期。"
+            "步骤只写页面上做得到的动作：点击/输入/选择/上传/查看；禁止「抓包」"
+            "「修改请求」「重放」「调用接口」「查看返回数据」这类操作，这一类场景"
+            "不要生成。主流程写一条、走通即止、3~6 步；后面再做「查询/新增/修改/"
+            "启停/删除」的每个子场景单独一条，标题写「（接主流程）」。"
             "不要分多次少量试探，也不要对同一章节重复检索；信息够用就直接 "
             "write_cases 落库。" + mod)
 
@@ -96,6 +106,30 @@ _DUAL_BG_HINT = ("\n\n注意：完整需求已作为背景基线入库。上面�
                  "基线里本次没改到的功能不要全量出用例，最多补直接影响到的回归点。")
 
 # ---------------------------------------------------------------- 用例生成
+def _recon_warning(project: str) -> str:
+    """项目名下没有任何侦察资产时返回告警，否则空串。
+
+    为什么（2026-12-12 利用率验证复盘）：那次生成用项目名「利用率验证」，而
+    需求、菜单树、页面快照全挂在「冷链物流综合平台」名下。工具调用一律返回
+    `ok:false 本项目没有页面侦察数据`，`menu_tree.paths()` 与 `_real_entries()`
+    都是空集，于是**每个**页面名/菜单名/字段名都判「查无实据」，成片降级成
+    「（页面名待确认）」和【待确认】备注（实测 45 条降级、13 条文案改写）。
+    真实节点失效不是模型编造，静默降级只会让人在用例里追查根本不存在的编造。
+    """
+    from core.ui import selector_map
+    kb = os.path.dirname(selector_map.MAP_ROOT)
+    proj = selector_map.safe_project(project)
+    missing = [sub for sub in ("selectors", "states")
+               if not os.path.isdir(os.path.join(kb, sub, proj))]
+    if not os.path.isdir(os.path.join(os.path.dirname(kb), "projects", proj)):
+        missing.append("projects")
+    if len(missing) < 3:               # 缺一层还算有据，只报全空
+        return ""
+    return (f"「{proj}」名下没有侦察资产（selectors / states / projects 均不存在）："
+            "本次生成的页面名、菜单名、字段名会全部判无据，成片降级为【待确认】。"
+            "先按该项目名跑一次侦察采集，或确认项目名是否写成了真实有数据的那个。")
+
+
 def create(project: str, kind: str, requirement: str,
            keys: list[str] | None = None,
            unit_titles: dict[str, str] | None = None,
@@ -144,6 +178,9 @@ def create(project: str, kind: str, requirement: str,
              diff=str(diff or "").strip(),
              base_file=str(base_file or "").strip(),
              cases=[], quality=None)
+    _warn = _recon_warning(project)
+    if _warn:
+        _append_steps(jid, ["[事实源] " + _warn])
     from core.generator import chapter_kind as _ck
     if dropped:
         _append_steps(jid, ["[单元] " + _ck.describe(dropped)])
@@ -357,7 +394,7 @@ def _coverage_line(cases: list[dict], requirement: str, project: str) -> dict:
     """
     try:
         from core.generator import traceability
-        points = traceability.extract_points(requirement or "")
+        points = traceability.extract_points(requirement or "", tag_chapters=True)
         if not points:
             return {}
         res = traceability.check(points, cases, soft=0.15, project=project or "")
