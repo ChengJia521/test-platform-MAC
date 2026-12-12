@@ -22,9 +22,12 @@
 from __future__ import annotations
 
 import ast
+import glob
 import io
 import json
 import os
+
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CFG = os.path.join(ROOT, "config", "vocab_budget.json")
@@ -146,3 +149,72 @@ def test_ledger_has_no_stale_entries():
              if not p.endswith("（目录合计）")
              and not os.path.isfile(os.path.join(ROOT, p.replace("/", os.sep)))]
     assert not stale, "账本里有已不存在的文件，请同步删掉：%s" % stale[:6]
+
+
+# ---- 数据驱动的串味闸（2026-12-11）----------------------------------------
+# 上面的结构闸数「代码形状」，看不见单个字符串里的词表。这条换个思路：判据来自
+# 数据——把 data/projects/*/config/ 里登记的角色名/账号名收集起来，断言它们不以
+# 子串形式出现在 core/ 的**活代码**字面量里。集合随配置自动增长：新增一个项目，
+# 覆盖范围自动扩大，不靠谁记得写测试。
+#
+# 口径与边界（别指望它包打天下）：
+#   - 只看中文词：admin / user_001 这类 ASCII 登录名是通用占位，不算项目事实
+#   - 只看活代码：docstring 与注释是叙述，不参与运行；它们里的项目名由评审把关
+#   - 只看角色/账号：菜单名、数据集键暂不纳入，否则要先清理一批存量示例
+#   - 它抓不到「用了一个任何项目都没登记的角色词」那种情况（那正是本闸诞生前的
+#     事故形态），所以结构闸和评审都不能撤。
+
+def _cjk_project_names() -> set:
+    """data/projects/*/config/*.json 里登记的中文角色名/账号名。"""
+    names = set()
+    for path in glob.glob(os.path.join("data", "projects", "*", "config", "*.json")):
+        try:
+            data = json.loads(io.open(path, encoding="utf-8").read())
+        except Exception:  # noqa: BLE001  配置坏了不能挡住闸，读不了就跳过
+            continue
+        if not isinstance(data, dict):
+            continue
+        for acct in data.get("accounts") or []:
+            if not isinstance(acct, dict):
+                continue
+            for key in ("role", "user", "username"):
+                value = str(acct.get(key) or "").strip()
+                if _is_cn(value):
+                    names.add(value)
+    return names
+
+
+def _live_literals(path: str):
+    """(行号, 文本)：跳过 docstring 与注释，只留参与运行的字符串常量。"""
+    src = io.open(path, encoding="utf-8").read()
+    tree = ast.parse(src)
+    docs = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            body = getattr(node, "body", None)
+            if (body and isinstance(body[0], ast.Expr)
+                    and isinstance(body[0].value, ast.Constant)
+                    and isinstance(body[0].value.value, str)):
+                docs.add(id(body[0].value))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
+            yield node.lineno, node.value
+
+
+def test_project_roles_do_not_leak_into_shared_code():
+    names = _cjk_project_names()
+    if not names:
+        pytest.skip("项目配置里没有中文角色名，无从比对")
+    hits = []
+    for path in glob.glob(os.path.join("core", "**", "*.py"), recursive=True):
+        try:
+            for lineno, text in _live_literals(path):
+                for name in names:
+                    if name in text:
+                        hits.append("%s:%s 含项目角色名「%s」" % (path, lineno, name))
+        except SyntaxError:
+            continue
+    assert not hits, (
+        "共享层活代码里出现了项目配置登记的角色名（换项目就串味）。"
+        "改成从 config/env_profile.json 读，或把这项事实挪进项目配置：\n  "
+        + "\n  ".join(hits[:10]))
