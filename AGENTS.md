@@ -33,6 +33,7 @@
 | `verification-before-completion` | 说"完成/修好/通过"、提交、发 PR **之前** | 没在**本轮**跑过验证命令，不许声称通过；证据先于断言 |
 | `writing-plans` | 多步任务需求已明确、**动代码之前** | 先出 bite-sized 计划（改哪些文件、名字、签名、靠哪条测试证明），再动手 |
 | `testcase-quality-gate` | 从 PRD/接口文档生成用例、评估 AI 用例质量 | 用例质量红线：输入增强策略 + 规则校验清单 |
+| `case-verdict-judging` | 判一条用例能不能交付（Y/N）、给理由码、复核别人的裁决 | 码要跟返修动作对齐；「提示」无定位才算缺；【待确认】不是缺陷证据 |
 | `qa-architect-requirement-specialist` | 需求分析、PRD 解构、图片/截图需求、状态机、风险预判 | 资深测试视角产出测试点 + 开发可见 Checklist |
 | `api-case-from-openapi` | 已有真实 OpenAPI/Swagger 文档，要设计接口用例 | 无文档禁止臆造接口；与 E10 分工：本条管设计 |
 | `api-test-e10` | 写/维护 pytest+requests 脚本、按 URL 查重、执行 pytest 修脚本 | SQLite 接口索引减少 grep 与 token 消耗 |
