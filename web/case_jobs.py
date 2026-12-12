@@ -106,30 +106,6 @@ _DUAL_BG_HINT = ("\n\n注意：完整需求已作为背景基线入库。上面�
                  "基线里本次没改到的功能不要全量出用例，最多补直接影响到的回归点。")
 
 # ---------------------------------------------------------------- 用例生成
-def _recon_warning(project: str) -> str:
-    """项目名下没有任何侦察资产时返回告警，否则空串。
-
-    为什么（2026-12-12 利用率验证复盘）：那次生成用项目名「利用率验证」，而
-    需求、菜单树、页面快照全挂在「冷链物流综合平台」名下。工具调用一律返回
-    `ok:false 本项目没有页面侦察数据`，`menu_tree.paths()` 与 `_real_entries()`
-    都是空集，于是**每个**页面名/菜单名/字段名都判「查无实据」，成片降级成
-    「（页面名待确认）」和【待确认】备注（实测 45 条降级、13 条文案改写）。
-    真实节点失效不是模型编造，静默降级只会让人在用例里追查根本不存在的编造。
-    """
-    from core.ui import selector_map
-    kb = os.path.dirname(selector_map.MAP_ROOT)
-    proj = selector_map.safe_project(project)
-    missing = [sub for sub in ("selectors", "states")
-               if not os.path.isdir(os.path.join(kb, sub, proj))]
-    if not os.path.isdir(os.path.join(os.path.dirname(kb), "projects", proj)):
-        missing.append("projects")
-    if len(missing) < 3:               # 缺一层还算有据，只报全空
-        return ""
-    return (f"「{proj}」名下没有侦察资产（selectors / states / projects 均不存在）："
-            "本次生成的页面名、菜单名、字段名会全部判无据，成片降级为【待确认】。"
-            "先按该项目名跑一次侦察采集，或确认项目名是否写成了真实有数据的那个。")
-
-
 def create(project: str, kind: str, requirement: str,
            keys: list[str] | None = None,
            unit_titles: dict[str, str] | None = None,
@@ -178,9 +154,8 @@ def create(project: str, kind: str, requirement: str,
              diff=str(diff or "").strip(),
              base_file=str(base_file or "").strip(),
              cases=[], quality=None)
-    _warn = _recon_warning(project)
-    if _warn:
-        _append_steps(jid, ["[事实源] " + _warn])
+    from web.recon_guard import warning as _recon
+    (w := _recon(project)) and _append_steps(jid, ["[事实源] " + w])
     from core.generator import chapter_kind as _ck
     if dropped:
         _append_steps(jid, ["[单元] " + _ck.describe(dropped)])
