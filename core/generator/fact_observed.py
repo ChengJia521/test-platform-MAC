@@ -170,7 +170,7 @@ def _drop_notes(remark: str, names: list[str]) -> str:
 
 
 def verify(cases: list[dict], project: str = "",
-           cols: tuple = ("预期结果", "测试步骤")) -> tuple[list[dict], dict]:
+           cols: tuple = ("预期结果", "测试步骤", "前置条件")) -> tuple[list[dict], dict]:
     """按实测核对引用名；返回 (改写后的用例, 统计)。
 
     只改**词**不改条数：`miss` 时把「X」换成「X（实测名待确认）」，并在备注追加

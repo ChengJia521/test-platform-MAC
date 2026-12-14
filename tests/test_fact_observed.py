@@ -336,3 +336,13 @@ def test_version_name_is_not_dynamic_placeholder(monkeypatch):
     out, st = fo.verify([_case("调用「接口V2」页面")], "X-OTHER")
     assert st["miss"] == 1 and st["dynamic"] == 0
 
+
+
+def test_前置条件_列也核对(monkeypatch):
+    """前置条件里的构件名同样要核：2026-12-12 实测 2/8 条只落在这一列，静默放行。"""
+    _patch(monkeypatch, {"旧授权面板": "miss"}, corpus="新授权面板 无关词")
+    case = _case("列表刷新")
+    case["前置条件"] = "1. 账号与角色：admin，需具备「旧授权面板」的访问权限。"
+    out, st = fo.verify([case], "P")
+    assert st["miss"] == 1
+    assert "旧授权面板（待确认：实测口径）" in out[0]["前置条件"]
