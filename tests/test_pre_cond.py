@@ -204,3 +204,12 @@ def test_foreign_role_does_not_count(monkeypatch):
     finally:
         pre_cond.set_project("")
     assert "账号与角色" in miss, miss
+
+
+def test_permission_object_prefers_page_menu(monkeypatch):
+    """模块按生成口径填章节标题（case_prompt.py:237），拿它当权限对象会写成
+    『需具备「（7）状态机（如涉及）」的访问权限』——2026-12-14 实测 17 条里 15 条。"""
+    monkeypatch.setattr(pre_cond, "_cfg", lambda *a, **k: {})
+    text = pre_cond.build("（7）状态机（如涉及）", "运踪授权")
+    assert "需具备「运踪授权」" in text, text
+    assert "（7）状态机" not in text.split("账号与角色")[1].split("\n")[0], text

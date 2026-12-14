@@ -133,8 +133,11 @@ def build(module: str, menu: str = "", body: str = "") -> str:
         # 至少是诚实的——执行前问一句就能补，写错了没人会怀疑。
         path = f"登录后进入「{module}」页（该页菜单名以实测为准）"
     acct = _account(env) or _UNSET
+    # 权限对象用页面菜单：模块按生成口径就填章节标题（case_prompt.py:237），
+    # 拿它当权限对象会写成「需具备『（7）状态机（如涉及）』的访问权限」（2026-12-14 实测 15/17 条）。
+    perm = menu or module
     lines = [
-        f"1. 账号与角色：{acct}，需具备「{module}」的访问权限。",
+        f"1. 账号与角色：{acct}，需具备「{perm}」的访问权限。",
         f"2. 数据起始状态：{_data(env, project, body, module)}。",
         f"3. 环境与版本：{_env(env)}。",
         f"4. 入口路径：{path}。",
