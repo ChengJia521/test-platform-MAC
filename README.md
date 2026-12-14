@@ -120,6 +120,18 @@ python scripts/platform_cli.py validate data/projects/我的项目/config/precon
 
 **2026-12-14 评审返工（口径有变，看这四条）**：
 
+**2026-12-14 第四轮评审返工（写盘漏斗 / 大纲 / 判重；数字在 `data/eval/gen_upgrade/rework5/`，未达标）**：
+- **所有写盘只走一个入口**：`core/agents/case_agent/spec_io.py::write_workbook` 里 `meta = _prepare(cases, meta)`
+  （`write_meta.prepare` = 装配 meta + 前置补全 + 大纲标记）。要加新的保存点，别自己拼 meta、
+  别自己 `wb.save`——直接调 `write_workbook(..., meta=context_meta())`。改哪里：`write_meta.py`；
+  验证：`tests/test_rework3_20261214.py`、任一生成跑出来的自检页「前置要素覆盖」行。
+- **大纲不再依赖调用顺序**：`write_cases` 落库前 `ensure_outline(project, scope_keys)` 现算 TP。
+  改哪里：`core/agents/case_agent/write_recover.py`；验证：自检页「测试点大纲」行不再是「未登记」。
+- **跨批疑似重复进自检页**：标题归一化同题或操作对象重合 ≥2 记一对，只报不删，同页给去重前后条数。
+  改哪里：`write_recover.py::dup_pairs`；验证：自检页「疑似重复」行。
+- **状态**：本轮代码单测全绿（3011 passed），但三次连跑验收 0/3 达标，原因与下一步见
+  `docs/reviews/gen_upgrade_20261214_评审返工说明_第四轮.md`。
+
 **2026-12-14 第三轮评审返工（五条，数字都在 `data/eval/gen_upgrade/rework4/`）**：
 
 - **整批被拦不再整批丢失**：`write_cases` 遇到「V3.2 检查点三问」拦全批时，先按

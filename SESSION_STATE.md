@@ -8,6 +8,17 @@
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
 > 📦 2026-11-15～12-03 的完结段全文已搬到 `docs/ARCHIVE-SESSION-STATE-20261203.md`（2026-12-03 压平：1048 → 312 行，零删改，只搬）；下面「近期已完结」是一行一条的索引。
 
+**2026-12-14 第四轮返工（提交 `106fff0`/`8343d9c`）：验收未达标 0/3，根因已钉死一半。**
+- 已落：写盘漏斗 `write_meta.prepare`（meta 装配 + pre_fill + 大纲标记，唯一入口）、
+  `ensure_outline` 在 write_cases 现算 TP、`dup_pairs` 跨批疑似重复自检行、r3g 8 条被拦回放测试、
+  上一轮报告 r4h 声明更正。单测 3011 passed。
+- 未达标：`data/eval/gen_upgrade/rework5/r5a~r5c` → conditional / reject / reject，大纲三次全「未登记」。
+- 钉死：交付稿 33 行 / 生成器自报 27 条 / prepare 最后一次 `n=27 fill=4` / 文件内 0 条补全 ⇒
+  写盘之后还有再写者不经 `spec_io.write_workbook`。候选：`core/generator/case_semantics_fix.py:318`、
+  `core/generator/audit_backfill.py:271`、`scripts/boundary_fill.py` 的 `repair_six_dims.write_delivery`。
+- 下一步（别改补全算法）：给三处裸 `wb.save` + `store.save_case_file` 加调用栈日志，一次跑定性。
+- 报告：`docs/reviews/gen_upgrade_20261214_评审返工说明_第四轮.md`（含回滚点）。
+
 ## 2026-12-14 第三轮评审返工（已完成，报告见 docs/reviews/gen_upgrade_20261214_评审返工说明_第三轮.md）
 - 改动：`write_recover.py`（拦批分拣/大纲兜底/自检行生成，从 tools_io、sheets_selfcheck 拆出）；
   `pre_fill.py`（前置要素级补全，接在 spec_io.write_workbook）；`delivery_verdict` 消费
