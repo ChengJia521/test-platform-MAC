@@ -330,6 +330,12 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
   只拷 cases 会让环境档案读不到，前置退化成通用句。
 - **项目根目录只认 `project_config.project_dir()`**（读 `TEST_PLATFORM_PROJECTS_DIR`）：
   环境档案、选择器、跳过规则都从它取，别再硬拼 `data/projects`。
+- **前置四要素从哪来**：生成时由 `case_skeleton` 铺「1. 账号与角色：未登记。……」骨架，
+  落库时 `tools_io._archive` 用项目 `config/env_profile.json` 的口径替掉「未登记」
+  （`_env_note_from_profile`）。所以评估区必须连 `config/` 一起拷；缺环境档案就是
+  「测试环境；账号角色不随交付稿公开」这句通用话，审计 D 会判缺。
+- **文档信息页的 RAG 一行先后被两次写盘覆盖过**：真正原因是补全矩阵整本重写时 meta
+  没带 rag。改法和验证见 README「RAG 状态只能由 `tools_meta.rag_status()` 算」。
 - **元信息排除按结构**：`doc_meta.is_fr_head_table`（`项目|内容` 表头 + 「功能编号」行）+
   `trace_match` 状态机整表跳过；裸词表已撤回，`功能类型/用户类型` 这类真实字段不被吞。
 - **串台核对与事实核对同口径**：控件出现在需求原文任意位置但不在本章节步骤行时，只算

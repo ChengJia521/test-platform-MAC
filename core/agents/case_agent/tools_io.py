@@ -97,6 +97,9 @@ def set_context(project: str = "", kind: str = "", doc: str = "",
                chunk=int(chunk or 0), requirement=str(requirement or ""),
                fact_source=str(fact_source or "").strip(),
                scope_keys=[str(k) for k in (scope_keys or [])])
+    # 分批的块线程不继承 context，靠这份进程级兜底种子才能读到同一份上下文。
+    from core.agents.case_agent.tools_context import set_fallback
+    set_fallback(box)
 
 
 def get_context() -> dict:
@@ -279,6 +282,16 @@ def _archive(cases: list[dict], project: str, kind: str) -> dict:
     # save_case_file 会把 exports 里的临时文件复制进归档目录，并删掉临时文件。
     # meta 带来源文档名/版本，附加 sheet 的「依据文档」才不会永远写「未记录」。
     # project 单独塞：P0 阈值这类质量配置是按项目配的，能不能读到全看这条。
+    # 前置里的「未登记」要用项目环境档案口径补上：以前只有 delivery_pipeline
+    # 那条路会补，CLI/Agent 直写这条路一直是「未登记」，审计 D 永远 0/2
+    # （2026-12-14 评审 B 的可见症状）。
+    try:
+        from core.agents.case_agent.delivery_fixes import fix_preconditions
+        from core.agents.case_agent.delivery_pipeline import (
+            DEFAULT_ENV, _env_note_from_profile)
+        fix_preconditions(cases, _env_note_from_profile(project) or DEFAULT_ENV)
+    except Exception:  # noqa: BLE001  补不上就用原文，不挡落库
+        pass
     meta = _meta()
     meta["project"] = project
     sheets = spec.write_workbook(cases, tmp, kind, meta=meta)

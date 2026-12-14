@@ -93,3 +93,19 @@ def test_fr_head_table_structural_not_wordlist():
     assert doc_meta.is_fr_head_table(head, [["功能类型", "审批"]]) is False
     # 真实字段名不该因为「功能/类型」这类词被当成元信息
     assert doc_meta.is_meta_row(["功能类型", "审批流"]) is False
+
+
+def test_worker_thread_reads_session_context():
+    """块线程没有 context 副本时，也要读到本次生成的 project/requirement。"""
+    import threading
+    from core.agents.case_agent import tools_context as tc
+    tc.set_fallback({"project": "P1", "requirement": "4.2 运踪授权"})
+    got = {}
+
+    def work():
+        got.update(tc.ctx_box())
+
+    t = threading.Thread(target=work)
+    t.start()
+    t.join()
+    assert got.get("project") == "P1" and "运踪授权" in got.get("requirement", ""), got

@@ -126,6 +126,16 @@ python scripts/platform_cli.py validate data/projects/我的项目/config/precon
   **在哪改**：前端勾章节 → `web/case_jobs.py` 把 `scope_keys` 透传到 `graph.run`
   → `tools_io.set_context` → `tools_meta.meta` 落进文档信息页。**怎么验证**：生成后看
   自检页「需求点账本」分母 == 勾选章节点数，且清单里没有元信息项。
+- **生成上下文跨线程可读**：`tools_context` 的 ContextVar 在普通线程池里不复制，
+  块线程/写盘线程会拿到空 box（project、requirement 全空）。`set_context` 现在同时
+  登记进程级兜底 `set_fallback(box)`，`ctx_box()` 读到空 box 时补一次种子。
+  **症状对照**：文档信息页 RAG 恒「未执行」、前置恒「未登记」，都是这个引起的。
+- **RAG 状态只能由 `tools_meta.rag_status()` 算**：补全矩阵（`web/case_supplement.py`）
+  会整本重写交付 sheet，它以前自带 meta、没有 rag 字段，把「命中 N 篇」又覆盖回
+  「未执行」。现在重写前 `setdefault("rag", rag_status(project, requirement))`。
+- **前置的「未登记」在落库那一步补**：`tools_io._archive` 调 `fix_preconditions` +
+  `_env_note_from_profile(project)`（环境档案口径），否则 CLI/Agent 直写这条路永远
+  「未登记」，审计 D 恒 0/2。
 - **备注 ≤80 字，噪声搬去待澄清清单**：`core/generator/note_slim.py` 只留 `T-xx` 编号 +
   `TP-xx` 大纲编号 + 【待确认】一句话 + 清理句；台账复述、判据参考原文、控件警示不再挤进备注
   （它们已在自检页/待澄清清单）。截断时优先保住 T/TP 编号——大纲覆盖校验靠它点名。

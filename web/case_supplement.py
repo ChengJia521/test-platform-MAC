@@ -225,6 +225,13 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
                 pass
         out["cases"], out["count"] = merged, len(merged)
         merged_meta = dict(meta or {})
+        # 这里会整本重写交付 sheet：检索状态必须一起带过来，否则文档信息页
+        # 从「命中 N 篇」被覆盖回「未执行」（2026-12-14 评审 C）。
+        if not merged_meta.get("rag"):
+            from core.agents.case_agent import tools_meta as _tm
+            merged_meta["rag"] = _tm.rag_status(
+                str(merged_meta.get("project") or ""),
+                str(merged_meta.get("requirement") or ""))
         merged_meta["pending_items"] = items
         merged_meta["requirement"] = requirement   # 让追问措辞能点到具体缺口
         merged_meta["chapters"] = "、".join(stat.get("chapters") or [])

@@ -30,6 +30,28 @@ def fact_text(fallback: str = "") -> str:
     return str(box.get("fact_source") or "").strip() or str(fallback or "")
 
 
+def rag_status(project: str, requirement: str = "") -> str:
+    """本次生成的真实检索状态（供所有会重写工作簿的写盘点复用）。
+
+    补全矩阵（web/case_supplement.py）会整本重写交付 sheet，它自带一份 meta；
+    只在原来那处算检索，后写的那次就把「命中 N 篇」覆盖回「未执行」
+    （2026-12-14 评审 C 三次定位的实际原因）。
+    """
+    try:
+        from core import rag as _rag
+        p = str(project or "").strip()
+        q = str(requirement or "").replace("\n", " ")[:120].strip()
+        if not (p and q):
+            return "已检索，未命中（本次生成无可检索的需求正文）" if p else ""
+        hits = _rag.search(p, q, k=3) or []
+        if hits:
+            return "命中 %d 篇：%s" % (len(hits), "、".join(
+                str((h or {}).get("title") or "")[:20] for h in hits[:3]))
+        return "已检索，未命中（本次需求与知识库无交集）"
+    except Exception as e:  # noqa: BLE001  检索只是留痕，不该影响落库
+        return f"检索失败（{type(e).__name__}）"
+
+
 def meta() -> dict:
     """附加 sheet 的 meta：文档名拿到才写（避免填成空串）；requirement 供核对。
 
@@ -54,13 +76,26 @@ def meta() -> dict:
     # 检索，命中/未命中都如实落到文档信息页；异常不外抛，不让检索坏了挡写盘。
     try:
         from core import rag as _rag
-        _q = str(box.get("requirement") or "")[:120].replace("\n", " ").strip()
         _p = str(box.get("project") or "").strip()
+        # 查询词取「核对用完整原文」优先；分批/后台线程里 box 可能没登记 requirement，
+        # 再退回勾选章节正文——无论哪条路，都要给出一个真查询词，
+        # 否则文档信息页又会退回「未执行」这种含糊话（2026-12-14 评审 C）。
+        _q = fact_text(str(box.get("requirement") or "")).replace("\n", " ")[:120].strip()
+        if not _q and _p:
+            try:
+                from core.generator.chapter_scope import scoped_requirement
+                _q = scoped_requirement(
+                    _p, [str(k) for k in (box.get("scope_keys") or [])]
+                ).replace("\n", " ")[:120].strip()
+            except Exception:  # noqa: BLE001  取不到章节正文就退到「未命中」
+                _q = ""
         if _q and _p:
             _hits = _rag.search(_p, _q, k=3) or []
             meta["rag"] = (f"命中 {len(_hits)} 篇：" + "、".join(
                 str((h or {}).get("title") or "")[:20] for h in _hits[:3])
                 if _hits else "已检索，未命中（本次需求与知识库无交集）")
+        elif _p:
+            meta["rag"] = "已检索，未命中（本次生成无可检索的需求正文）"
     except Exception as e:  # noqa: BLE001  检索只是留痕，不该影响落库
         meta["rag"] = f"检索失败（{type(e).__name__}）"
     if box.get("outline_missing"):
