@@ -43,6 +43,25 @@
 - 遗留：C 组 TP 仍 27/10 漂（分批子进程各自登记 scope，需按批次合并）；下一轮再说。
 - 报告：`docs/reviews/gen_upgrade_20261214_AB2_模型链.md`；README 模型链四开关通俗段已同步。
 
+
+## 2026-12-14 AB2 模型链 A/B：报告 v2 更正 + D0 实验（本轮）
+
+- **三处更正**（v1 错）：①「用例」列曾把模块 sheet 与「全链路用例」加总（26+15=41），
+  修正后模块/CH 分列 → **B r2 模块 27 不少于 A 的 25/26**，「B 少产 14 条」结论已删；
+  ②补全 0/N 不是 ab 不跑 postprocess，而是没设 `TEST_PLATFORM_PROJECTS_DIR`、评估副本缺 `config/`；
+  设好后同链复跑 conditional、补全 27/27、25/25；③「开思考不提质」改由成本（3~4.8 倍墙钟、
+  3.5 倍 token）与规则覆盖（不占优/更低）支撑。
+- **chg**：`scripts/ab_gen_upgrade.py` 模块/CH 分列 + 跟随 `TEST_PLATFORM_PROJECTS_DIR` 找产物 + 新增
+  `D0_tp_expand` 组（`_env` 注入）；`scripts/ab2_report.py` 只数含「用例标题」表头的 sheet、
+  按 `CH-` 前缀拆列、可按 `rD0_r1,rD0_r2` 出独立表。
+- **D0 实验（TP 逐点展开）**：A0 未覆盖 17/12 → D0 10/8（各降约 40%），耗时持平、空心 0 不变
+  → 默认开启：`core/generator/test_outline.py::render` 一行硬要求，`TESTPLATFORM_TP_EXPAND=0` 可关；
+  不进 system prompt（§0.5 形式闸不受影响）；回归 `tests/test_outline_determinism.py` 4 条。
+- **CH r2 空**：同配置复跑 raw 28/kept 21 正常 ⇒ 偶发空返回/解析失败；`web/chain_hook.py` 跳过日志
+  已带「原文 N 条 / 闸门留下 M 条」。遗留：CH 无重试（下一轮加）。
+- 归档：`data/eval/gen_upgrade/ab2/{r1,r2,rD0_r1,rD0_r2}`；表 `report.md` / `report_D0.md`；
+  报告 `docs/reviews/gen_upgrade_20261214_AB2_模型链.md`（v2）。pytest 3018 passed / 2 skipped。
+
 ## 2026-12-14 第三轮评审返工（已完成，报告见 docs/reviews/gen_upgrade_20261214_评审返工说明_第三轮.md）
 - 改动：`write_recover.py`（拦批分拣/大纲兜底/自检行生成，从 tools_io、sheets_selfcheck 拆出）；
   `pre_fill.py`（前置要素级补全，接在 spec_io.write_workbook）；`delivery_verdict` 消费

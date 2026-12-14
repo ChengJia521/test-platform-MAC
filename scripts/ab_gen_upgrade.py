@@ -67,6 +67,11 @@ def _groups(cfg: dict) -> dict:
         cc["unit_char_limit"] = 12000
         cc["max_tokens"] = 32000
         g["C_big_context"] = cc
+    # D0：A 的配置 + 提示词最小增量「按 TP 逐点展开」（只加一行硬要求，默认关，
+    # 环境变量喂给子进程，不动 config/models.json）。守 §0.5：关掉时提示词逐字不变。
+    d0 = json.loads(json.dumps(a, ensure_ascii=False))
+    d0["_env"] = {"TESTPLATFORM_TP_EXPAND": "1"}
+    g["D0_tp_expand"] = d0
     return g
 
 
@@ -144,6 +149,7 @@ def _run(name: str, cfg: dict, out: str, args) -> dict:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     env = dict(os.environ, MODELS_CONFIG=path)
+    env.update({k: str(v) for k, v in (cfg.get("_env") or {}).items()})
     log = os.path.join(out, f"{name}.log")
     t0 = time.time()
     with open(log, "w", encoding="utf-8") as f:
@@ -152,14 +158,22 @@ def _run(name: str, cfg: dict, out: str, args) -> dict:
                         "--ver", f"ab_{name}"], cwd=ROOT, env=env,
                        stdout=f, stderr=subprocess.STDOUT, check=False)
     t1 = time.time()
+    base = (os.environ.get("TEST_PLATFORM_PROJECTS_DIR")
+            or os.path.join(ROOT, "data", "projects"))
     made = [p for p in glob.glob(os.path.join(
-        ROOT, "data", "projects", args.project, "cases", "ui", "*.xlsx"))
+        base, args.project, "cases", "ui", "*.xlsx"))
         if os.path.getmtime(p) >= t0 - 2]
-    cases = _cells(sorted(made)[-1]) if made else []
+    cells = _cells(sorted(made)[-1]) if made else []
+    # 模块 sheet 与「全链路用例」分列：全链路是独立产物（CH- 编号），混进总数会让
+    # 组间差异看着像「少产用例」，其实只是那一次链路 sheet 没生成（2026-12-14 实证）。
+    mod = [r for r in cells if not str(r.get("用例编号") or "").startswith("CH-")]
+    chain = [r for r in cells if str(r.get("用例编号") or "").startswith("CH-")]
+    cases = mod
     expect = " ".join(r.get("预期结果", "") for r in cases)
     empty = len(_EMPTY_EXPECT.findall(expect))
     rule_text = _chapter_text(args.project, args.rule_chapter) if args.rule_chapter else ""
     res = {"group": name, "wall_seconds": round(t1 - t0, 1), "cases": len(cases),
+           "chain_cases": len(chain), "cases_all": len(cells),
            "empty_expect_sentences": empty, "file": os.path.basename(made[-1]) if made else "",
            **_usage(t0, t1), **_rule_coverage(cases, rule_text)}
     if made:                           # 归档产物：退出后 projects 目录会被下一组覆盖

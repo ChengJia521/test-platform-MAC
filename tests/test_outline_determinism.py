@@ -41,3 +41,12 @@ def test_narrow_scope_falls_back_to_all_chapters(monkeypatch):
     wide = write_recover.ensure_outline("p", ["4.2.1", "4.2.2"])
     narrow = write_recover.ensure_outline("p", ["4.2.1"])
     assert narrow == wide
+
+
+def test_render_tp_expand_default_on_and_switchable(monkeypatch):
+    from core.generator import test_outline
+    pts = test_outline.build("1. 打开运踪授权页面并切换页签\n2. 输入车牌号后点击查询", "4.2")
+    monkeypatch.delenv("TESTPLATFORM_TP_EXPAND", raising=False)
+    assert "每个 TP 至少 1 条用例" in test_outline.render(pts)
+    monkeypatch.setenv("TESTPLATFORM_TP_EXPAND", "0")
+    assert "每个 TP 至少 1 条用例" not in test_outline.render(pts)
