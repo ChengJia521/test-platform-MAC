@@ -19,6 +19,20 @@
 - 下一步（别改补全算法）：给三处裸 `wb.save` + `store.save_case_file` 加调用栈日志，一次跑定性。
 - 报告：`docs/reviews/gen_upgrade_20261214_评审返工说明_第四轮.md`（含回滚点）。
 
+**2026-12-14 第五轮返工（收口，提交 `6adddcb`）：3/3 达标。**
+- 根因闭合：postprocess 链三处裸 `wb.save`（repair_six_dims/case_gap_fill/refresh_selfcheck）
+  绕过写盘前 prepare；重拍又把大纲/判重/检索行冲掉 → 现全部走 `write_meta.save_delivery`，
+  且 refresh 先 prepare 再统计再存盘；AST 门禁 `tests/test_delivery_write_gate.py`。
+- 第二真因：`pre_common.common_block` 收走前置公共块后审计 D 恒 0/2（实测 have=0/27），
+  wording 阶段去重后由 `pre_fill.fill` 补回四要素行。
+- gapfill 默认关（`TESTPLATFORM_GAP_FILL=1` 才开，须带 req_id），缺口照样点名进自检页。
+- 数字：`data/eval/gen_upgrade/rework6/r6a~r6c` 三轮全 conditional + D 2/2 + 前置 0 缺 +
+  大纲已登记（TP 总/已覆盖/未展开）+ 判重行在页；审计 19/19/18；pytest 3013 passed；
+  通用性 6/6、5/5；gold Y 21/21、N 6/8 未退化。
+- 报告：`docs/reviews/gen_upgrade_20261214_评审返工说明_第五轮.md`。
+- **下一步（原 P0）**：阶段 1 的 B/C 组 A/B——官方 deepseek 端点、开思考（thinking 模板按厂商配），
+  记录耗时/输出 token/空心句/规则覆盖，选最优写回 `chain`。
+
 ## 2026-12-14 第三轮评审返工（已完成，报告见 docs/reviews/gen_upgrade_20261214_评审返工说明_第三轮.md）
 - 改动：`write_recover.py`（拦批分拣/大纲兜底/自检行生成，从 tools_io、sheets_selfcheck 拆出）；
   `pre_fill.py`（前置要素级补全，接在 spec_io.write_workbook）；`delivery_verdict` 消费
