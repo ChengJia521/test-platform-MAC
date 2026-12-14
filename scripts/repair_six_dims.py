@@ -104,15 +104,19 @@ def _requirement(project: str) -> str:
                                  with_deps=True)
 
 
-def write_delivery(path: str, wb, cases, loc, idx) -> None:
-    """把改过的用例写回原 sheet（编号只改内容不改顺序）。"""
+def write_delivery(path: str, wb, cases, loc, idx, project: str = "") -> None:
+    """把改过的用例写回原 sheet（编号只改内容不改顺序）。
+
+    存盘走 `spec_io.save_delivery`：写盘前的 prepare（前置补全/大纲标记）不能被旁路跳过。
+    """
+    from core.agents.case_agent.write_meta import save_delivery
     for c in cases:
         sheet, row = loc[id(c)]
         ws, col = wb[sheet], idx[sheet]
         for h in STANDARD_COLS:
             if h in col:
                 ws.cell(row, col[h] + 1, c.get(h))
-    wb.save(path)
+    save_delivery(wb, path, cases, {"project": project} if project else None)
 
 
 def _is_case_sheet(ws) -> bool:

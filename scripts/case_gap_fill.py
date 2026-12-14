@@ -199,7 +199,8 @@ def append_xlsx(path: str, cases: list[dict], sheet: str = "", project: str = ""
         case["用例编号"] = cid
         ws.append([case.get(k, "") for k in COLS])
     n = len(cases)
-    wb.save(path)
+    from core.agents.case_agent.write_meta import save_delivery
+    save_delivery(wb, path, cases, {"project": project} if project else None)
     # 追加改变了用例集合，派生页必须同一动作里重拍，否则是过期快照
     if n:
         r = refresh_derived(path, project)

@@ -186,6 +186,7 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
         ("用例总数", f"{len(cases)} 条"),
     ]
     from core.agents.case_agent.write_recover import dropped_rows as _dropped
+    from core.agents.case_agent.write_recover import outline_text as _outline_text
     from core.agents.case_agent.write_recover import dup_row as _dup_row
     rows += _dropped(meta)            # 被拦用例的去处（返工 1）
     _row = _dup_row(cases)            # 跨批疑似重复（返工 3）：只报不删
@@ -227,11 +228,7 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
         # 大纲漏点：read_chapter 给了 TP 点，落库时点名没被任何用例覆盖的那些。
         # 放自检页是因为它最容易被当成「模型的私事」——执行的人看不到，
         # 漏点就永远是漏点（2026-12-14 评审 D）。
-        ("测试点大纲", (("未登记：本次 read_chapter 没有产出测试点，覆盖校验未生效")
-                       if not meta.get("outline_registered") else ("未展开 %d 个：%s" % (
-            len(meta.get("outline_missing") or []),
-            "、".join(str(x) for x in (meta.get("outline_missing") or [])[:10])))
-            if meta.get("outline_missing") else "全部测试点都有用例覆盖")),
+        ("测试点大纲", _outline_text(meta)),
     ]
     # 环境符合度（方案 2，只报告不改写）：拿环境侦察事实核对这批用例的枚举取值，
     # 并统计「注入后可消除的待确认」。零侦察项目如实说明，不报任何越界。
@@ -397,4 +394,5 @@ def _no_page_rows(groups: dict[str, list[dict]]) -> list[tuple[str, str]]:
 
 
 __all__ = ["DIM_ROWS", "FORMAT_NOTE", "PRIORITY_NOTE", "selfcheck_rows"]
+
 

@@ -120,6 +120,22 @@ python scripts/platform_cli.py validate data/projects/我的项目/config/precon
 
 **2026-12-14 评审返工（口径有变，看这四条）**：
 
+**2026-12-14 第五轮返工（收口；数字在 `data/eval/gen_upgrade/rework6/`，三次全达标）**：
+- **交付稿写盘只有一个出口**：`core/agents/case_agent/write_meta.py::save_delivery(wb, path, cases, meta)`，
+  存盘前必过 `prepare`（meta 装配 + 前置补全 + 大纲登记）。返修/补录/重拍四处原来自行
+  `wb.save(path)`，把写盘前那一步整条跳过，交付稿于是退回「无补全、大纲未登记」
+  （第四轮实测：生成器自报 27 条、文件 33 行、补全 0 条）。**要加新的改稿保存点，调它，别自己存盘**——
+  门禁测试 `tests/test_delivery_write_gate.py` 用 AST 扫 postprocess 链，出现裸 `wb.save` 直接红。
+- **「未覆盖自动补用例」默认关闭**：`TESTPLATFORM_GAP_FILL=1` 才开（backlog F1 决策）。默认下缺口
+  如实点名进自检页，不把「未覆盖」抹成 0；开启时补的用例必须带 `req_id` 映射，无映射的追加不接受。
+  改哪里：`scripts/postprocess.py::_gapfill_on`；验证：`python scripts/postprocess.py <xlsx> --project <项目>`
+  看 gapfill 阶段日志写「跳过：…」。
+- **自检页常驻三行**：「测试点大纲 TP 总 N / 已覆盖 M / 未展开清单」「疑似重复 N 对（去重前 X / 去重后 Y）」
+  「RAG 检索状态」；重拍（`refresh_selfcheck.refresh`）先 `prepare` 再统计再存盘，三行不会被冲掉。
+  改哪里：`core/agents/case_agent/write_recover.py::outline_text/dup_pairs`、`sheets_selfcheck.py`。
+- **公共前置块去重后补回四要素行**：`pre_common.common_block` 收走重复描述后，审计 D 逐行读前置
+  会恒 0/2（实测 0/27）；现由 `pre_fill.fill` 把那四项补回。改哪里：`scripts/postprocess.py`。
+
 **2026-12-14 第四轮评审返工（写盘漏斗 / 大纲 / 判重；数字在 `data/eval/gen_upgrade/rework5/`，未达标）**：
 - **所有写盘只走一个入口**：`core/agents/case_agent/spec_io.py::write_workbook` 里 `meta = _prepare(cases, meta)`
   （`write_meta.prepare` = 装配 meta + 前置补全 + 大纲标记）。要加新的保存点，别自己拼 meta、

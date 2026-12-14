@@ -303,6 +303,16 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 
 ### 2026-12-14 评审返工后的判定口径（四条，改这四处要连带看）
 
+### 2026-12-14 第五轮返工补的口径（三条）
+
+1. **改稿保存只调 `write_meta.save_delivery`**：它内部先 `prepare`（补全/大纲）再 `wb.save`。
+   postprocess 链（postprocess / case_gap_fill / repair_six_dims / refresh_selfcheck）禁止裸存盘，
+   `tests/test_delivery_write_gate.py` 用 AST 扫，红了就是漏了入口。
+2. **未覆盖自动补用例默认关**（`TESTPLATFORM_GAP_FILL=1` 才开，且必须带 `req_id`）。
+   缺口名字进自检页，不造假覆盖。
+3. **自检页三行常驻**：大纲（TP 总/已覆盖/未展开）、疑似重复（N 对，去重前/后条数）、RAG 状态；
+   重拍走 `prepare` 先补全再统计，数字与文件内容同源。
+
 ### 2026-12-14 第四轮返工补的口径（三条）
 
 1. **写盘只有一个入口**：`spec_io.write_workbook(...)` 内部的 `write_meta.prepare`。web 层保存/合并补录

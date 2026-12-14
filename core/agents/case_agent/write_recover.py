@@ -11,7 +11,8 @@ from __future__ import annotations
 from core.generator.checkpoint_lint import check_one
 
 __all__ = ["split_by_gate", "note_outline", "read_outline",
-           "unit_name", "dropped_rows", "ensure_outline", "dup_pairs", "dup_row"]
+           "unit_name", "dropped_rows", "ensure_outline", "dup_pairs", "dup_row",
+           "outline_text"]
 
 # shortcut: 进程内假定一次只跑一个生成任务；并发多项目时后者会覆盖前者，
 # 要支持并发就改成按 project 分键。
@@ -135,10 +136,25 @@ def dup_pairs(cases: list[dict]) -> list[tuple[str, str]]:
 
 
 def dup_row(cases: list[dict]) -> tuple[str, str] | None:
-    """自检页「疑似重复」一行；没有重复就给 None（不写空行）。"""
+    """自检页「疑似重复」一行：0 对也写（「判重行在页」才可核对）。"""
     pairs = dup_pairs(cases)
     if not pairs:
-        return None
+        return ("疑似重复", f"0 对（去重前 {len(cases)} 条 / 去重后 {len(cases)} 条）")
     detail = "；".join(f"{a}≈{b}" for a, b in pairs[:8]) + ("…" if len(pairs) > 8 else "")
     return ("疑似重复", f"{len(pairs)} 对（去重前 {len(cases)} 条 / 去重后 "
                        f"{len(cases) - len(pairs)} 条）：{detail}")
+
+
+def outline_text(meta: dict) -> str:
+    """大纲行（返工 3）：TP 总 N / 已覆盖 M / 未展开清单（返工 3 要求这三段都在）。"""
+    if not meta.get("outline_registered"):
+        return "未登记：本次 read_chapter 没有产出测试点，覆盖校验未生效"
+    total = meta.get("outline_total")
+    missing = [str(x) for x in (meta.get("outline_missing") or [])]
+    if total is None:
+        return ("未展开 %d 个：%s" % (len(missing), "、".join(missing[:10]))) if missing \
+            else "全部测试点都有用例覆盖"
+    total = int(total)
+    return "TP 总 %d / 已覆盖 %d / 未展开 %d%s" % (
+        total, total - len(missing), len(missing),
+        ("：" + "、".join(missing[:10]) + ("…" if len(missing) > 10 else "")) if missing else "")

@@ -157,6 +157,10 @@ def _stage_wording(path: str, project: str, req: str, model: str | None) -> str:
     if common:
         _COMMON[path] = common
         cnt = dict(cnt, common=len(cases))
+        # 公共块收走的是重复的环境/账号/入口描述，但审计 D 是逐行读前置判四要素，
+        # 收干净了 D 就恒 0/2（第五轮实测 have=0/27）。补回要素行，只补这四项。
+        from core.generator import pre_fill
+        pre_fill.fill(cases, project)
     if not fixed and not cnt["changed"] and not cnt.get("common"):
         return "无自造文案，无快照绝对计数"
     write_delivery(path, wb, cases, loc, idx)
@@ -164,7 +168,20 @@ def _stage_wording(path: str, project: str, req: str, model: str | None) -> str:
             + (f"；快照计数软化 {cnt['changed']} 处" if cnt["changed"] else ""))
 
 
+def _gapfill_on() -> bool:
+    """「未覆盖自动补用例」默认关闭（backlog F1，2026-12-14 第五轮返工 2）。
+
+    自动补的用例常无 req_id 映射，会把「未覆盖」抹成 0 却答不上来是哪条规则——
+    审计口径要求缺口如实点名，宁可清单里写着缺，不要假覆盖。
+    要开：TESTPLATFORM_GAP_FILL=1，且补的用例必须带 req_id（见 case_gap_fill.fill）。
+    """
+    import os
+    return str(os.environ.get("TESTPLATFORM_GAP_FILL") or "").strip() == "1"
+
+
 def _stage_gapfill(path: str, project: str, req: str, model: str | None) -> str:
+    if not _gapfill_on():
+        return "跳过：未覆盖自动补用例默认关闭（TESTPLATFORM_GAP_FILL=1 开启，需带 req_id）"
     from scripts.case_gap_fill import append_xlsx, fill, read_cases
 
     cases = read_cases(path)

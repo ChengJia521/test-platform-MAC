@@ -395,3 +395,4 @@ def to_markdown(cases: list[dict], kind: str = "ui") -> str:
                 for col in STANDARD_COLS]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
+

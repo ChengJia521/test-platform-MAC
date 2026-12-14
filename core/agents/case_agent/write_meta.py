@@ -13,7 +13,7 @@ import threading
 
 from core.agents.case_agent.tools_context import ctx_box
 
-__all__ = ["assemble", "prepare", "context_meta"]
+__all__ = ["assemble", "prepare", "context_meta", "save_delivery"]
 
 # 同一进程里同 (项目, 需求前缀) 只检索一次：5 个写盘点各查一遍会把检索开销翻 5 倍。
 _RAG_CACHE: dict[tuple[str, str], str] = {}
@@ -63,8 +63,15 @@ def prepare(cases: list[dict], meta: dict | None) -> dict:
     out = assemble(meta)
     try:
         from core.agents.case_agent.write_recover import read_outline
-        if read_outline(ctx_box() or {}):
+        _ids = read_outline(ctx_box() or {})
+        if _ids:
             out["outline_registered"] = True
+            out.setdefault("outline_total", len(_ids))
+            try:
+                from core.agents.case_agent.tools_io import coverage_missing
+                out.setdefault("outline_missing", coverage_missing(cases))
+            except Exception:  # noqa: BLE001  取不到缺项就只报总数
+                pass
     except Exception:  # noqa: BLE001  大纲标记只是自检页用，取不到不影响写盘
         pass
     try:
@@ -92,3 +99,14 @@ def context_meta() -> dict:
     if read_outline(box):
         out["outline_registered"] = True
     return out
+
+
+def save_delivery(wb, path: str, cases: list[dict], meta: dict | None = None) -> dict:
+    """交付稿就地写盘唯一出口：存盘前必过 prepare（补全/大纲/判重口径）。
+
+    以前各脚本直接 `wb.save(path)`，写盘前那一步被整条跳过，交付稿退回
+    无补全、无大纲状态（第四轮实测：生成器自报 27 条、文件 33 行、补全 0 条）。
+    """
+    meta = prepare(cases, meta)
+    wb.save(path)
+    return meta

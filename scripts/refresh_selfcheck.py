@@ -117,6 +117,14 @@ def _meta_from(wb, project: str, requirement: str, pending: int,
     if scope_keys:
         # 覆盖分母按本次勾选章节算，页面才敢写「分母=本次生成章节」
         meta["scope_keys"] = [str(k) for k in scope_keys]
+    # 重拍是整页重建：不显式带上，大纲/判重/检索这几行会被冲回「未登记/无」
+    # （第四轮实测三次全丢）。统一经 write_meta 取，别在这里另抄一份。
+    try:
+        from core.agents.case_agent.write_meta import context_meta
+        for k, v in context_meta().items():
+            meta.setdefault(k, v)
+    except Exception:  # noqa: BLE001  取不到上下文就退回现有 meta，不挡重拍
+        pass
     return meta
 
 
@@ -147,6 +155,8 @@ def refresh_derived(path: str, project: str = "", requirement: str = "",
     cases = [dict(c, 模块=name) for name, rows in groups.items() for c in rows]
     pending = _pending_rows(wb)
     meta = _meta_from(wb, project, requirement, len(pending), scope_keys)
+    from core.agents.case_agent.write_meta import prepare as _prepare
+    meta = _prepare(cases, meta)   # 先补全再统计，页面数字与文件内容才一致
     # 结构映射页要的是「模块 → 落盘编号」，只能从稿子现场还原（顺序即 sheet 顺序）
     meta["module_ids"] = {name: [str(c.get("用例编号") or "") for c in rows
                                 if c.get("用例编号")]
@@ -163,7 +173,8 @@ def refresh_derived(path: str, project: str = "", requirement: str = "",
         wb.close()
         print(f"[refresh] 重拍缺页 {missing}，保留原稿不覆盖", file=sys.stderr)
         return {"ok": False, "missing": missing, "before": before}
-    wb.save(path)
+    from core.agents.case_agent.write_meta import save_delivery
+    save_delivery(wb, path, cases, meta)
     after = {t: (wb[t].max_row if t in wb.sheetnames else 0) for t in DERIVED}
     wb.close()
     return {"ok": True, "before": before, "after": after}
@@ -180,6 +191,8 @@ def refresh(path: str, project: str = "", requirement: str = "") -> int:
     meta = _meta_from(wb, project, requirement, pending)
     groups = _groups(wb)
     cases = [c for g in groups.values() for c in g]
+    from core.agents.case_agent.write_meta import prepare as _prepare
+    meta = _prepare(cases, meta)   # 同上：补全→统计→存盘，一步不落
     rows = sheets.selfcheck_block(groups, cases, meta, pending=[{}] * pending)
 
     idx = wb.sheetnames.index(SHEET)
@@ -192,7 +205,8 @@ def refresh(path: str, project: str = "", requirement: str = "") -> int:
         ws.cell(r, 1, k)
         ws.cell(r, 2, v)
     sheets._style(ws, sheets.SELFCHECK_COLS)
-    wb.save(path)
+    from core.agents.case_agent.write_meta import save_delivery
+    save_delivery(wb, path, cases, meta)
     return len(rows)
 
 
