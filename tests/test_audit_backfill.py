@@ -156,3 +156,13 @@ def test_main_chain_does_not_write_back():
         src = (root / rel).read_text(encoding="utf-8")
         assert "audit_backfill.persist" not in src, rel
         assert "apply=False" in src, rel
+
+
+def test_permission_object_prefers_page_menu(monkeypatch):
+    """模块按口径是章节标题，权限对象要取页面菜单（2026-12-14 实测 15/17 条写成
+    「需具备『（7）状态机（如涉及）』的访问权限」）。"""
+    _fixtures(monkeypatch)
+    ok, _why = ab._candidates("假项目", {"模块": "（7）状态机（如涉及）", "页面菜单": MENU,
+                                       "测试步骤": "1. 打开页面。", "预期结果": "1、列表刷新。"})
+    assert "账号/角色" in ok, ok
+    assert MENU in ok["账号/角色"] and "状态机" not in ok["账号/角色"]

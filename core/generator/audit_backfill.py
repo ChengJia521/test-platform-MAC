@@ -112,7 +112,7 @@ def _candidates(project: str, case: dict) -> tuple[dict, dict]:
     why: dict[str, str] = {}
     acct = pre_cond._account(env)
     if acct:
-        ok["账号/角色"] = f"账号与角色：{acct}，需具备「{module}」的访问权限。"
+        ok["账号/角色"] = f"账号与角色：{acct}，需具备「{menu or module}」的访问权限。"
     else:
         why["账号/角色"] = "config/env_profile.json 未登记 accounts"
     # 出处是**测试步骤**：步骤里用到的池值写具体记录，没用到的走平台既有口径
