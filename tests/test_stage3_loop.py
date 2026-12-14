@@ -9,7 +9,7 @@ from scripts import txx_close as tc
 
 def test_gold_set_has_enough_cross_domain_cases():
     items = gr.load()
-    assert 20 <= len(items) <= 30
+    assert 30 <= len(items) <= 40
     assert len({i["domain"] for i in items}) >= 8
     assert sum(1 for i in items if i["verdict"] == "N") >= 3
 

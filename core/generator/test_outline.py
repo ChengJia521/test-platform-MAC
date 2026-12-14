@@ -29,8 +29,14 @@ _KIND_RULES = (
 
 # 章节里的小标题（`4.2.6 字段与业务规则`）不单独成测试点，只用来标注后续归属。
 _HEADING = re.compile(r"^\s*(\d+(?:\.\d+)+)\s*(\S.{0,30})$")
-# 表格转写行与图片说明行：不当作测试点（表格已经由 page_fields 结构化读取）。
-_NOISE = re.compile(r"^\s*(?:\||图片|图\d|表\d|注[:：])")
+# 图片说明/注释行不当作测试点；表格行要解析（工具栏/状态反馈/字段规则大量在表里）。
+_NOISE = re.compile(r"^\s*(?:图片|图\d|表\d|注[:：])")
+# 表格分隔行与表头行：`|---|`、`| 字段 | 类型 |`（没有规则语义）。
+_TBL_SEP = re.compile(r"^\s*\|?\s*:?-{2,}")
+# 通用 UI 段落前缀：工具栏/查询区/列表区/状态与反馈/交互规则等，整段都是规则。
+_SECTION_RULE = re.compile(
+    r"^\s*(?:工具栏|查询区|筛选区|操作区|列表区|状态与反馈|状态反馈|交互规则|"
+    r"按钮|表单规则|校验规则|提示文案|权限要求|字段规则|业务规则)[:：]")
 
 _KIND_ORDER = ("主流程", "异常分支", "交互规则", "说明")
 
@@ -46,12 +52,29 @@ def build(chapter_text: str, chapter_no: str = "") -> list[dict]:
     """切测试点。返回 [{id, kind, title, src, heading}]，顺序即 PRD 原文顺序。"""
     points: list[dict] = []
     heading = ""
-    for i, raw in enumerate(str(chapter_text or "").splitlines(), start=1):
+    lines = str(chapter_text or "").splitlines()
+    for i, raw in enumerate(lines, start=1):
         line = raw.strip()
         if not line or _NOISE.match(line):
             continue
         if chapter_no and (line == chapter_no or line.startswith(chapter_no + " ")):
             continue                    # 章节标题行本身不是测试点（正文已含）
+        if line.startswith("|"):
+            # 表格数据行（跳过表头与分隔行）按单元格拼成规则句抽 TP。
+            if _TBL_SEP.match(line):
+                continue
+            nxt = lines[i].strip() if i < len(lines) else ""
+            if _TBL_SEP.match(nxt):
+                continue                # 下一行是分隔线 → 当前行是表头
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            body = " / ".join(c for c in cells if c and c not in ("—", "-", "√"))
+            if len(body) < 6:
+                continue
+            kind = _kind_of(body, True)
+            points.append({"id": f"TP-{len(points) + 1:02d}", "kind": kind,
+                           "title": body[:60], "heading": heading,
+                           "src": f"{chapter_no}#L{i}" if chapter_no else f"#L{i}"})
+            continue
         m_head = _HEADING.match(line)
         if m_head:
             heading = f"{m_head.group(1)} {m_head.group(2)}".strip()
@@ -62,6 +85,8 @@ def build(chapter_text: str, chapter_no: str = "") -> list[dict]:
         if len(body) < 6:
             continue                    # 纯标签行（"①"、单个字段名）不成测试点
         kind = _kind_of(body, numbered)
+        if _SECTION_RULE.match(line):
+            kind = "交互规则"          # 工具栏/状态反馈/交互规则段落整段入大纲
         if kind == "说明" and not numbered:
             continue                    # 没编号也不是规则句：不进大纲，避免噪音
         points.append({"id": f"TP-{len(points) + 1:02d}", "kind": kind,

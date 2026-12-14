@@ -92,6 +92,25 @@ _LIST_ZERO = re.compile(
 _REMOVE_ACT = re.compile(r"删除|解绑|解除|移除|清除|重置|作废|失效|停用")
 
 
+# V13 绝对计数臆造（2026-12-14）：前置声明了环境数据条数（存在 3 条/共 5 条），
+# 预期却写死另一个绝对条数（全部 1061 条/合计 99 条）——条数来自环境数据，不是需求承诺。
+_COUNT_PRE = re.compile(r"(?:\d{1,6})\s*(?:条|行|个|项)")
+_ABS_COUNT = re.compile(
+    r"(?:全部|共|总共|合计|总计|包含全部|显示全部|共计)\s*(\d{1,6})\s*(?:条|行|个|项)")
+
+# V14 权限盲区（2026-12-14）：前置是「无 X 权限的账号 / 未授权 / 没有某角色」，
+# 预期却断言页面正常打开、操作可执行，且没有任何拒绝/隐藏/提示字样。
+_DENIED_ACCOUNT = re.compile(
+    r"(?:无|没有|缺少)[^，。；\n]{0,12}权限|未(?:获|被)?授权|无权限|非授权|"
+    r"(?:无|没有)[^，。；\n]{0,8}角色")
+_ALLOW_EXPECT = re.compile(
+    r"正常打开|正常显示|正常展示|可执行|可操作|可点击|能进入|进入成功|打开成功|"
+    r"操作成功|正常进入|展示正常|可见")
+_DENY_EXPECT = re.compile(
+    r"无权|权限不足|拦截|拒绝|禁止|不可|不能|不显示|隐藏|不展示|提示|403|无法|失败|"
+    r"置灰|不可用|无权限")
+
+
 # 硬要素：缺了这条用例就没法执行或结论不可信。环境与版本不在其中（2026-12-11）：
 # PRD 里没有 base_url，人工执行也不依赖它写在用例里，它是 UI 自动化的增强项。
 _HARD_ELEMS = ("账号与角色", "数据起始状态", "入口路径")
@@ -183,6 +202,8 @@ RULES = {
     "V10": "预期含悬空断言（变更动词后缺目标态/宾语，无法判 PASS/FAIL）",
     "V11": "整条用例只有访问 URL，没有可执行操作（不是可执行场景）",
     "V12": "预期自相矛盾（既断言列表有既有记录，又断言列表 0 条）",
+    "V13": "预期写死环境数据条数（前置条数与预期绝对条数不一致）",
+    "V14": "权限盲区（无权限账号前置却预期可正常打开/执行）",
 }
 
 
@@ -226,9 +247,22 @@ def judge(case: dict, requirement: str = "") -> list[str]:
     if (_LIST_HAS.search(_exp) and _LIST_ZERO.search(_exp)
             and not _REMOVE_ACT.search(str(case.get("测试步骤") or ""))):
         bad.append("V12")
+    # V13 绝对计数：前置里有环境条数时，预期出现「全部/合计 N 条」且该 N 不在前置条数里。
+    pre = str(case.get("前置条件") or "")
+    pre_nums = {int(x) for x in re.findall(r"(\d{1,6})\s*(?:条|行|个|项)", pre)}
+    for e in expects:
+        for n in _ABS_COUNT.findall(e):
+            if pre_nums and int(n) not in pre_nums:
+                bad.append("V13")
+                break
+    # V14 权限盲区：前置限定无权限/未授权账号，预期全是放行且无拒绝语义。
+    if _DENIED_ACCOUNT.search(pre):
+        expt = "\n".join(expects)
+        if _ALLOW_EXPECT.search(expt) and not _DENY_EXPECT.search(expt):
+            bad.append("V14")
+
     # V7 只判「有没有写」：关键词计数曾被当成四要素判据，结果是「权限权限权限」
     # 通过、「账号、环境」不通过（2026-12-11 复核）。要素覆盖是 W7 的事，逐项判。
-    pre = str(case.get("前置条件") or "")
     if len(_PUNCT.sub("", _NUM.sub("", pre))) < _MIN_PRE:
         bad.append("V7")
 
