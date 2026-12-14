@@ -323,6 +323,8 @@ def _archive(cases: list[dict], project: str, kind: str) -> dict:
         fix_preconditions(cases, _env_note_from_profile(project) or DEFAULT_ENV)
     except Exception:  # noqa: BLE001  补不上就用原文，不挡落库
         pass
+    from core.agents.case_agent.write_recover import ensure_outline
+    ensure_outline(project, list((_ctx_box().get("scope_keys") or [])))
     meta = _meta()
     meta["project"] = project
     # 后台/写盘线程里 box 可能没登记 project，_meta() 就不会算检索，文档信息页

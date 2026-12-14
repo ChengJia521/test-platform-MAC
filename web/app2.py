@@ -1304,7 +1304,8 @@ def _merge_case_into_file(path: str, case: dict, kind: str,
     merged = existing + [dict(case)]
     tmp = os.path.join(store.ROOT, "data", "exports",
                        f"_tmp_{store.new_run_id('mg')}.xlsx")
-    sheets = spec.write_workbook(merged, tmp, kind)
+    from core.agents.case_agent.write_meta import context_meta
+    sheets = spec.write_workbook(merged, tmp, kind, meta=context_meta())
     if path:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         shutil.copyfile(tmp, path)

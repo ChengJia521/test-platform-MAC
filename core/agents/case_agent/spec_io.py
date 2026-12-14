@@ -163,11 +163,8 @@ def write_workbook(cases: list[dict], path: str,
     末尾固定追加「说明与覆盖自检」附加 sheet；「待澄清清单」2026-11-04 起不再
     随用例文件输出——pending 数据经 meta["pending_out"] 回传调用方，走独立追问文档。
     """
-    try:   # 前置要素在写出这一层补最后一次（见 pre_fill.fill_for_meta）
-        from core.generator.pre_fill import fill_for_meta as _ffm
-        _ffm(cases, meta)
-    except Exception:  # noqa: BLE001  补全是增强，失败不该挡写盘
-        pass
+    from core.agents.case_agent.write_meta import prepare as _prepare
+    meta = _prepare(cases, meta)   # 唯一装配点：meta + 前置补全（返工 1）
     prefix = _id_prefix(kind)
     # 单 sheet 交付版式（2026-11-17 用户定稿）：meta["layout"]=="single_sheet" 时
     # 全部用例写入一个「测试用例」sheet，模块/页面菜单/优先级前置。默认路径不变。

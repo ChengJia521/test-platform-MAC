@@ -55,3 +55,22 @@ def test_pre_fill_only_adds_missing(monkeypatch):
     pre = cases[0]["前置条件"]
     assert pre.count("账号与角色") == 1          # 已有的不重复补
     assert "入口路径" in pre
+
+
+def test_r3g_blocked_payload_replay_is_archived():
+    """用 r3g 现场那批被拦用例（标题取自 run.log）回放：一条都不该静默消失。"""
+    from core.agents.case_agent.write_recover import dropped_rows, split_by_gate
+
+    titles = ["【正向】创建轨迹授权并生成追踪号", "【正向】新建轨迹授权并生成追踪号",
+              "【正向】创建整车授权不生成追踪号", "【异常】导入车牌号非绑定车辆该行失败",
+              "【正向】创建整车授权", "【异常】导入失败", "【正向】授权", "【异常】导入"]
+    payload = [{"用例标题": t, "测试步骤": "1. 进入页面\n2. 点击提交",
+                "预期结果": "页面可进入" if "正向" in t else "记录行可见"}
+               for t in titles]
+    keep, drop = split_by_gate(payload)
+    # 口径：回放只证明「一条都不消失」——要么留下、要么进留档，总数守恒。
+    assert len(keep) + len(drop) == 8
+    if drop:
+        row = dropped_rows({"dropped_cases": drop})
+        assert row and "条未过检查点三问" in row[0][1]
+        assert any(d["id"].startswith("【") or d["id"].startswith("UI") for d in drop)

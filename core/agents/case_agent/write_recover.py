@@ -11,7 +11,7 @@ from __future__ import annotations
 from core.generator.checkpoint_lint import check_one
 
 __all__ = ["split_by_gate", "note_outline", "read_outline",
-           "unit_name", "dropped_rows"]
+           "unit_name", "dropped_rows", "ensure_outline", "dup_pairs", "dup_row"]
 
 # shortcut: 进程内假定一次只跑一个生成任务；并发多项目时后者会覆盖前者，
 # 要支持并发就改成按 project 分键。
@@ -62,3 +62,83 @@ def dropped_rows(meta: dict) -> list[tuple[str, str]]:
     return [("未落盘用例", f"{len(drop)} 条未过检查点三问，已留档未写入：{detail}"
                           + ("…" if len(drop) > 8 else "")
                           + "。改完标题/预期后单独提交")]
+
+
+def ensure_outline(project: str, scope_keys: list[str] | None) -> list[str]:
+    """本次章节的测试点大纲：没登记就现算一份（返工 2）。
+
+    以前只靠 read_chapter 顺带登记，模型少调一次读章节，落库时就报「大纲未登记」，
+    覆盖校验整条失效。这里按勾选章节直接从需求正文算 TP，不依赖调用时序。
+    """
+    got = read_outline({})
+    if got:
+        return got
+    try:
+        from core import kb_store
+        from core.generator import test_outline as _to
+        ch = kb_store.load_kb("prd_baseline_chapters", project) or {}
+        keys = [str(k) for k in (scope_keys or []) if str(k).strip()]
+        if not keys:
+            keys = [k for k in ch if not (ch.get(k) or {}).get("title_only")]
+        ids: list[str] = []
+        for k in keys:
+            text = str((ch.get(k) or {}).get("text") or "")
+            for p in _to.build(text, chapter_no=str(k)):
+                pid = str((p or {}).get("id") or "")
+                if pid and pid not in ids:
+                    ids.append(pid)
+        if ids:
+            note_outline(ids)
+    except Exception:  # noqa: BLE001  算不出大纲不该挡落库
+        return []
+    return read_outline({})
+
+
+def _title_key(c: dict) -> str:
+    t = str(c.get("用例标题") or "")
+    for ch in " 	【】[]()（）:：，,。.、":
+        t = t.replace(ch, "")
+    return t
+
+
+def dup_pairs(cases: list[dict]) -> list[tuple[str, str]]:
+    """跨批疑似重复：标题归一化后同题，或步骤操作对象高度重合（返工 3）。
+
+    只报不删：重复与否要看评审上下文，删错比多一条更贵。
+    """
+    from core.generator.chain_dup import scene_key
+    seen: dict[str, str] = {}
+    keys: list[tuple[str, tuple, set]] = []
+    out: list[tuple[str, str]] = []
+    for c in cases or []:
+        if not isinstance(c, dict):
+            continue
+        cid = str(c.get("用例编号") or c.get("用例标题") or "?")[:24]
+        k = _title_key(c)
+        if k and k in seen:
+            out.append((seen[k], cid))
+            continue
+        if k:
+            seen[k] = cid
+        try:
+            sk = scene_key(c)
+        except Exception:  # noqa: BLE001  取不到场景就不比
+            continue
+        objs = set(sk[2] or ())
+        for prev_id, prev_obj in keys:
+            if objs and prev_obj and len(objs & prev_obj) >= 2 and sk[0][:2] == prev_id[:2]:
+                out.append((prev_id, cid))
+                break
+        else:
+            keys.append((cid, objs))
+    return out
+
+
+def dup_row(cases: list[dict]) -> tuple[str, str] | None:
+    """自检页「疑似重复」一行；没有重复就给 None（不写空行）。"""
+    pairs = dup_pairs(cases)
+    if not pairs:
+        return None
+    detail = "；".join(f"{a}≈{b}" for a, b in pairs[:8]) + ("…" if len(pairs) > 8 else "")
+    return ("疑似重复", f"{len(pairs)} 对（去重前 {len(cases)} 条 / 去重后 "
+                       f"{len(cases) - len(pairs)} 条）：{detail}")
