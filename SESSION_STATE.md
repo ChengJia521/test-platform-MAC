@@ -8,6 +8,17 @@
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
 > 📦 2026-11-15～12-03 的完结段全文已搬到 `docs/ARCHIVE-SESSION-STATE-20261203.md`（2026-12-03 压平：1048 → 312 行，零删改，只搬）；下面「近期已完结」是一行一条的索引。
 
+## 2026-12-14 第三轮评审返工（已完成，报告见 docs/reviews/gen_upgrade_20261214_评审返工说明_第三轮.md）
+- 改动：`write_recover.py`（拦批分拣/大纲兜底/自检行生成，从 tools_io、sheets_selfcheck 拆出）；
+  `pre_fill.py`（前置要素级补全，接在 spec_io.write_workbook）；`delivery_verdict` 消费
+  `failed_units`；`case_batches` 失败块按部分产出合并并落 `missing_units`；`case_supplement`
+  继承 scope_keys/requirement/rag；`refresh_selfcheck._meta_from` 重算 rag；`tests/test_ui_exec_decode.py`
+  monkeypatch 显式注入。提交 `0fe40d3`（带 [approved]，14 文件同批）。
+- 数字：全量 3010 passed / 2 skipped；通用性双域 6/6、5/5、违规 0；金标 Y 21/21、N 6/8。
+  r4f 同章节：conditional、审计 18/20、D 2/2、RAG 命中 1 篇；r4h 退回 reject/D 0/2。
+- 遗留（未完成，别当已修）：①前置要素补全在主链路写盘路径不稳定（spec_io 内可验，生成稿仍 33 条缺，
+  D 回升 0/2）；②测试点大纲仍「未登记」（read_chapter 算得出 TP，meta 未登记到）；③拦批恢复只有单测证据，
+  r3g 现场未复现；④判定阈值未动（拒绝刷分）。归档 data/eval/gen_upgrade/rework4/r4a…r4h。
 ## 2026-12-14 评审返工（第二轮）
 
 上一轮评审判「有条件通过」，6 项返工结论见 `docs/reviews/gen_upgrade_20261214_评审返工说明.md`。
