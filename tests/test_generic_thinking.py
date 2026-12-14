@@ -76,7 +76,9 @@ def test_storage_state_project_default_is_neutral():
 
 
 def test_app2_project_placeholder_is_generic():
-    text = io.open(os.path.join(ROOT, "web", "app2.py"), encoding="utf-8").read()
+    import glob
+    text = "".join(io.open(p, encoding="utf-8").read()
+                   for p in sorted(glob.glob(os.path.join(ROOT, "web", "app2*.py"))))
     assert "如：××可视化平台" in text
     assert not [w for w in FORBIDDEN if w in text]
 

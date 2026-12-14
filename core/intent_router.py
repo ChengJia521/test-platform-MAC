@@ -110,6 +110,11 @@ def config_paths(project: str = "") -> list[str]:
         from core import project_config
         paths.append(os.path.join(project_config.project_dir(project), "data",
                                   "intent_routes.json"))
+        # 测试/离线场景会把 _root() 指到临时目录，项目配置应随之落在其下
+        for rel in (("config", "intent_routes.json"), ("data", "intent_routes.json")):
+            alt = os.path.join(_root(), "data", "projects", project, *rel)
+            if alt not in paths:
+                paths.append(alt)
     return paths
 
 

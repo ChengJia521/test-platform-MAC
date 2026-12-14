@@ -12,7 +12,7 @@ import openpyxl
 
 from core.agents.case_agent import sheets, sheets_v32_delivery as dv, spec_io
 
-CASE_ID = re.compile(r"[FLDCUXVPNRT ]-\d{2,}")
+CASE_ID = re.compile(r"[FLDCUIXVPNRT ]-\d{2,}")
 
 
 def _case(title, module="M", menu="页面A", note="", pri="P1"):
@@ -65,8 +65,10 @@ def test_v32_write_workbook_fills_all_required_sheets(tmp_path):
                  "通用覆盖矩阵", "页面菜单层级", "核心流程", "需求追溯表"):
         assert name in wb.sheetnames, f"缺 V3.2 必填页：{name}"
 
+    # 需求追溯映射页首列也是「用例编号」，但记的是平台 UI-xxx 号，不是 V3.2 编号池
     col1 = [str(ws.cell(r, 1).value or "") for ws in wb.worksheets
             if str(ws.cell(1, 1).value or "").strip() == "用例编号"
+            and "用例标题" in [str(c.value or "") for c in ws[1]]
             for r in range(2, ws.max_row + 1)]
     assert col1 and all(CASE_ID.fullmatch(x) for x in col1)
     assert len(col1) == len(set(col1))

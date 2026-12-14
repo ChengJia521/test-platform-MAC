@@ -173,7 +173,9 @@ def test_ui_agent_post_returns_progress_page(monkeypatch):
 
 def test_ui_agent_post_view_never_calls_graph_directly():
     """守死异步：视图里出现 graph.run 说明又退回同步执行了。"""
-    src = open(os.path.join(ROOT, "web", "app2.py"), encoding="utf-8").read()
+    import glob
+    src = "".join(open(p, encoding="utf-8").read()
+                  for p in sorted(glob.glob(os.path.join(ROOT, "web", "app2*.py"))))
     seg = src[src.index("def view_ui_agent_post"):src.index("def _agent_progress_page")]
     assert "graph.run" not in seg and "import graph" not in seg
     assert "case_jobs.create_ui_agent" in seg

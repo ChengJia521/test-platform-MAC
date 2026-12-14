@@ -38,7 +38,9 @@ def test_headed_checkbox_unchecked_by_default():
 
     断言的是「headed 复选框后面紧跟的标签文本」，不依赖具体换行方式。
     """
-    src = open(os.path.join(ROOT, "web", "app2.py"), encoding="utf-8").read()
+    import glob
+    src = "".join(open(p, encoding="utf-8").read()
+                  for p in sorted(glob.glob(os.path.join(ROOT, "web", "app2*.py"))))
     i = src.index('name="headed"')
     seg = src[i:i + 160]
     assert "checked" not in seg, f"headed 复选框仍默认勾选：{seg!r}"
