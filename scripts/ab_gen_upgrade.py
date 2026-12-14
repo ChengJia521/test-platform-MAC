@@ -51,6 +51,22 @@ def _groups(cfg: dict) -> dict:
     c["agent_model"] = "deepseek:deepseek-chat"
     c["providers"]["deepseek"]["thinking"] = False
     g["C_thinking_on"] = c
+
+    # D 组：现链主模型「不干预思考」= 厂商默认开（DeepSeek 系支撑思考时即开）。
+    # 官方端点无余额时，这一组是唯一能测「开思考值不值」的通道。
+    d = json.loads(json.dumps(cfg, ensure_ascii=False))
+    d["streaming"] = True
+    _prov = str((d.get("chain") or [""])[0]).split(":", 1)[0]
+    if _prov in (d.get("providers") or {}):
+        d["providers"][_prov]["thinking"] = False
+        g["D_main_thinking_on"] = d
+
+        # C 组（本轮新增）：开思考 + 整功能单元 + 大预算。流式已解除单请求窗口，
+        # 单元上限才敢一次喂整个功能；max_tokens 跟着放到 32000（写满约 150s）。
+        cc = json.loads(json.dumps(d, ensure_ascii=False))
+        cc["unit_char_limit"] = 12000
+        cc["max_tokens"] = 32000
+        g["C_big_context"] = cc
     return g
 
 
@@ -146,6 +162,9 @@ def _run(name: str, cfg: dict, out: str, args) -> dict:
     res = {"group": name, "wall_seconds": round(t1 - t0, 1), "cases": len(cases),
            "empty_expect_sentences": empty, "file": os.path.basename(made[-1]) if made else "",
            **_usage(t0, t1), **_rule_coverage(cases, rule_text)}
+    if made:                           # 归档产物：退出后 projects 目录会被下一组覆盖
+        import shutil
+        shutil.copyfile(made[-1], os.path.join(out, f"{name}.xlsx"))
     with open(os.path.join(out, f"{name}.json"), "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, indent=2)
     return res

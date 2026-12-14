@@ -66,28 +66,33 @@ def dropped_rows(meta: dict) -> list[tuple[str, str]]:
 
 
 def ensure_outline(project: str, scope_keys: list[str] | None) -> list[str]:
-    """本次章节的测试点大纲：没登记就现算一份（返工 2）。
+    """本次勾选章节的测试点大纲：每次按范围全量重算并登记。
 
-    以前只靠 read_chapter 顺带登记，模型少调一次读章节，落库时就报「大纲未登记」，
-    覆盖校验整条失效。这里按勾选章节直接从需求正文算 TP，不依赖调用时序。
+    老写法只在「没登记」时算一次，而 read_chapter 每读一章就 `set_outline` 覆盖一次，
+    大纲于是等于**最后读到的那一章**——同一次生成换条调用路径就从 6 条变 1 条
+    （2026-12-14 r6a/r6c 实测）。现在按勾选章节顺序重算整套、统一编号 TP-01…，
+    同章节同输入结果稳定，覆盖校验对着整套点说话。
     """
-    got = read_outline({})
-    if got:
-        return got
     try:
         from core import kb_store
         from core.generator import test_outline as _to
         ch = kb_store.load_kb("prd_baseline_chapters", project) or {}
         keys = [str(k) for k in (scope_keys or []) if str(k).strip()]
-        if not keys:
-            keys = [k for k in ch if not (ch.get(k) or {}).get("title_only")]
-        ids: list[str] = []
-        for k in keys:
-            text = str((ch.get(k) or {}).get("text") or "")
-            for p in _to.build(text, chapter_no=str(k)):
-                pid = str((p or {}).get("id") or "")
-                if pid and pid not in ids:
-                    ids.append(pid)
+        body = {k: v for k, v in ch.items() if not (v or {}).get("title_only")}
+
+        def _ids(ks):
+            out: list[str] = []
+            for k in ks:
+                text = str((ch.get(k) or {}).get("text") or "")
+                out += [str((p or {}).get("id") or "") for p in _to.build(text, str(k))]
+            return out
+
+        ids = _ids(keys) if keys else []
+        # 范围只命中 1 章却登记了整套章节时，说明 scope 传窄了（C 组 r2 实测 TP 6 vs 27）：
+        # 按全章节重算，至少保证同一次「全章节生成」TP 数不随调用路径变。
+        if keys and len(keys) < 2 and len(body) >= 2:
+            ids = _ids(list(body))
+        ids = [f"TP-{i:02d}" for i in range(1, len([i for i in ids if i]) + 1)]
         if ids:
             note_outline(ids)
     except Exception:  # noqa: BLE001  算不出大纲不该挡落库

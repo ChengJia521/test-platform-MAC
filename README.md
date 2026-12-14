@@ -244,6 +244,18 @@ python scripts/platform_cli.py validate data/projects/我的项目/config/precon
 各子系统对项目的敏感词（车牌/字段名/文案别名）已全部外置——接入新系统只改
 config/ 与侦察表，不改代码。
 
+### 模型链（`config/models.json`）四个开关，通俗版
+
+| 键 | 一句话 | 现在设成什么、为什么 |
+|---|---|---|
+| `chain` | 先试谁、失败换谁。第一项就是主模型 | `opencode_go:deepseek-v4.1-flash` → `glm:glm-4.5-air` 兜底 |
+| `providers.*.thinking` | 「关思考」的写法模板。**留着它 = 关思考**；整项填 `false` = 不去干预，厂商默认（DeepSeek 系默认开思考） | 保持关思考：2026-12-14 同端点 A/B，开思考墙钟 3 倍、token 3.5 倍，质量没提升（规则覆盖反降） |
+| `unit_char_limit` | 一次喂多少字。调大 = 一次吃整个功能，上下文完整但慢 | 4500。本轮实测放大到 12000（配 32000 预算）条数 +20% 但规则覆盖从 7~8/9 掉到 6/9，未采纳 |
+| `max_tokens` / `streaming` | 单次最多写多少 / 是否流式 | 16000 + 开流式：写满约 76s，离网关窗口有 2 倍余量；开思考时才需要 32000 |
+
+想自己复跑：`scripts/ab_gen_upgrade.py`（三组 A/B/C 一次跑完）+ `scripts/ab2_report.py`（两轮汇总成表），
+实测数据与结论见 `docs/reviews/gen_upgrade_20261214_AB2_模型链.md`。**改完保存即生效，不用重启、不用改代码。**
+
 ## 知识库也按项目分文件（`data/kb/`）
 
 学习线攒下来的东西——历史金标用例、评审反馈、评审规则、用户修正样例、PRD 章节
