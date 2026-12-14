@@ -34,3 +34,36 @@
 - 各阶段独立提交（`0e80d25`/`336d86f`/`a70c3b1`/`7040cc9`/`31dfda1`），单阶段可 `git revert <hash>`；
 - 阶段5 拆分不改任何 URL/函数入口（`web.app2` 门面与 `server2.py` 路由不变），回滚提交即可恢复 4425 行原文件；
 - 所有数据归档（`data/eval/gen_upgrade/`、`data/eval/gold/`）不参与 git 回滚，随时可复核。
+
+
+## 五阶段收口后的最终验收（2026-12-14，同章节 4.2.1~4.2.10）
+
+命令（评估副本含 `config/`，设 `TEST_PLATFORM_PROJECTS_DIR=data/eval/gen_upgrade/ab2/eval_projects`）：
+
+```bash
+env -u PYTHONPATH .venv/bin/python scripts/ab_gen_upgrade.py --project _eval_gen_upgrade \
+  --chapters 4.2.1,4.2.2,4.2.3,4.2.4,4.2.5,4.2.6,4.2.7,4.2.8,4.2.9,4.2.10 --rule-chapter 4.2.6 \
+  --only A_now_stream --out data/eval/gen_upgrade/final/r1   # 及 final/r2
+```
+
+归档：`data/eval/gen_upgrade/final/r1/`、`data/eval/gen_upgrade/final/r2/`（各含 `A_now_stream.{json,log,xlsx}`、`models_A_now_stream.json`、`report.md`）。
+
+| 轮次 | 墙钟(s) | 调用数 | 输出 token | 用例 | 空心预期 | 规则命中 | >150s | 未覆盖需求点 | 前置补全 |
+|---|---|---|---|---|---|---|---|---|---|
+| r1 | 173.6 | 10 | 16633 | 27 | 0 | 7/9 | 0 | 6/75（missing：列表展示字段、导入 Excel 模板字段） | 43+2 条 |
+| r2 | 137.2 | 10 | 9615 | 27 | 0 | 8/9 | 0 | 7/75（missing：导入 Excel 模板字段） | 43+2 条 |
+
+- 日志「未覆盖 N 个（其中真实功能点 N / 共 75 个需求点，分母=本次生成章节）；流程覆盖 3/28；另有 13 条后端实现/埋点类需求点页面无法验证，不计入分母」。
+- 日志「审计回灌·检测」：r1 D 补 0 缺/跳 0、I 补 0 缺/跳 0，改写 0 条；r2 D 补 0 缺/跳 0、I 补 12 缺/跳 0，改写 12 条。
+- 说明：`ab_gen_upgrade.py` 的 `A_now_stream.json` 不含 verdict 字段，此处不臆造判定值；判定以交付稿自检页为准。
+
+## 收口门禁（本轮最终一次）
+
+| 门 | 结果 | 证据 |
+|---|---|---|
+| 全量单测 | 3033 passed, 2 skipped, 0 failed | `env -u PYTHONPATH .venv/bin/python -m pytest tests -q -p no:randomly` |
+| 金标回归 | Y 21/21 = 100%；N 9/10；未退化 | `scripts/gold_regression.py` |
+| 通用性闸 | 电商订单 6/6、支付交易 5/5，审计违规 0，命中 3 | `scripts/verify_generality.py`（`logs/generality_report.json`） |
+| 提交 | `0e80d25` 阶段1、`336d86f` 阶段2、`a70c3b1` 阶段3、`7040cc9` 阶段4、`31dfda1` 阶段5、`192dab6` 文档 | `git log --oneline` |
+
+回滚点：各阶段独立提交，按上表哈希单独 `git revert`；归档目录不随回滚删除。
