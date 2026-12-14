@@ -303,6 +303,24 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 
 ### 2026-12-14 评审返工后的判定口径（四条，改这四处要连带看）
 
+### 2026-12-14 第三轮返工补的口径（五条）
+
+5. **被拦的用例要有去处**：`write_cases` 遇检查点三问拦批时走 `_split_by_gate`，
+   能过的落盘、不过的进自检页「未落盘用例」并回模型改哪条。别改回「整批 return」——
+   那样模型递归耗尽后这批用例连痕都不留。
+6. **单元失败必须影响结论**：`delivery_verdict.verdict(failed_units=...)`，有单元没产出
+   压到 conditional，全没产出 reject。`web/case_batches.py` 里失败块若已写进草稿，
+   按「部分产出」合并（`tools_io.current_cases()`），别把 cases 清空——否则自检页
+   一边写「2of2 未产出」、文件里却有这些用例。
+7. **前置四要素在 `spec_io.write_workbook` 统一补**：`pre_fill.fill(cases, meta["project"])`。
+   不要只在 `tools_io._archive` 补：补全矩阵/自检页重拍/导出都会重写工作簿，后写的那个
+   会把补好的行覆盖回去（实测审计 D 恒 0/2）。
+8. **大纲登记要有跨线程兜底**：`set_outline` 除写 ContextVar 还应写
+   `tools_io._OUTLINE_FALLBACK`；`get_outline` 读不到 box 时用兜底。真实没大纲才写
+   「大纲未登记」，不许写成「全部测试点都有用例覆盖」。
+9. **重拍也要重算检索状态**：`scripts/refresh_selfcheck.py::_meta_from` 必须调
+   `tools_meta.rag_status(project, requirement)`，否则整页重建把「命中 N 篇」冲回「未执行」。
+
 1. **台账分母 = 勾选章节**：`sheets_selfcheck` 的需求点账本与「覆盖缺口」都走
    `chapter_scope.scoped_requirement(项目, scope_keys)`。`scope_keys` 由前端勾选一路透传
    （`web/case_jobs.py` → `web/case_batches.py` → `graph.run` → `graph_run.run_impl`

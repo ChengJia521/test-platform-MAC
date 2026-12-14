@@ -120,6 +120,33 @@ python scripts/platform_cli.py validate data/projects/我的项目/config/precon
 
 **2026-12-14 评审返工（口径有变，看这四条）**：
 
+**2026-12-14 第三轮评审返工（五条，数字都在 `data/eval/gen_upgrade/rework4/`）**：
+
+- **整批被拦不再整批丢失**：`write_cases` 遇到「V3.2 检查点三问」拦全批时，先按
+  `checkpoint_lint.check_one` 逐条分拣——能过的照常落盘，不过的记进自检页「未落盘用例」
+  （编号 + 规则 + 原因），并回给模型一段「改哪几条」。以前直接 `return`，一批用例随
+  graph 递归上限一起消失（r3g 现场：8/8 被拦 → RecursionError → 整批蒸发）。
+  **在哪改**：`core/agents/case_agent/tools_io.py::_split_by_gate`。**怎么验证**：
+  `tests/test_rework3_20261214.py`。
+- **未生成单元进判定**：`delivery_verdict.verdict(..., failed_units=)` 消费分批的
+  「未产出」信号——有单元没产出则结论压到 conditional 并点名，全部单元没产出直接
+  reject。自检页判定行与「未生成单元」行同源（`meta["missing_units"]` 现在随文件一起落）。
+  **在哪改**：`core/generator/delivery_verdict.py`、`web/case_batches.py`（失败块把
+  已落库的草稿按「部分产出」合并，不再把条数清空）。**怎么验证**：构造
+  `failed_units` 的单测 + 生成稿自检页两行对得上。
+- **前置要素在写出这一层补全**：`spec_io.write_workbook` 末尾按 `meta["project"]` 调
+  `pre_fill.fill()`，缺哪项补哪项（账号与角色/数据起始状态/环境与版本/入口路径），
+  档案没写的**不编**。链路上有 5 个写盘点，只在落库那处补会被后面的写盘覆盖回去
+  （实测三轮：补了 11 条，交付稿仍缺 26 条）。**怎么验证**：自检页「前置要素覆盖」
+  一行不该再出现「N 条缺」；审计 D 从 0/2 到 2/2。
+- **大纲登记跨线程可读**：`read_chapter` 在工具线程里 `set_outline`，`write_cases` 在
+  另一个线程读不到（自检页写「大纲未登记」）。现在加进程级兜底 `_OUTLINE_FALLBACK`；
+  真的没大纲时才写「未登记」——不许把空真写成「全部覆盖」。
+  **在哪改**：`core/agents/case_agent/tools_io.py::set_outline/get_outline`。
+- **RAG 状态在重拍时也要重算**：`scripts/refresh_selfcheck.py::_meta_from` 会整页重建
+  自检页与文档信息页，以前只带旧 meta，把「命中 N 篇」又写回「未执行」。现在重算一次
+  `tools_meta.rag_status()`。**怎么验证**：生成稿「文档信息」与自检页两处措辞一致。
+
 - **台账分母只认勾选章节**：自检页「需求点账本」与「覆盖缺口」现在同一个分母
   （`chapter_scope.scoped_requirement(项目, scope_keys)`，勾选章节正文）。以前一个用整份需求
   151 点、一个用勾选章节 80 点，缺口清单会把 `优先级/P0` 这类元信息当未覆盖需求点名。

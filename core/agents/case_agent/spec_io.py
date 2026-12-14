@@ -156,7 +156,6 @@ def write_workbook(cases: list[dict], path: str,
                    kind: str = "ui", with_trace: bool = False,
                    meta: dict | None = None) -> dict[str, int]:
     """一个模块一个 sheet 写出标准 10 列工作簿，返回 {sheet 名: 用例条数}。
-
     with_trace=True 时追加 req_id 列（溯源），默认保持 10 列兼容存量。
     第 1 列「用例编号」在此生成：kind 决定前缀，**跨 sheet 全表连编**（001 起，
     全表唯一——2026-11-03 改：原先按 sheet 内行序编，两个 sheet 都从 UI-001 起，
@@ -164,6 +163,11 @@ def write_workbook(cases: list[dict], path: str,
     末尾固定追加「说明与覆盖自检」附加 sheet；「待澄清清单」2026-11-04 起不再
     随用例文件输出——pending 数据经 meta["pending_out"] 回传调用方，走独立追问文档。
     """
+    try:   # 前置要素在写出这一层补最后一次（见 pre_fill.fill_for_meta）
+        from core.generator.pre_fill import fill_for_meta as _ffm
+        _ffm(cases, meta)
+    except Exception:  # noqa: BLE001  补全是增强，失败不该挡写盘
+        pass
     prefix = _id_prefix(kind)
     # 单 sheet 交付版式（2026-11-17 用户定稿）：meta["layout"]=="single_sheet" 时
     # 全部用例写入一个「测试用例」sheet，模块/页面菜单/优先级前置。默认路径不变。

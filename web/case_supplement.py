@@ -227,6 +227,12 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         merged_meta = dict(meta or {})
         # 这里会整本重写交付 sheet：检索状态必须一起带过来，否则文档信息页
         # 从「命中 N 篇」被覆盖回「未执行」（2026-12-14 评审 C）。
+        # 分母/台账/检索状态必须继承前置写盘时的口径：以前只带 pending，
+        # 于是补全矩阵一重写，分母就从「本次章节」退回「整份需求」，
+        # 15 vs 16 两套数打架（2026-12-14 评审返工 2）。
+        for _k in ("scope_keys", "requirement", "chapters"):
+            if not merged_meta.get(_k) and (meta or {}).get(_k):
+                merged_meta[_k] = (meta or {})[_k]
         if not merged_meta.get("rag"):
             from core.agents.case_agent import tools_meta as _tm
             merged_meta["rag"] = _tm.rag_status(

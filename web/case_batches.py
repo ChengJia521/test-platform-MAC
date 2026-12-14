@@ -65,6 +65,22 @@ def run_batches(jid: str, chunks: list[dict], project: str, kind: str,
                                  jid, [f"{w} {e}" for e in entries]))
         except Exception as e:  # noqa: BLE001  单块失败不拖垮其他块
             _append_steps(jid, [f"{where} 失败：{type(e).__name__}: {e}"])
+            # 失败前可能已经把一部分写进草稿（write_cases 成功后才炸的轮次）：
+            # 那时 block 里有该单元的真实条数，却因为异常把 cases 清空，
+            # 自检页一边写「2of2 未产出」一边文件里有这些用例（第一轮遗留）。
+            # 有草稿就按「部分产出」交出去，条数与文件才对得上。
+            try:
+                from core.agents.case_agent import tools_io as _tio
+                got = _tio.current_cases()
+                got_file = str((_tio.pending_box() or {}).get("file") or "")
+            except Exception:  # noqa: BLE001  取不到就当真空
+                got, got_file = [], ""
+            if got:
+                _append_steps(jid, [f"{where} 失败前已落库 {len(got)} 条，按部分产出合并"])
+                return {"chunk": i, "cases": got, "file": got_file, "timings": [],
+                        "llm_elapsed": 0.0, "end_reason": "partial", "quality": None,
+                        "unit": u["unit"], "part": u["part"], "parts": u["parts"],
+                        "force_used": False}
             return {"chunk": i, "cases": [], "file": "", "timings": [],
                     "llm_elapsed": 0.0, "end_reason": "error", "quality": None,
                     "unit": u["unit"], "part": u["part"], "parts": u["parts"],
@@ -148,7 +164,12 @@ def run_batches(jid: str, chunks: list[dict], project: str, kind: str,
                                       c["text"] for c in chunks),
                                   # 兜底轮记账进自检页：模型空转不是用例问题，
                                   # 但要让人打开文件就看得到（评审/维护者）。
-                                  "blocks": total, "forced_blocks": forced})
+                                  "blocks": total, "forced_blocks": forced,
+                                  # 未生成单元要随文件一起落，自检页与判定都读这一份：
+                                  # 以前只在 web 层返回体里带，文件里没有该行，
+                                  # 于是判定说 conditional、页面看不到缺哪个单元。
+                                  "missing_units": missing,
+                                  "scope_keys": scope_keys or []})
         # 逐批 os.remove 会触发平台批量删除保护（实测 49 批挂起），改走归档。
         # 排除 path 本身：各块落库共用自动名时 files 里全是同一路径，
         # 若把它也归档，第一个 move 就把刚写好的合并文件搬走（2026-11-22）。

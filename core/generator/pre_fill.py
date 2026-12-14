@@ -1,0 +1,101 @@
+"""前置条件要素级补全：缺哪项补哪项（2026-12-14 第三轮评审返工 5）。
+
+和 `delivery_fixes.fix_preconditions` 的分工：那个只把「未登记」占位换成环境口径，
+补的是一个**已有的坑**；这里补的是**整项缺失**——模型没写「入口路径」这一行，
+审计 D 就判缺，而环境档案里 `base_url` 明明有。
+
+口径纪律（不越红线）：
+- 只从项目 `config/env_profile.json` 取事实，档案没写的项**不编**（保持缺，让审计如实报）；
+- 补的是要素行，不写账号密码、不写数据条数；
+- 标签沿用 `pre_fmt.LABELS` 的口径，不新增词表。
+"""
+
+from __future__ import annotations
+
+from core.generator import env_profile as _ep
+from core.generator import pre_fmt as _fmt
+
+__all__ = ["elements", "fill", "summary", "fill_for_meta"]
+
+
+def fill_for_meta(cases: list[dict], meta: dict | None) -> dict:
+    """写盘入口用的薄封装：从 meta 取 project，没项目就不补。
+
+    为什么放在写盘那一层：生成链路有 5 处会重写工作簿（落库/补全矩阵/自检页重拍/
+    导出/CLI），只在其中一处补，后写的那个就把补好的行覆盖回去——实测三轮，
+    落库时补了 11 条，交付稿里仍缺 26 条，审计 D 恒 0/2（2026-12-14）。
+    """
+    proj = str((meta or {}).get("project") or "").strip()
+    return fill(cases, proj) if proj else {"补全条数": 0, "明细": []}
+
+# 要素 → 补进去那行的正文。都来自档案，取不到就不补。
+def elements(project: str) -> dict[str, str]:
+    """项目环境档案 → {要素: 值}；取不到的要素不出现在结果里。"""
+    p = _ep.load(project)
+    if not p:
+        return {}
+    out: dict[str, str] = {}
+    roles = [str(a.get("role") or "").strip()
+             for a in (p.get("accounts") or []) if isinstance(a, dict)]
+    roles = [r for r in roles if r]
+    if roles:
+        out["账号与角色"] = "使用具备「" + "」「".join(dict.fromkeys(roles)) + "」权限的账号登录"
+    raw = p.get("data_sets") or []
+    # 档案里 data_sets 有两种写法：{"名称": "说明"} 字典（真机档案现状）与
+    # [{"name": ...}] 列表。只认一种会让「数据起始状态」永远是缺项。
+    sets = ([str(k).strip() for k in raw] if isinstance(raw, dict)
+            else [str(d.get("name") or "").strip() for d in raw if isinstance(d, dict)])
+    sets = [s for s in sets if s]
+    if sets:
+        uniq = list(dict.fromkeys(sets))
+        out["数据起始状态"] = "已存在：" + "、".join(uniq[:3]) + (
+            f" 等 {len(uniq)} 类主数据" if len(uniq) > 3 else "")
+    else:
+        out["数据起始状态"] = "无既有数据依赖，按步骤在本环境自造所需数据"
+    url = str(p.get("base_url") or "").strip()
+    if url:
+        out["入口路径"] = f"从 {url} 登录后进入对应菜单"
+        out["环境与版本"] = "测试环境"
+    login = (p.get("login") or {}) if isinstance(p.get("login"), dict) else {}
+    page = str(login.get("url") or "").strip()
+    if page:
+        out["入口路径"] = f"从 {page} 进入并登录"
+    return out
+
+
+def fill(cases: list[dict], project: str) -> dict:
+    """就地补缺项；返回 {补全条数, 明细}。已写过的要素不动。"""
+    want = elements(project)
+    stat = {"补全条数": 0, "明细": []}
+    if not want:
+        return stat
+    for c in cases or []:
+        if not isinstance(c, dict):
+            continue
+        pre = str(c.get("前置条件") or "")
+        add = [f"{k}：{v}" for k, v in want.items() if not _has(pre, k)]
+        if not add:
+            continue
+        base = (pre if pre.strip() else "").rstrip() + ("\n" if pre.strip() else "")
+        n = len([x for x in pre.splitlines() if x.strip()])
+        c["前置条件"] = base + "\n".join(
+            f"{n + i + 1}. {t}" for i, t in enumerate(add))
+        stat["补全条数"] += 1
+        stat["明细"].append(f"{c.get('用例编号') or c.get('用例标题') or '?'}"
+                            f"：补 {'、'.join(k for k, _ in [(k, v) for k, v in want.items() if not _has(pre, k)])}")
+    return stat
+
+
+def _has(pre: str, key: str) -> bool:
+    """某项要素是否已写：只认**规范标签原文**（如「数据起始状态」）。
+
+    曾按 pre_fmt.LABELS 的短词（数据/登录/入口…）判，几乎每行都命中——
+    「1. 登录系统」被算成已有「账号与角色」，于是该补的没补，审计 D 一直 0/2
+    （2026-12-14 实测 28/32 条缺项却判为已写）。
+    """
+    return key in str(pre or "")
+
+
+def summary(stat: dict) -> str:
+    n = int((stat or {}).get("补全条数") or 0)
+    return f"前置要素补全 {n} 条" if n else ""

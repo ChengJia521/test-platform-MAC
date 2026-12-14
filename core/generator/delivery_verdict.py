@@ -53,7 +53,8 @@ def _nums(items, limit=_TOP) -> str:
 
 def verdict(cases: list[dict], requirement: str = "", project: str = "",
             coverage_gap: dict | None = None,
-            scope_keys: list[str] | None = None) -> dict:
+            scope_keys: list[str] | None = None,
+            failed_units: list[dict] | None = None) -> dict:
     """返回 {level, reasons, metrics}，level ∈ {"ready","conditional","reject"}。
 
     `coverage_gap` 由 `coverage_gap.report` 算出；不传就地算（纯确定性，不调模型）。
@@ -188,6 +189,23 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "",
         level = "ready"
     else:
         level = "conditional"
+    # 未生成单元信号（2026-12-14 第三轮评审返工 1）：某批整批失败时它的用例
+    # 压根不存在，8 维只看「已生成的」永远看不出缺口——判定必须降级并点名。
+    units = [u for u in (failed_units or []) if isinstance(u, dict)]
+    if units:
+        total_units = int(metrics.get("batch_blocks") or 0) or 0
+        names = "、".join(
+            "%s%s" % (str(u.get("unit") or "未命名单元"),
+                      ("（%sof%s）" % (u.get("part"), u.get("parts"))
+                       if u.get("parts") and int(u.get("parts")) > 1 else ""))
+            for u in units[:6])
+        reasons.append("未生成单元 %d 个：%s——这些单元的用例缺失，结论不得高于"
+                       "conditional（重跑或手动补齐）" % (len(units), names))
+        if level == "ready":
+            level = "conditional"
+        if total_units and len(units) >= total_units:
+            reasons.append("全部 %d 个单元都未产出，本模块无从判定" % total_units)
+            level = "reject"
     out = {"level": level, "reasons": reasons, "metrics": metrics}
     bad = self_consistent(out)
     if bad:
@@ -232,9 +250,11 @@ def _gap_text(m: dict) -> str:
 
 def row(cases: list[dict], requirement: str = "", project: str = "",
         coverage_gap: dict | None = None,
-        scope_keys: list[str] | None = None) -> tuple[str, str]:
+        scope_keys: list[str] | None = None,
+        failed_units: list[dict] | None = None) -> tuple[str, str]:
     """自检页第一行：判定在前，诊断分放最后并标注「诊断参考」。"""
-    v = verdict(cases, requirement, project, coverage_gap, scope_keys)
+    v = verdict(cases, requirement, project, coverage_gap, scope_keys,
+                failed_units=failed_units)
     m = v["metrics"]
     total = m["audit_total"]
     if total is None:

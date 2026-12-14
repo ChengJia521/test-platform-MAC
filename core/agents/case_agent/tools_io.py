@@ -127,11 +127,20 @@ def set_outline(points: list | None) -> None:
     分工：大纲在 read_chapter 现算（随章节变），这里只暂存最近一份——
     生成是一条章节一条章节读的，模型落库时对照的就是它刚读完那一章的点。
     """
-    _ctx_box()["outline"] = [str((p or {}).get("id") or "") for p in (points or [])]
+    ids = [str((p or {}).get("id") or "") for p in (points or [])]
+    _ctx_box()["outline"] = ids
+    # LangGraph 的 ToolNode 在线程池里跑工具，read_chapter 登记的 ContextVar
+    # 到 write_cases 那个线程就看不见了（2026-12-14 实测：大纲算得出 6 个 TP，
+    # 落库时却报「大纲未登记」）。进程级兜底再存一份，跨线程也能读到。
+    # shortcut: 进程内单次生成，两份并发跑不同项目时后者会覆盖前者；
+    # 要支持并发多项目，改成按 project 分键。
+    from core.agents.case_agent import write_recover
+    write_recover.note_outline(ids)
 
 
 def get_outline() -> list[str]:
-    return [x for x in (_ctx_box().get("outline") or []) if x]
+    from core.agents.case_agent import write_recover
+    return write_recover.read_outline(_ctx_box())
 
 
 def _resolve_project(given: str, tool_name: str) -> str:
@@ -232,9 +241,19 @@ def write_cases(cases_json: str, mode: str = "generate", target_run_id: str = ""
         # V3.2 检查点三问硬闸：空壳用例（名词短语标题 / 无可判定预期 / 步骤预期
         # 不齐）落盘前拦下并给清单。update 模式只校验本次提交，不让历史草稿拖住。
         from core.generator.checkpoint_lint import gate as _checkpoint_gate
-        blocked = _checkpoint_gate(cases if mode == "generate" else json.loads(cases_json))
+        blocked = _checkpoint_gate(cases)
+        dropped: list[dict] = []
         if blocked:
-            return _dump(blocked)
+            # 整批被拦时不许静默丢：能过的先落盘，不过的单条留档并报出来。
+            # 以前这里直接 return，一个批次的用例就随 graph 递归上限一起消失，
+            # 报告里只剩「条数变少」查不出原因（2026-12-14 评审返工 1）。
+            from core.agents.case_agent.write_recover import split_by_gate
+            keep, dropped = split_by_gate(cases)
+            if not keep:
+                _ctx_box()["dropped_cases"] = dropped
+                return _dump(blocked)
+            cases = keep
+            _ctx_box()["dropped_cases"] = dropped
         rec = _archive(cases, project, kind)
         box = _pending()
         box["kind"] = kind
@@ -259,6 +278,12 @@ def write_cases(cases_json: str, mode: str = "generate", target_run_id: str = ""
             res["丢弃"] = (f"{blank} 条因缺「用例标题」未落盘。请给这些条目补上"
                            f"「用例标题」（格式「【正向/异常/边界】…」）后用 mode=\"update\" 重新提交；"
                            f"列名必须是中文列名，不要用 title/steps/expected 这类英文键")
+        if dropped:
+            res["未落盘用例"] = (
+                f"{len(dropped)} 条未通过检查点三问，已单条留档不落盘："
+                + "、".join(str(d.get("id")) for d in dropped[:8])
+                + ("…" if len(dropped) > 8 else "")
+                + "。其余已落盘；这些条目改完标题/预期后单独 update 提交即可。")
         res["自查"] = _quick_check(cases, kind)
         return _dump(res)
     except Exception as e:  # noqa: BLE001
@@ -274,6 +299,7 @@ def _quick_check(cases: list[dict], kind: str) -> dict:
         return {"pass": None, "error": f"{type(e).__name__}: {e}"}
 
 
+
 def _archive(cases: list[dict], project: str, kind: str) -> dict:
     """按标准格式写出 xlsx 后交给 store 归档（目录结构与存量数据不变）。"""
     exports = os.path.join(store.DATA, "exports")
@@ -286,6 +312,11 @@ def _archive(cases: list[dict], project: str, kind: str) -> dict:
     # 那条路会补，CLI/Agent 直写这条路一直是「未登记」，审计 D 永远 0/2
     # （2026-12-14 评审 B 的可见症状）。
     try:
+        from core.generator import pre_fill as _pf
+        _pf.fill(cases, project)   # 缺哪项补哪项（账号/数据/环境/入口），档案没写的不编
+    except Exception:  # noqa: BLE001  补全是增强，失败不该挡落库
+        pass
+    try:
         from core.agents.case_agent.delivery_fixes import fix_preconditions
         from core.agents.case_agent.delivery_pipeline import (
             DEFAULT_ENV, _env_note_from_profile)
@@ -294,6 +325,16 @@ def _archive(cases: list[dict], project: str, kind: str) -> dict:
         pass
     meta = _meta()
     meta["project"] = project
+    # 后台/写盘线程里 box 可能没登记 project，_meta() 就不会算检索，文档信息页
+    # 退回「未执行」。这里用已知 project 兜一次，状态永远出自同一次实测检索。
+    if not meta.get("rag"):
+        try:
+            from core.agents.case_agent.tools_meta import rag_status
+            _r = rag_status(project, str(meta.get("requirement") or ""))
+            if _r:
+                meta["rag"] = _r
+        except Exception:  # noqa: BLE001  检索留痕失败不该挡落库
+            pass
     sheets = spec.write_workbook(cases, tmp, kind, meta=meta)
     rec = store.save_case_file(project, tmp, kind,
                                dest_path=str(_pending().get("file") or ""))

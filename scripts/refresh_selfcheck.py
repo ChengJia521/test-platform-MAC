@@ -104,6 +104,15 @@ def _meta_from(wb, project: str, requirement: str, pending: int,
     meta = {"requirement": requirement, "project": project, "source_doc": doc,
             "version": ver, "chapters": chapters, "pending_count": pending,
             "id_style": "v32" if "用例明细" in wb.sheetnames else ""}
+    # 检索状态必须重算：重拍整页重建，meta 里没有 rag 就退回「未执行」，
+    # 页面写着「未调用知识库」而生成时其实检索过（2026-12-14 评审返工 2 的第三处）。
+    try:
+        from core.agents.case_agent.tools_meta import rag_status
+        _r = rag_status(project, str(requirement or ""))
+        if _r:
+            meta["rag"] = _r
+    except Exception:  # noqa: BLE001  检索留痕失败不该挡重拍
+        pass
     # 兜底轮记账只在生成时写；重拍会整页重建，不写数字、不伪造
     if scope_keys:
         # 覆盖分母按本次勾选章节算，页面才敢写「分母=本次生成章节」

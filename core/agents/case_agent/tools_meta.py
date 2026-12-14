@@ -100,6 +100,14 @@ def meta() -> dict:
         meta["rag"] = f"检索失败（{type(e).__name__}）"
     if box.get("outline_missing"):
         meta["outline_missing"] = list(box.get("outline_missing") or [])
+    # 大纲是否登记过：没登记就是「没出大纲」，不能写成「全覆盖」（空真）。
+    # 大纲登记要走跨线程兜底：read_chapter 在工具线程写，这里在写盘线程读
+    # （2026-12-14 实测：read_chapter 算得出 6 个 TP，自检页仍写「大纲未登记」）。
+    from core.agents.case_agent.write_recover import read_outline
+    if read_outline(box):
+        meta["outline_registered"] = True
+    if box.get("dropped_cases"):
+        meta["dropped_cases"] = list(box.get("dropped_cases") or [])
     proj = str(box.get("project") or "").strip()
     if proj and proj != DEFAULT_PROJECT:
         meta["project"] = proj

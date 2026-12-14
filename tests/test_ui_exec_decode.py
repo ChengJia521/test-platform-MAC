@@ -50,13 +50,17 @@ def test_env_none_sanitised_before_spawn():
     assert all(isinstance(v, str) for v in clean.values())
 
 
-def test_env_inherits_os_environ():
+def test_env_inherits_os_environ(monkeypatch):
+    # 显式注入探针变量：依赖「父进程恰好有 PATH」会让这条在干净环境里红/绿不定，
+    # 判定标准改成「父进程显式设的变量必须出现在子环境里」（2026-12-14 返工 4）。
+    monkeypatch.setenv("DETERMINISM_PROBE", "1")
     """子进程必须继承 os.environ。
 
     只传表单字段时子进程拿不到 SystemRoot/PATH/TEMP，Windows 上连
     `import asyncio` 都会 OSError WinError 10106，pytest 收集阶段整轮死掉。
     """
     clean = _pytest_env({"BASE_URL": "http://x"})
+    assert clean.get("DETERMINISM_PROBE") == "1"
     assert any(k.upper() == "PATH" or k.upper() == "SYSTEMROOT" for k in clean)
     assert clean["BASE_URL"] == "http://x"
     assert clean.get("PYTHONIOENCODING", "").lower().replace("-", "") == "utf8"

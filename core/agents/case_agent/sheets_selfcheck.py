@@ -146,7 +146,8 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
         from core.generator.delivery_verdict import row as _vrow
         rows.append(_vrow(cases, str(meta.get("requirement") or ""),
                           str(meta.get("project") or ""), coverage_gap=gap,
-                          scope_keys=meta.get("scope_keys")))
+                          scope_keys=meta.get("scope_keys"),
+                          failed_units=meta.get("missing_units")))
     except Exception as e:  # noqa: BLE001  判定失败不该让写盘失败
         rows.append(("可交付判定", f"未判定（{type(e).__name__}: {e}）"))
     # 覆盖缺口：汇总一行 + 明细（需人工补的排前面）。只报不改——补用例等于编造。
@@ -184,16 +185,14 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
         ("覆盖页签", sheets),
         ("用例总数", f"{len(cases)} 条"),
     ]
+    from core.agents.case_agent.write_recover import dropped_rows as _dropped
+    rows += _dropped(meta)            # 被拦用例的去处（返工 1）
     # 部分失败留痕（2026-12-03 评审第 5 条）：缺的模块不会自己长出来，必须写进
     # 评审第一眼看的这张表。单元名与块序来自分批结果，这里不含任何项目事实。
     _miss = [m for m in (meta.get("missing_units") or []) if isinstance(m, dict)]
     if _miss:
-        _names = []
-        for m in _miss[:12]:
-            _parts = int(m.get("parts") or 1)
-            _names.append(str(m.get("unit") or "未命名单元")
-                          + (f"（{m.get('part')}of{_parts}）" if _parts > 1 else "")
-                          + f"：{m.get('why') or '未产出'}")
+        from core.agents.case_agent.write_recover import unit_name as _un
+        _names = [_un(m) for m in _miss[:12]]
         rows.append(("未生成单元", "；".join(_names)
                      + ("…" if len(_miss) > 12 else "")
                      + "。其余模块可交付，请手动补齐或重跑这些单元"))
@@ -224,10 +223,11 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
         # 大纲漏点：read_chapter 给了 TP 点，落库时点名没被任何用例覆盖的那些。
         # 放自检页是因为它最容易被当成「模型的私事」——执行的人看不到，
         # 漏点就永远是漏点（2026-12-14 评审 D）。
-        ("测试点大纲", ("未展开 %d 个：%s" % (
+        ("测试点大纲", (("未登记：本次 read_chapter 没有产出测试点，覆盖校验未生效")
+                       if not meta.get("outline_registered") else ("未展开 %d 个：%s" % (
             len(meta.get("outline_missing") or []),
             "、".join(str(x) for x in (meta.get("outline_missing") or [])[:10])))
-            if meta.get("outline_missing") else "全部测试点都有用例覆盖（无大纲时为未展开）"),
+            if meta.get("outline_missing") else "全部测试点都有用例覆盖")),
     ]
     # 环境符合度（方案 2，只报告不改写）：拿环境侦察事实核对这批用例的枚举取值，
     # 并统计「注入后可消除的待确认」。零侦察项目如实说明，不报任何越界。
@@ -393,3 +393,4 @@ def _no_page_rows(groups: dict[str, list[dict]]) -> list[tuple[str, str]]:
 
 
 __all__ = ["DIM_ROWS", "FORMAT_NOTE", "PRIORITY_NOTE", "selfcheck_rows"]
+
