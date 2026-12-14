@@ -83,3 +83,20 @@ def test_disabled_by_env(tmp_path, monkeypatch):
 def test_missing_file_noop(monkeypatch):
     _patch(monkeypatch, [{"用例标题": "链路"}], {"raw": 1, "kept": 1})
     chain_hook.maybe("jid", {"file": "/no/such/file.xlsx"}, "proj")  # 不抛
+
+
+def test_empty_return_retried_once(tmp_path, monkeypatch):
+    """模型空返回重试一次；撞闸门（raw>0/kept=0）不重试。"""
+    import core.generator.chain_cases as cc
+    calls = []
+
+    def fake(_chapters, _project, covered=None):
+        calls.append(1)
+        return ([], {"raw": 0, "kept": 0}) if len(calls) == 1 else (
+            [{"用例编号": "CH-001", "用例标题": "链路"}], {"raw": 1, "kept": 1})
+
+    monkeypatch.setattr(cc, "generate", fake)
+    p = _xlsx(tmp_path)
+    chain_hook.maybe("jid", {"file": p}, "proj")
+    assert len(calls) == 2
+    assert chain_hook.SHEET_NAME in openpyxl.load_workbook(p).sheetnames

@@ -34,29 +34,11 @@ def _xlsx_metrics(path):
     out["tp_total"] = int(m.group(1)) if m else None
     m = re.search(r"疑似重复\s*(\d+)\s*对", txt)
     out["dup_pairs"] = int(m.group(1)) if m else None
-    # 条数口径：模块 sheet（UI- 编号）与全链路 sheet（CH- 编号）分列。
-    # 只认表头含「用例标题」的 sheet——需求追溯表/评审表也有「用例」字样，混数会翻几倍。
-    mod = chain = 0
-    for n in wb.sheetnames:
-        rows = [r for r in wb[n].iter_rows(values_only=True) if r]
-        hi = next((i for i, r in enumerate(rows) if "用例标题" in [str(c or "") for c in r]), None)
-        if hi is None:
-            continue
-        for r in rows[hi + 1:]:
-            if not r or not str(r[0] or "").strip():
-                continue
-            if str(r[0]).startswith("CH-"):
-                chain += 1
-            else:
-                mod += 1
-    out["cases_mod"], out["cases_chain"] = mod, chain
     try:
         import sys as _sys
         _sys.path.insert(0, os.path.join(ROOT, "scripts"))
-        from ab_gen_upgrade import _cells, _chapter_text, _rule_coverage  # noqa: E402
-        cs = _cells(path)
-        rc = _rule_coverage(cs, _chapter_text("_eval_gen_upgrade", "4.2.6"))
-        out["hit"], out["rules"] = rc["hit"], rc["rules"]
+        from ab_gen_upgrade import _measure  # noqa: E402
+        out.update(_measure(path, "_eval_gen_upgrade", "4.2.6"))
     except Exception:  # noqa: BLE001  重算失败就退回 json 里的数
         pass
     # 前置补全率：数「前置条件」列里带规范要素标签的行（与 pre_fill 同口径）
@@ -94,7 +76,7 @@ def main(root, reps=("r1", "r2"), out_name="report.md"):
             d.update(_xlsx_metrics(j.replace(".json", ".xlsx")) if os.path.exists(j.replace(".json", ".xlsx")) else {})
             recs.append(d)
             lines.append(f"| {LABEL.get(g, g)} | {rep} | {d['wall_seconds']} | {d['calls']} | {d['completion_tokens']} | "
-                         f"{d.get('cases_mod', d['cases'])} | {d.get('cases_chain', 0)} | {d['empty_expect_sentences']} | {d['hit']}/{d['rules']} | "
+                         f"{d.get('cases', 0)} | {d.get('chain_cases', 0)} | {d['empty_expect_sentences']} | {d['hit']}/{d['rules']} | "
                          f"{d.get('verdict','')} | {d.get('audit','')} | {d.get('pre_fill','')} | "
                          f"{d.get('uncovered_req','')} | {d.get('uncovered_tp','')} | {d.get('dup_pairs','')} | "
                          f"{d['calls_over_150s']} |")

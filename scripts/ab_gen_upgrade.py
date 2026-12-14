@@ -142,6 +142,39 @@ def _rule_coverage(cases: list[dict], rule_text: str) -> dict:
     return {"rules": len(keys), "hit": len(hit), "missing": [k for k in keys if k not in hit][:8]}
 
 
+def _measure(xlsx: str, project: str, rule_chapter: str = "") -> dict:
+    """按 xlsx 直算条数与覆盖：与 ab2_report 同口径，json 与报告不再各算一遍。"""
+    cells = _cells(xlsx) if xlsx else []
+    # 模块 sheet 与「全链路用例」分列：混进总数会让组间差异看着像「少产用例」，
+    # 其实只是那一次链路 sheet 没生成（2026-12-14 实证）。
+    mod = [r for r in cells if not str(r.get("用例编号") or "").startswith("CH-")]
+    chain = [r for r in cells if str(r.get("用例编号") or "").startswith("CH-")]
+    expect = " ".join(r.get("预期结果", "") for r in mod)
+    rule_text = _chapter_text(project, rule_chapter) if rule_chapter else ""
+    return {"cases": len(mod), "chain_cases": len(chain), "cases_all": len(cells),
+            "empty_expect_sentences": len(_EMPTY_EXPECT.findall(expect)),
+            **_rule_coverage(mod, rule_text)}
+
+
+def recompute(out: str, project: str, rule_chapter: str = "") -> int:
+    """用归档 xlsx 重算每组 json 的条数/覆盖字段（老 json 口径错时一次性修正）。"""
+    n = 0
+    for path in sorted(glob.glob(os.path.join(out, "*.json"))):
+        name = os.path.basename(path)[:-5]
+        if name.startswith("models_"):
+            continue
+        xlsx = os.path.join(out, f"{name}.xlsx")
+        if not os.path.exists(xlsx):
+            continue
+        with open(path, encoding="utf-8") as f:
+            res = json.load(f)
+        res.update(_measure(xlsx, project, rule_chapter))
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(res, f, ensure_ascii=False, indent=2)
+        n += 1
+    return n
+
+
 def _run(name: str, cfg: dict, out: str, args) -> dict:
     from core import model_config
 
@@ -158,27 +191,21 @@ def _run(name: str, cfg: dict, out: str, args) -> dict:
                         "--ver", f"ab_{name}"], cwd=ROOT, env=env,
                        stdout=f, stderr=subprocess.STDOUT, check=False)
     t1 = time.time()
-    base = (os.environ.get("TEST_PLATFORM_PROJECTS_DIR")
-            or os.path.join(ROOT, "data", "projects"))
+    from core.project_config import project_dir
     made = [p for p in glob.glob(os.path.join(
-        base, args.project, "cases", "ui", "*.xlsx"))
+        project_dir(args.project), "cases", "ui", "*.xlsx"))
         if os.path.getmtime(p) >= t0 - 2]
-    cells = _cells(sorted(made)[-1]) if made else []
-    # 模块 sheet 与「全链路用例」分列：全链路是独立产物（CH- 编号），混进总数会让
-    # 组间差异看着像「少产用例」，其实只是那一次链路 sheet 没生成（2026-12-14 实证）。
-    mod = [r for r in cells if not str(r.get("用例编号") or "").startswith("CH-")]
-    chain = [r for r in cells if str(r.get("用例编号") or "").startswith("CH-")]
-    cases = mod
-    expect = " ".join(r.get("预期结果", "") for r in cases)
-    empty = len(_EMPTY_EXPECT.findall(expect))
-    rule_text = _chapter_text(args.project, args.rule_chapter) if args.rule_chapter else ""
-    res = {"group": name, "wall_seconds": round(t1 - t0, 1), "cases": len(cases),
-           "chain_cases": len(chain), "cases_all": len(cells),
-           "empty_expect_sentences": empty, "file": os.path.basename(made[-1]) if made else "",
-           **_usage(t0, t1), **_rule_coverage(cases, rule_text)}
-    if made:                           # 归档产物：退出后 projects 目录会被下一组覆盖
+    # 取最新：按名字排序会把「…授权-2.xlsx」排在「…授权.xlsx」前面，
+    # 第二组一直归档到第一组的文件（2026-12-14 rD0v2 实证 md5 相同）。
+    latest = max(made, key=os.path.getmtime) if made else ""
+    res = {"group": name, "wall_seconds": round(t1 - t0, 1),
+           **_measure(latest,
+                      args.project, args.rule_chapter),
+           "file": os.path.basename(latest),
+           **_usage(t0, t1)}
+    if latest:                         # 归档产物：退出后 projects 目录会被下一组覆盖
         import shutil
-        shutil.copyfile(made[-1], os.path.join(out, f"{name}.xlsx"))
+        shutil.copyfile(latest, os.path.join(out, f"{name}.xlsx"))
     with open(os.path.join(out, f"{name}.json"), "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, indent=2)
     return res
@@ -197,11 +224,18 @@ def _chapter_text(project: str, chapter: str) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description="同章节三组模型 A/B")
     ap.add_argument("--project", required=True)
-    ap.add_argument("--chapters", required=True)
+    ap.add_argument("--chapters", default="")
     ap.add_argument("--rule-chapter", default="", help="规则覆盖取样章节（如 4.2.6）")
     ap.add_argument("--out", default="data/eval/gen_upgrade/ab")
     ap.add_argument("--only", default="", help="只跑某几组（逗号分隔组名）")
+    ap.add_argument("--recompute", default="",
+                    help="只重算某归档目录的 json（用归档 xlsx，口径同报告）")
     args = ap.parse_args()
+    if args.recompute:
+        print("[recompute]", recompute(args.recompute, args.project, args.rule_chapter or ""), "组")
+        return 0
+    if not args.chapters:
+        ap.error("--chapters 必填（除 --recompute）")
     out = os.path.join(ROOT, args.out) if not os.path.isabs(args.out) else args.out
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(ROOT, "config", "models.json"), encoding="utf-8") as f:

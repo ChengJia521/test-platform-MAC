@@ -77,9 +77,9 @@ def render(points: list[dict], limit: int = 80) -> str:
     lines = ["## 测试点大纲（逐点展开用例，禁止漏点；括号内是 PRD 出处）",
              "落库时每条用例的备注写清覆盖的 TP 编号（如 TP-03；一条用例可覆盖多个），"
              "没被任何用例覆盖的点会在 write_cases 结果里被逐条点名。"]
-    # 默认开（2026-12-14 D0 实测：同章节两轮未覆盖需求 17/12 → 10/8，耗时持平）。
-    # 一行 ~50 token、只在读章节的工具返回里出现，不进 system prompt；要回滚设 0。
-    if str(__import__("os").environ.get("TESTPLATFORM_TP_EXPAND") or "") != "0":
+    # 默认关：2026-12-14 D0 两轮只是「软覆盖缺口数」下降（17/12 → 10/8），规则级台账
+    # 没证明真覆盖提升 → 等 rD0v2 验真再决定。设 1 才开（只多一行，不进 system prompt）。
+    if str(__import__("os").environ.get("TESTPLATFORM_TP_EXPAND") or "").strip() == "1":
         lines.append("硬要求：每个 TP 至少 1 条用例，备注以 TP-xx 开头；"
                      "多个 TP 合并成一条视为漏点。")
     for p in points[:limit]:

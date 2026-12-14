@@ -44,6 +44,23 @@
 - 报告：`docs/reviews/gen_upgrade_20261214_AB2_模型链.md`；README 模型链四开关通俗段已同步。
 
 
+
+## 2026-12-14 AB2 v3 定向修正：计量同源 + D0 降级关 + 六条规则验真
+
+- **修1 计量同源**：`ab_gen_upgrade._run` 产物定位改走 `project_config.project_dir()`，
+  json 的 cases/hit 由 `_measure(xlsx)` 直算（与 `ab2_report` 同口径，模块/CH 分列）；
+  顺带修「按文件名排序取最后一个」→ 第二组归档成第一组的文件（md5 相同实证）→ 改按 mtime；
+  新增 `--recompute` 重算旧归档（r1/r2/rD0_r1/rD0_r2 已重算）。
+- **修2 D0 降级**：`TESTPLATFORM_TP_EXPAND` 默认改回 **0（关）**；报告 §3 旧结论作废，
+  改为「软覆盖缺口下降（17/12→10/8），真覆盖待验」。
+- **rD0v2 验真**（A0/D0 各 2 轮，归档 `ab2/rD0v2/`）：软缺口 A 10/10 vs D0 8/10（r2 未降）；
+  六条规则真覆盖 A 4/6、2/6 vs D0 2/6、3/6（脚本 `verify_six_rules.py`，只看预期结果；
+  收紧前误把「勾选通知渠道」算通知发送）。结论：**维持关**；多选车牌/导出/通知发送 裸漏是
+  生成质量问题，登记下轮。xlsx 10 列无 req_id，抽检为关键词+人工看步骤/预期（如实记）。
+- **附带**：`web/chain_hook.py` 全链路空返回（raw==0）重试一次，撞闸门不重试 +
+  `test_chain_hook.py::test_empty_return_retried_once`；C 组 TP 批次合并本轮不做（登记）。
+- pytest 3019 passed / 2 skipped；通用性闸两域通；报告 v3 `docs/reviews/gen_upgrade_20261214_AB2_模型链.md`。
+
 ## 2026-12-14 AB2 模型链 A/B：报告 v2 更正 + D0 实验（本轮）
 
 - **三处更正**（v1 错）：①「用例」列曾把模块 sheet 与「全链路用例」加总（26+15=41），

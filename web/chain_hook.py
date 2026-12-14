@@ -44,8 +44,14 @@ def maybe(jid: str, out: dict, project: str) -> None:
         page = [c for c in _all if not str(c.get("用例编号") or "").startswith(ID_PREFIX + "-")]
         covered = [str(c.get("用例标题") or "") for c in page if c.get("用例标题")]
         cases, stats = chain_cases.generate(chapters, project, covered=covered)
+        if not cases and not stats.get("raw"):
+            # 偶发空返回（2026-12-14 见 CH sheet 整张缺失，同配置复跑正常）：
+            # 只在「模型一个字没写」时重试一次；撞闸门（raw>0/kept=0）不重试，那是判定不是抖动。
+            _append_steps(jid, ["[全链路] 空返回，重试一次"])
+            cases, stats = chain_cases.generate(chapters, project, covered=covered)
         if not cases:
-            _append_steps(jid, [f"[全链路] 跳过：{stats.get('reason') or '未产出用例'}"])
+            _append_steps(jid, [f"[全链路] 跳过：{stats.get('reason') or '未产出用例'}"
+                                f"（原文 {stats.get('raw', '?')} 条 / 闸门留下 {stats.get('kept', '?')} 条）"])
             return
         # 跨来源判重：链路用例和页面级用例讲同一件事时，只留页面级那条
         # （有逐步操作、更能执行）。只删链路一侧，删了进日志，可人工复核加回。
