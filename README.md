@@ -261,7 +261,7 @@ config/ 与侦察表，不改代码。
 想自己复跑：`scripts/ab_gen_upgrade.py`（一组组跑，`--only A_now_stream,D_main_thinking_on,C_big_context,D0_tp_expand`）
 + `scripts/ab2_report.py`（两轮汇总成表）。**评估项目副本必须整目录含 `config/`**（否则补全 0/N），
 且跑前设 `TEST_PLATFORM_PROJECTS_DIR` 指向副本根；实测数据与结论见
-`docs/reviews/gen_upgrade_20261214_AB2_模型链.md`。**改完保存即生效，不用重启、不用改代码。**
+`docs/reviews/gen_upgrade_20261214_AB2_模型链.md`；五阶段收口全表与回滚点见 `docs/reviews/gen_upgrade_20261214_五阶段收口报告.md`。**改完保存即生效，不用重启、不用改代码。**
 
 ## 知识库也按项目分文件（`data/kb/`）
 

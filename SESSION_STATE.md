@@ -8,6 +8,16 @@
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
 > 📦 2026-11-15～12-03 的完结段全文已搬到 `docs/ARCHIVE-SESSION-STATE-20261203.md`（2026-12-03 压平：1048 → 312 行，零删改，只搬）；下面「近期已完结」是一行一条的索引。
 
+**2026-12-14 生成升级五阶段收口（阶段1 `0e80d25`、阶段2 `336d86f`、阶段3 `a70c3b1`、阶段4 `7040cc9`、阶段5 `31dfda1`）。**
+- 阶段1/2：全局 SSE 流式解除长输出 504；写盘装配 `需求追溯映射` 页 + `rule_ledger` 自动核验；`project_config.project_dir` 统一四处项目根，`ensure_outline` 按批次 scope 并集重算 TP。
+- 阶段3：生成路径强制 KB 召回注入（零命中写明原因）；T-xx 产品答复补用例闭环（CLI/web，默认 dry-run，带 req_id 走漏斗）→ 3 个衔接点闭环。
+- 阶段4：`case_validity` 加 V13/V14；金标加 G30/G31（Y 21/21=100%、N 9/10 待审）；`test_outline` 按表行+段落前缀抽取，4.2.1~4.2.10 实测 86 TP（导出/批量复制/通知/永久/多选/到期/失效全中）。
+- 阶段5：`web/app2.py` 4425→371 行，拆 19 个职责模块（均 ≤400；`_mp`/全局注入兼容测试 monkeypatch）；同步源码读取测试与词表台账。
+- 模型链维持关思考+4500+16000+流式；D0 TP 展开经 `ab2/rD0v2` 复测维持默认关（README 模型链段）。
+- 门禁（2026-12-14 收尾实测）：pytest `3033 passed / 2 skipped`（0 failed）；`verify_generality.py` 6/6、5/5、审计违规 0；`gold_regression.py` Y 21/21、N 9/10 未退化。
+- 最终验收归档 `data/eval/gen_upgrade/final/r1|r2`（同章节 4.2.1~4.2.10，A_now_stream 连跑 2 次）与报告 `docs/reviews/gen_upgrade_20261214_五阶段收口报告.md`。
+- 待用户决策：金标 G30/G31 冻结；`review_model` 是否在模型尺 ≥15/21 后接线；多模态评估仅材料未接；`SESSION_STATE.md` 731 行超 150 约定待确认压平。
+
 **2026-12-14 第四轮返工（提交 `106fff0`/`8343d9c`）：验收未达标 0/3，根因已钉死一半。**
 - 已落：写盘漏斗 `write_meta.prepare`（meta 装配 + pre_fill + 大纲标记，唯一入口）、
   `ensure_outline` 在 write_cases 现算 TP、`dup_pairs` 跨批疑似重复自检行、r3g 8 条被拦回放测试、

@@ -383,12 +383,26 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 跑验证要读真实项目历史数据时用 `TEST_PLATFORM_PROJECTS_DIR=data/eval/_tmp_projects`
 指向评估区副本，别往 `data/projects/` 里放副本。
 
+### 修补栈冻结（2026-12-14 五阶段收口后，别再平行造第二套）
+
+| 关注点 | 唯一入口 | 禁止 |
+|---|---|---|
+| 写盘 meta/前置补全/大纲登记 | `core/agents/case_agent/write_meta.prepare/save_delivery` | 旁路 `wb.save` 或自拼 meta（`tests/test_delivery_write_gate.py` 拦） |
+| 被拦用例去向 | `core/agents/case_agent/write_recover.py`（split_by_gate/outline_text/dup_pairs） | 整批丢弃或另写一份恢复逻辑 |
+| 测试点大纲 TP | `core/generator/test_outline.build/render`（write_cases 现算并登记） | 手写 TP 或只按单章登记 |
+| 前置四要素补全 | `core/generator/pre_fill.fill_for_meta` | 在页面/脚本里各补一遍 |
+| 规则级需求覆盖 | `core/generator/rule_ledger.py` + xlsx「需求追溯映射」页 | 按标题关键词猜覆盖率 |
+| 用例有效性规则 | `core/generator/case_validity.py`（V13/V14 等） | 只为金标单条写特判 |
+| KB/RAG 注入与零命中原因 | `core/generator/lesson_inject.kb_recall` + `tools_meta.rag_status` | 静默跳过检索 |
+| T-xx 答复补用例 | `scripts/txx_close.py` / `web/txx_views.py`（默认 dry-run，带 req_id 走漏斗） | 直接 append xlsx 绕过写盘漏斗 |
+| Web 页面 | `web/app2_*.py` 职责模块 + `web/app2.py` 门面 | 把逻辑堆回 app2.py（≤400 行闸）或另起 `app2b.py` |
+
 ## 六、目录结构
 
 ```
 test-platform/
 ├── config/       models.json（模型链/KEY/温度，热加载）+ ci_gate.json + trace_boundary.json
-├── web/          server2.py(路由) + app2.py(所有页面)
+├── web/          server2.py(路由) + app2.py(门面) + app2_*.py(19 个职责模块)
 ├── core/
 │   ├── model_config.py  ← 模型配置唯一读取入口（PROVIDERS/CHAIN 活视图 + thinking 模板组装）
 │   ├── usage_log.py     ← 平台自身 LLM 用量日志（data/kb/platform_usage.jsonl，含缓存两列）
