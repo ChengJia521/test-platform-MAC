@@ -265,3 +265,41 @@ def test_pipeline_fixes_the_written_file_not_memory():
                   encoding="utf-8").read()
     assert "read_workbook(_path)" in src, "语义修正必须基于落盘文本"
     assert "_qc.fix_cleanup" in src, "返修会覆盖备注，清理句需补回"
+
+
+# ---- S5：套话/残句（2026-12-09）--------------------------------------------
+def test_s5_drops_cliche_line_only():
+    """原句来自 repair_six_dims 补预期行的模板；整句删，同条其余断言不动。"""
+    c = _c("UI-001", exp="6、第 6 步「点击提交」执行后界面按步骤所述响应，页面无报错提示。"
+                         "\n7、列表新增 1 行")
+    out, stat = cf.fix([c])
+    assert stat["S5"]["fixed"] == 1
+    assert "按步骤所述" not in out[0]["预期结果"]
+    assert "7、列表新增 1 行" in out[0]["预期结果"]
+    assert "S5 删 1" in cf.line(stat)
+    again, st2 = cf.fix([_split(out[0])])
+    assert st2["S5"]["fixed"] == 0                      # 幂等
+
+
+def test_s5_reports_dangling_quote_line():
+    assert cf.cliche_lines("1、该行「状态」显示…」") == ["该行「状态」显示…」"]
+
+
+def test_persist_ignores_sheets_that_are_not_the_case_body(tmp_path, capsys):
+    """「全链路用例」sheet 也带编号+标题+H 列，2026-12-12 实测 15/32 条"未对上"全来自它：
+    整页一条都对不上就该当派生台账跳过，不能报成修正没落盘。"""
+    from openpyxl import Workbook
+    c = _c("UI-001", pre="1. 账号与角色：admin")
+    wb = Workbook()
+    body = wb.active
+    body.title = "正文"
+    body.append(["用例编号", "用例标题", "前置条件", "备注", "预期结果", "测试步骤"])
+    body.append([c["用例编号"], c["用例标题"], "旧前置", "", "旧预期", c["测试步骤"]])
+    chain = wb.create_sheet("全链路用例")
+    chain.append(["用例编号", "用例标题", "前置条件", "备注", "预期结果", "测试步骤"])
+    chain.append(["CH-001", "企业用户绑定合作车辆-车主同", "", "", "", ""])
+    p = os.path.join(str(tmp_path), "w.xlsx")
+    wb.save(p)
+    written = cf.persist(p, [c])
+    assert written >= 1
+    assert "未对上" not in capsys.readouterr().err

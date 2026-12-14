@@ -11,6 +11,7 @@
     S2 动词后补「（文案待实测确认）」，原文位置、不整句重写
     S4 含糊兜底换成「记录实际表现（需人工确认可判定性）」，不编造具体断言
     S3 只在备注写一句「与 UI-xxx 为同一场景的不同取值，评审可择一保留」，不删不改
+    S5 删掉整句套话/残句（「执行后界面按步骤所述响应」），不重写、不补断言
 
 各列严格隔离：S1 只动前置条件、S2/S4 只动预期结果、S3 只动备注。编号/标题/步骤/
 优先级/页面菜单一律不碰。每处修正都进 `stat["detail"]`（编号/类型/原文/新文/依据），
@@ -34,6 +35,42 @@ _VERB = re.compile(r"提示|显示|出现|展示")
 # 「以…为准并记录」整段换掉：只换「以…为准」会剩下「并记录」变成病句。
 _S4_AND_LOG = re.compile(r"以[^，。；、]{0,10}为准并记录")
 _S4_DONE = "（需人工确认可判定性）"   # 已改过的标记，幂等用
+# S5 套话/残句（2026-12-09）：整句是同义反复（「执行后界面按步骤所述响应」）或引号
+# 被切坏的残句（「状态」显示…」）。两句都判不出 PASS/FAIL，且都是批量补行/替换的
+# 产物（repair_six_dims 补预期行时造出前者），留在交付稿里最招评审追问。
+_S5_CLICHE = re.compile(
+    r"执行后界面按步骤所述响应|按步骤所述响应|界面按预期响应|按步骤所述|如步骤所述"
+    r"|详见步骤|见步骤")
+# 残句只认「右引号前面没有左引号」：正常句「页面「温区」显示…」不是残句（2026-12-09
+# 实测：不限配对的版本会吃掉整句有成对引号的正常预期，删完 284 行、171 条对不齐）。
+_S5_DANGLE = re.compile(r"」\s*(?:显示|展示|变为|转为)[^，。；\n]{0,24}(?P<end>」)$")
+
+
+def _dangle(s: str) -> bool:
+    """引号被切坏的残句：每个「」显示 / 展示 / 变为 / 转为」都是收尾引号，其间没有左引号。"""
+    for m in _S5_DANGLE.finditer(s):
+        if "「" not in s[m.start() + 1: m.end()]:
+            return True
+    return False
+def cliche_lines(text: str) -> list[str]:
+    """预期里的套话/残句（去编号，原文）：同义反复整句 + 引号切坏的残句。"""
+    out = []
+    for line in _lines(text):
+        s = cs._STEP_NO.sub("", line).strip()
+        if s and (_S5_CLICHE.search(s) or _dangle(s)):
+            out.append(s)
+    return out
+
+
+def _fix_s5(case: dict) -> tuple[str, dict] | None:
+    """删掉整句套话/残句；删空的预期留给 expect_clean / ask_park 兜底，不凭空补断言。"""
+    lines = _lines(case.get("预期结果") or "")
+    keep = [ln for ln in lines if not cliche_lines(ln)]
+    if len(keep) == len(lines):
+        return None
+    return _join(keep), {"原文": "；".join(ln for ln in lines if ln not in keep),
+                         "新文": "（已删除套话/残句）",
+                         "依据": "同义反复/引号残句没有可判定的观测实体"}
 
 
 def _lines(text: str) -> list[str]:
@@ -162,7 +199,8 @@ def fix(cases: list[dict], project: str = "",
     items = [c for c in (cases or []) if isinstance(c, dict)]
     stat: dict = {"changed": 0, "detail": [],
                   "S1": {"fixed": 0, "skipped": 0}, "S2": {"fixed": 0, "skipped": 0},
-                  "S3": {"fixed": 0, "skipped": 0}, "S4": {"fixed": 0, "skipped": 0}}
+                  "S3": {"fixed": 0, "skipped": 0}, "S4": {"fixed": 0, "skipped": 0},
+                  "S5": {"fixed": 0, "skipped": 0}}
     from core.generator.case_dedup import module_of
 
     out: list[dict] = []
@@ -170,6 +208,7 @@ def fix(cases: list[dict], project: str = "",
     for case in items:
         c = dict(case)
         for kind, fn, col in (("S1", _fix_s1, "前置条件"),
+                              ("S5", _fix_s5, "预期结果"),
                               ("S2", _fix_s2, "预期结果"),
                               ("S4", _fix_s4, "预期结果")):
             got = fn(c)
@@ -197,10 +236,11 @@ def fix(cases: list[dict], project: str = "",
 
 
 def line(stat: dict) -> str:
-    """一行日志：`[语义修正] S1 修 3｜S2 修 26｜S3 标注 57 组｜S4 修 10`。"""
-    return ("[语义修正] S1 修 %d｜S2 修 %d｜S3 标注 %d 组｜S4 修 %d"
+    """一行日志：`[语义修正] S1 修 3｜S2 修 26｜S3 标注 57 组｜S4 修 10｜S5 删 2`。"""
+    return ("[语义修正] S1 修 %d｜S2 修 %d｜S3 标注 %d 组｜S4 修 %d｜S5 删 %d"
             % (stat["S1"]["fixed"], stat["S2"]["fixed"],
-               stat["S3"]["fixed"], stat["S4"]["fixed"]))
+               stat["S3"]["fixed"], stat["S4"]["fixed"],
+               (stat.get("S5") or {}).get("fixed", 0)))
 
 
 def persist(path: str, cases: list[dict]) -> int:
@@ -211,24 +251,63 @@ def persist(path: str, cases: list[dict]) -> int:
     """
     from openpyxl import load_workbook
 
-    idx = {}
+    idx: dict = {}
+    by_no: dict = {}
     for c in cases or []:
-        if isinstance(c, dict):
-            idx.setdefault((str(c.get("用例编号") or "").strip(),
-                            str(c.get("用例标题") or "").strip()), c)
+        if not isinstance(c, dict):
+            continue
+        no = str(c.get("用例编号") or "").strip()
+        idx.setdefault((no, str(c.get("用例标题") or "").strip()), c)
+        for t in (str(c.get("用例标题") or "").strip(), str(c.get("原用例标题") or "").strip()):
+            if t:                                    # 改过标题的，改前/改后两版都登记
+                idx.setdefault(("", t), c)
+        by_no.setdefault(no, []).append(c)
     wb = load_workbook(path)
     written = 0
+    touched = 0
+    unmatched: list[str] = []
     for ws in wb.worksheets:
         head = [str(c.value).strip() if c.value is not None else "" for c in ws[1]]
         j = {h: i for i, h in enumerate(head) if h}
         if "用例编号" not in j or "用例标题" not in j:
             continue
+        # 只认正文页：追溯/结构映射等派生页同样有「用例编号」表头，按标题去配会
+        # 把整页派生内容当成本次用例、凭空多出一批"没对上"的日志（2026-12-09）。
+        if "预期结果" not in j or "测试步骤" not in j:
+            continue
         cols = [(k, j[k]) for k in ("前置条件", "备注", "预期结果") if k in j]
+        # 整页一条都对不上 → 这是别的台账（「全链路用例」sheet 也带编号+标题+H 列，
+        # 2026-12-12 实测 15/32 条"未对上"全部来自它）。跳过，不算未匹配。
+        rows = [r for r in range(2, ws.max_row + 1)
+                if str(ws.cell(r, j["用例编号"] + 1).value or "").strip()
+                or str(ws.cell(r, j["用例标题"] + 1).value or "").strip()]
+        if rows and not any((str(ws.cell(r, j["用例编号"] + 1).value or "").strip(),
+                             str(ws.cell(r, j["用例标题"] + 1).value or "").strip()) in idx
+                            for r in rows):
+            continue
         for r in range(2, ws.max_row + 1):
             key = (str(ws.cell(r, j["用例编号"] + 1).value or "").strip(),
                    str(ws.cell(r, j["用例标题"] + 1).value or "").strip())
+            touched += 1
             c = idx.get(key)
             if not c:
+                # S1/S2 动了标题（待澄清前缀等）或上一趟已先写过盘：按编号找回，
+                # 但只认盘上标题仍在该条「改前/改后」两版里的那种，别把重号串了。
+                # 盘上还是编号时按编号找；编号在盘上已被重排（CH-001 之类）时按标题找。
+                same = [] if key[0].startswith("CH-") else (by_no.get(key[0]) or [])
+                if len(same) == 1:
+                    c = same[0]
+                if not c:
+                    c = idx.get(("", key[1])) or idx.get((key[0], key[1]))
+            if not c:
+                unmatched.append(f"{key[0]}|{key[1][:14]}")
+                continue
+            old_t, new_t = (str(c.get("原用例标题") or "").strip(),
+                            str(c.get("用例标题") or "").strip())
+            aligned = (not key[1] or key[1] in (old_t, new_t)
+                       or (len(key[1]) >= 4 and key[1][4:] in f"{old_t}|{new_t}"))  # 前缀换过（待澄清）：认后半截
+            if not aligned:
+                unmatched.append(f"{key[0]}|{key[1][:14]}")   # 标题对不上也不硬写
                 continue
             for name, col in cols:
                 want = str(c.get(name) or "")
@@ -237,4 +316,10 @@ def persist(path: str, cases: list[dict]) -> int:
                     written += 1
     if written:
         wb.save(path)
+    dropped = len(unmatched)
+    if dropped:  # 对不上的行必须说出来：静默跳过 = "声称修了、其实没写"
+        import sys as _sys
+        print(f"[语义修正] persist 有 {dropped}/{touched} 条用例行未对上"
+              f"（编号+标题在盘上找不到，示例：{unmatched[:3]}），这些修正没有落盘",
+              file=_sys.stderr, flush=True)
     return written
