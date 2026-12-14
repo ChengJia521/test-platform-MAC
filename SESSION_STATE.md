@@ -33,6 +33,16 @@
 - **下一步（原 P0）**：阶段 1 的 B/C 组 A/B——官方 deepseek 端点、开思考（thinking 模板按厂商配），
   记录耗时/输出 token/空心句/规则覆盖，选最优写回 `chain`。
 
+**2026-12-14 P0 收尾：同端点模型链 A/B（提交 `eeeb3c6`，归档 `data/eval/gen_upgrade/ab2/r1|r2`）。**
+- 结论：**不改 models.json**——维持 关思考 + unit 4500 + max 16000 + 流式。
+- 数字（中位，两轮）：A 107s/41 条/空洞 0/规则 7~8-9/审计 16-20；B 开思考 321s/27~41 条/1 条空预期/token ×3.5；
+  C 开思考+unit12000+max32000 513s/49~51 条/规则掉到 6-9/每轮 1 个 >150s 请求。
+- 思考非空正文已验（流式下正常）；D 组（提示词增量）因 B/C 未证明提质未跑。
+- 修：`write_recover.ensure_outline` 改全章重算（原「最后读到哪章算哪章」→ TP 6/1 漂移），
+  单章 scope 回落全章；`tests/test_outline_determinism.py` 三条回归。A/B 四轮 TP 恒 27。
+- 遗留：C 组 TP 仍 27/10 漂（分批子进程各自登记 scope，需按批次合并）；下一轮再说。
+- 报告：`docs/reviews/gen_upgrade_20261214_AB2_模型链.md`；README 模型链四开关通俗段已同步。
+
 ## 2026-12-14 第三轮评审返工（已完成，报告见 docs/reviews/gen_upgrade_20261214_评审返工说明_第三轮.md）
 - 改动：`write_recover.py`（拦批分拣/大纲兜底/自检行生成，从 tools_io、sheets_selfcheck 拆出）；
   `pre_fill.py`（前置要素级补全，接在 spec_io.write_workbook）；`delivery_verdict` 消费
