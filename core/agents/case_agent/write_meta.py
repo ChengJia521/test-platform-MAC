@@ -69,18 +69,9 @@ def prepare(cases: list[dict], meta: dict | None) -> dict:
         pass
     try:
         from core.generator.pre_fill import fill_for_meta
-        _st = fill_for_meta(cases, out)
-        import os
-        if os.environ.get("SP_DEBUG_FILL"):
-            with open("/tmp/sp_fill3.log", "a", encoding="utf-8") as f:
-                f.write("n=%d proj=%r fill=%s req=%r\n" % (
-                    len(cases), out.get("project"), _st.get("补全条数"),
-                    str(out.get("requirement") or "")[:20]))
-    except Exception as e:  # noqa: BLE001  补全是增强，失败不该挡写盘
-        import os
-        if os.environ.get("SP_DEBUG_FILL"):
-            with open("/tmp/sp_fill3.log", "a", encoding="utf-8") as f:
-                f.write("EXC %r\n" % (e,))
+        fill_for_meta(cases, out)
+    except Exception:  # noqa: BLE001  补全是增强，失败不该挡写盘
+        pass
     return out
 
 
