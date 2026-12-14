@@ -79,7 +79,38 @@ def prepare(cases: list[dict], meta: dict | None) -> dict:
         fill_for_meta(cases, out)
     except Exception:  # noqa: BLE001  补全是增强，失败不该挡写盘
         pass
+    try:
+        _req_map(cases, out)
+    except Exception:  # noqa: BLE001  溯源映射是增强，失败不该挡写盘
+        pass
     return out
+
+
+def _req_map(cases: list[dict], meta: dict) -> None:
+    """写盘前把每条用例的 req_id 对齐 PRD 需求点，并记下需求点原文给追溯页。
+
+    PRD 原子点（REQ-x）在生成时不一定随模型带出来，落盘 10 列又不放 req_id 列，
+    核查「这条规则有没有用例」只能靠关键词猜。这里按本次范围的需求文本现算需求点，
+    缺/非法 req_id 用 traceability.ensure_req_ids 按正文相似度回填（模型给的合法 id 保留），
+    映射写入 xlsx 的「需求追溯映射」页（用例号↔REQ），台账自动核验直接消费它。
+    """
+    from core.generator import traceability
+
+    proj = str(meta.get("project") or "").strip()
+    req = str(meta.get("requirement") or "").strip()
+    if not req and proj:
+        from core.generator import chapter_scope
+        keys = [str(k) for k in (meta.get("scope_keys") or []) if str(k).strip()]
+        if keys:
+            req = chapter_scope.scoped_requirement(proj, keys)
+    if not req or not cases:
+        return
+    pts = traceability.extract_points(req, tag_chapters=True)
+    if not pts:
+        return
+    stats = traceability.ensure_req_ids(cases, pts)
+    meta["req_points"] = {str(p["id"]): str(p.get("text") or "")[:120] for p in pts}
+    meta["req_fill"] = stats
 
 
 def context_meta() -> dict:

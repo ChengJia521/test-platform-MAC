@@ -84,9 +84,38 @@ def main(root, reps=("r1", "r2"), out_name="report.md"):
             med[g] = {k: st.median([r[k] for r in recs if isinstance(r.get(k), (int, float))])
                       for k in ("wall_seconds", "completion_tokens", "cases", "empty_expect_sentences",
                                 "hit", "calls", "calls_over_150s")}
+    concl = _verdict_section(root)
     with open(os.path.join(root, out_name), "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n\n## 中位（同组两轮）\n" + json.dumps(med, ensure_ascii=False, indent=2) + "\n")
-    print("\n".join(lines))
+        f.write("\n".join(lines) + "\n\n## 中位（同组两轮）\n"
+                + json.dumps(med, ensure_ascii=False, indent=2) + "\n" + concl)
+    print("\n".join(lines) + "\n" + concl)
+
+
+def _verdict_section(root):
+    """结论段：消费 verify_six_rules.py 落盘的 verdict.json（重跑不丢结论）。"""
+    cands = [os.path.join(root, "verdict.json")]
+    for d in sorted(glob.glob(os.path.join(root, "*", "verdict.json"))):
+        cands.append(d)
+    path = next((p for p in cands if os.path.exists(p)), "")
+    out = ["\n## 结论（六条规则真覆盖，自动核验）\n"]
+    if not path:
+        out.append("未找到 verdict.json（先跑 scripts/verify_six_rules.py）。")
+        return "\n".join(out) + "\n"
+    v = json.load(open(path, encoding="utf-8"))
+    out.append("来源：`%s`（判据：只看预期结果里长度≥20 的可观测行为，标题/步骤关键词不算）\n"
+               % os.path.relpath(path, ROOT))
+    out.append("| 文件 | 真覆盖 | 映射来源 | 已覆盖规则 |")
+    out.append("|---|---|---|---|")
+    for key, res in sorted(v.get("files", {}).items()):
+        names = [n for n, x in res.get("per_rule", {}).items() if x.get("covered")]
+        out.append("| %s | %s | %s | %s |" % (
+            key, res.get("covered", "—"), res.get("mapping_source", "—"),
+            "、".join(names) or "—"))
+    out.append("")
+    out.append("- 默认开关 TESTPLATFORM_TP_EXPAND：%s（设 1 才在工具返回里加逐点展开硬要求）"
+               % ("开" if v.get("default_tp_expand") else "关"))
+    out.append("- 规则清单：%s" % "、".join(v.get("rules", [])))
+    return "\n".join(out) + "\n"
 
 
 if __name__ == "__main__":

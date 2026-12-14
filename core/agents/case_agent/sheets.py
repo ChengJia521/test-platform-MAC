@@ -46,7 +46,10 @@ EXTRA_SHEETS = ("待澄清清单", "说明与覆盖自检", "结构映射",
                 "文档信息", "知识库检索摘要",
                 # 全链路用例是独立交付物（CH- 编号、独立闸门），独立 sheet 呈现，
                 # 不当成模块主用例参与统计/审计（否则 F 报「标题无类型前缀」）。
-                "全链路用例")
+                "全链路用例",
+                # 用例号↔PRD 需求点（REQ-x）映射（2026-12-14 阶段1）：10 列格式不动，
+                # 台账/规则真覆盖核验按本页自动 join，不再靠标题关键词猜。
+                "需求追溯映射")
 
 PENDING_COLS = ("编号", "待确认问题", "关联用例")
 SELFCHECK_COLS = ("条目", "内容")
@@ -332,4 +335,20 @@ def write_extra_sheets(wb, groups: dict[str, list[dict]], cases: list[dict],
               file=_sys.stderr)
     from core.agents.case_agent import sheets_v32_delivery as _dv
     _dv.patch_selfcheck(ws2, v32)
+    req_points = (meta or {}).get("req_points") or {}
+    rmap = []
+    for c in cases:
+        rid = str(c.get("req_id") or "").strip()
+        if rid:
+            rmap.append((str(c.get("用例编号") or c.get("用例标题") or ""),
+                         rid, str(req_points.get(rid) or "")))
+    if rmap:
+        ws = wb.create_sheet(EXTRA_SHEETS[-1])
+        ws.cell(1, 1, "用例编号")
+        ws.cell(1, 2, "需求点ID")
+        ws.cell(1, 3, "需求点原文")
+        for r, row in enumerate(rmap, 2):
+            for i, v in enumerate(row, 1):
+                ws.cell(r, i, v)
+        _style(ws, ("用例编号", "需求点ID", "需求点原文"))
     return {"pending": n}
