@@ -108,6 +108,16 @@ def test_ledger_is_wellformed():
     assert cfg.get("_meta"), "账本要有 _meta 说明口径，否则下一个人不知道能不能改"
 
 
+def test_directory_cap_is_retired():
+    """目录合计闸已废弃（2026-12-14）：合计上限会被别的文件摊平，等于开门。
+
+    改按文件明细记账后，`dirs` 必须保持为空——再往里塞一个目录上限，
+    就等于重新允许「这个文件涨、那个文件降」互相抵消。
+    """
+    assert not (dict(_cfg().get("dirs") or {})), (
+        "config/vocab_budget.json 的 dirs 已废弃，请按文件明细记 files")
+
+
 def test_no_file_exceeds_its_vocab_budget():
     """共享层不许出现账本之外的词表；账本内的文件不许涨。"""
     allowed = _all = None

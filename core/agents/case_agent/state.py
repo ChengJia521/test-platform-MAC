@@ -24,3 +24,6 @@ class CaseState(TypedDict):
     timings: Annotated[list[dict], operator.add]   # 每轮模型调用耗时（排查网关超时）
     end_reason: str              # normal | max_iterations | error | fallback
     written_ok: bool             # 本块已落库且自查通过（True 时不再追问模型收尾）
+    coerce_written: bool         # 轮次用尽仍未落库：已叫停检索，兜底轮只许写
+    recursion_extra: int         # 兜底轮要额外放宽的图递归上限（0 = 不放宽）
+    force_used: bool             # 兜底轮已注入过"停止检索、只许写"（只放一次）

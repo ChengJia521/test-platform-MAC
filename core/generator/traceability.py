@@ -9,40 +9,20 @@
 缺口：有需求点无用例 → 【需求点未覆盖】；用例 req_id 不在清单 → 【用例未溯源】。
 平台边界（canvas 渲染、前端呈现类等 UI 不可断言项）单独标 boundary：
 不计入 covered、不算缺口，覆盖率分母排除（「结构断言+人工复核」口径）。
+
+2026-12-09 拆出三块（单文件 400 行红线）：边界词/相似度/表格行字段名判据 →
+`trace_match` / `trace_row`，字段表整页判定 → `trace_page`；本文件保留
+需求点抽取与覆盖计算，老名字都转发导入。
 """
 
 from __future__ import annotations
 
-import json
-import os
 import re
 from collections import Counter
 
 # 需求点上限：40 会让长文档只抽到前半段（本次改动常在后面），账本不全覆盖分就假。
 # 120 仍不够：封面/修订记录/术语表先吃掉几十条，正文需求点被挤出账本。
 MAX_POINTS = 600
-
-# 平台边界特征词：只放**通用技术口径**——「什么样的东西 DOM 断言不到」，
-# 与具体业务对象无关。哪个业务对象属于这一类是项目事实，写
-# `data/projects/<项目>/config/trace_boundary.json`，代码里一个业务词都不留
-# （否则换个项目就串味：别人项目里叫同样名字的东西可能是可断言的）。
-_BOUNDARY_KWS = (
-    "canvas", "overlay", "覆盖层", "动画", "悬浮", "拖拽",
-    "视频流", "自动刷新", "实时刷新", "动态刷新", "定时刷新", "定时更新",
-    "轮询更新",
-)
-# 多单元格行（表格行按「 / 」拼接）里，功能点标签是短单元格；
-# 边界判定只看短单元格命中——特征词出现在长描述单元格里
-# （混合行：呈现类描述+标题区字段捆绑）不算整行边界。
-_BOUNDARY_SHORT_CELL = 12
-
-
-def _row_is_boundary(text: str, kws: list[str]) -> bool:
-    cells = [c for c in str(text or "").split(" / ") if c.strip()]
-    if len(cells) <= 1:
-        return is_boundary(text, kws)
-    return any(is_boundary(c, kws) for c in cells
-               if len(c.strip()) <= _BOUNDARY_SHORT_CELL)
 
 _BDD_RE = re.compile(r"^(Given|When|Then|And|But)\b\s*[：:]?\s*(.+)$",
                      re.IGNORECASE)
@@ -57,6 +37,8 @@ _STRUCT_CELLS = {"√", "✓", "✔", "×", "✗", "—", "-", "－", "*", "是"
 # 表头列名里常见的词根：整行 ≥2 段命中就当结构行（不按项目词表判）。
 _HEADER_HINTS = ("场景", "触发", "预期", "步骤", "说明", "备注", "描述",
                  "字段", "必填", "取值", "操作")
+# 模板里偶有叠括号的【【…】】：允许内层出现「【」，避免整行说明被漏过。
+_STRUCT_RE = re.compile(r"^【[^\n]{1,200}】$")
 _TABLE_SEP = re.compile(r"^\s*\|?[\s:|\-]+\|?\s*$")
 _HEADING_RE = re.compile(r"^#{1,6}\s")
 # 纯图表引用（「【表1】」「【图4】」）与图注（「图2 改版-…」）不是需求点。
@@ -78,6 +60,28 @@ _CAPTION_RE = re.compile(r"^(?:图|表)\s*\d+|上图为|下图为|如下图所�
 # 是章节骨架，不是可测需求；它们的内容由该章的功能用例整体覆盖。
 _META_FIELD_RE = re.compile(r"^(?:所属功能|前置条件|触发方式|入口|操作者|涉及角色)"
                             r"\s*[（(]?[^：:]{0,12}[）)]?\s*[：:]")
+# 「补充要求：正向/异常/边界三类都要覆盖」这类是**对测试方法的要求**，不是被测
+# 功能点：它要求的是「三类都要写」，没有任何页面行为可映射，留在分母里就永远是
+# 「未覆盖」——实测按整章生成时，可交付判定因它一条被判成「有条件交付」。
+_METHOD_REQ_RE = re.compile(r"^(?:补充要求|测试要求|覆盖要求|编写要求)\s*[：:]")
+# 三类都点到的要求（句里 ≥2 种用例类型 + 「覆盖/包含/考虑」），见 _is_method_req
+_METHOD_KINDS = ("正向", "正常", "异常", "边界", "逆向")
+# 字段表行的类型列：某格以这些词开头，这一行就是「字段 / 类型 / 必填 / …」
+
+
+def _is_method_req(line: str) -> bool:
+    """是不是「对测试方法的要求」（不是被测功能点）。
+
+    两种形态：显式标签开头（「补充要求：…」）；或一句里点了 ≥2 种用例类型
+    （正向/异常/边界…）且出现「覆盖/包含/考虑」——它要求的是写哪几类用例，
+    没有任何页面行为可映射，留在分母里永远是「未覆盖」。
+    """
+    text = str(line or "")
+    if _METHOD_REQ_RE.match(text):
+        return True
+    kinds = sum(1 for k in _METHOD_KINDS if k in text)
+    return kinds >= 2 and any(w in text for w in ("覆盖", "包含", "考虑")) \
+        and len(text) <= 60
 
 
 def _is_header_row(cells: list[str]) -> bool:
@@ -95,8 +99,12 @@ def _cell_text(line: str) -> str:
     return " / ".join(c for c in cells if c and not _TABLE_SEP.match(c))
 
 
-def extract_points(text: str, prefix: str = "REQ") -> list[dict]:
-    """把 PRD 文本切成需求点；同一文本只保留一次，最多 MAX_POINTS 条。"""
+def extract_points(text: str, prefix: str = "REQ", tag_chapters: bool = False) -> list[dict]:
+    """把 PRD 文本切成需求点；同一文本只保留一次，最多 MAX_POINTS 条。
+
+    tag_chapters=True：记录每条需求点所属的【k 标题】子节标题，并标 `page_ok`
+    （页面级用例能不能验证它）。缺省 False 保持老调用点返回结构不变。
+    """
     points: list[dict] = []
     seen: set[str] = set()
     seq = 0
@@ -104,12 +112,17 @@ def extract_points(text: str, prefix: str = "REQ") -> list[dict]:
 
     from core.generator.doc_meta import is_meta
 
+    cur_ch = [""]
+
     def add(pid: str, body: str) -> None:
         body = " ".join(str(body or "").split())[:160]
         if len(body) < 2 or body in seen or is_meta(body):
             return
         seen.add(body)
-        points.append({"id": pid, "text": body})
+        p = {"id": pid, "text": body}
+        if tag_chapters:
+            p["chapter"] = cur_ch[0]
+        points.append(p)
 
     # 元信息判据统一放 doc_meta（结构判据，不认业务词），这里只做表格状态机。
     from core.generator.doc_meta import is_meta_header, is_meta_row
@@ -120,6 +133,10 @@ def extract_points(text: str, prefix: str = "REQ") -> list[dict]:
         line = raw.strip()
         if line and not line.startswith("|"):
             meta_table, meta_rows = False, 0
+        if line.startswith("【"):
+            m_ch = re.match(r"^【(\d+(?:\.\d+)*)\s*([^】]*)】", line)
+            if m_ch and tag_chapters:
+                cur_ch[0] = m_ch.group(2).strip()
         if not line or _HEADING_RE.match(line) or _REF_RE.match(line):
             continue
         if line.startswith("|") and not _TABLE_SEP.match(line):
@@ -137,7 +154,7 @@ def extract_points(text: str, prefix: str = "REQ") -> list[dict]:
         # 双文档头部的「**这一块只用来理解改动背景…**」会被当成一条需求，
         # 于是「覆盖了 78%」里有一部分在覆盖一句说明书（2026-11-04 实测）。
         if (_META_FIELD_RE.match(line) or _META_RE.match(line)
-                or _BOLD_ONLY_RE.match(line)
+                or _BOLD_ONLY_RE.match(line) or _is_method_req(line)
                 or _CAPTION_RE.match(line) or is_meta(line)):
             continue
         # 整行就是【…】的：PRD 里嵌在正文中的章节标题/标签（如【4.1.1 ·（1）
@@ -180,52 +197,18 @@ def extract_points(text: str, prefix: str = "REQ") -> list[dict]:
         add(f"{prefix}-{seq}", body)
         if len(points) >= MAX_POINTS:
             break
+    if tag_chapters:
+        from core.generator import page_unverifiable
+        page_unverifiable.mark(points)
     return points
 
 
-def _grams(text: str) -> set[str]:
-    """中文按 2-gram、英文/数字按词，用于需求点与用例的相似度。"""
-    s = re.sub(r"\s+", "", str(text or ""))
-    out = {s[i:i + 2] for i in range(len(s) - 1)} if len(s) > 1 else {s}
-    out.update(re.findall(r"[A-Za-z0-9_]+", str(text or "").lower()))
-    return {g for g in out if g}
-
-
-def load_boundary_kws(project: str = "") -> list[str]:
-    """内置通用词 + 平台级 config + 项目级 config 增量合并（不整表替换）。
-
-    配置查找统一走 `project_config.path()`：写成裸相对路径会跟着进程 cwd
-    漂移（从 scripts/ 里跑和从仓库根跑读到的是两个文件），这类 bug 只在对
-    的环境下才不出现，最难查。
-    """
-    from core import project_config
-
-    kws = list(_BOUNDARY_KWS)
-    seen = {k.lower() for k in kws}
-    for proj in dict.fromkeys(("", str(project or ""))):    # 平台级 → 项目级
-        extra = project_config.load(proj, "trace_boundary.json") or {}
-        for kw in (extra or {}).get("keywords") or []:
-            kw = str(kw).strip()
-            if kw and kw.lower() not in seen:
-                kws.append(kw)
-                seen.add(kw.lower())
-    return kws
-
-
-def is_boundary(text: str, kws: list[str] | None = None,
-                project: str = "") -> bool:
-    """需求点是否为「平台边界/不可断言」项（如前端渲染呈现类）。"""
-    if kws is None:
-        kws = load_boundary_kws(project)
-    norm = re.sub(r"\s+", "", str(text or "")).lower()
-    return any(kw.lower() in norm for kw in kws)
-
-
-def _score(case_text: str, point_text: str) -> float:
-    a, b = _grams(case_text), _grams(point_text)
-    if not a or not b:
-        return 0.0
-    return len(a & b) / ((len(a) * len(b)) ** 0.5)
+# 边界词/相似度/表格行字段名/字段表整页判定已拆到 trace_match / trace_row /
+# trace_page：这里转发导入，老调用点（`traceability.is_boundary` 等）与测试照旧可用。
+from core.generator.trace_page import field_point_ids, page_written  # noqa: E402,F401
+from core.generator.trace_match import (  # noqa: E402,F401
+    _grams, _row_is_boundary, _score, is_boundary, load_boundary_kws)
+from core.generator.trace_row import _field_base, _row_key, field_hit  # noqa: E402,F401
 
 
 def ensure_req_ids(cases: list[dict], points: list[dict],
@@ -257,9 +240,6 @@ def ensure_req_ids(cases: list[dict], points: list[dict],
     return stats
 
 
-_STRUCT_RE = re.compile(r"^【[^【】]{1,40}】$")
-
-
 def _is_struct_row(text: str) -> bool:
     """表头/权限矩阵的行骨架：不是一条可测需求（只看形状，不认业务词）。"""
     body = str(text or "")
@@ -272,6 +252,7 @@ def _is_struct_row(text: str) -> bool:
         return True                      # 权限矩阵 / 复选框矩阵
     hits = sum(1 for x in segs if any(w in x for w in _HEADER_HINTS))
     return hits >= 2                     # 纯列名表头（「场景 / 触发条件 / …」）
+
 
 
 def _field_base(name: str) -> str:
@@ -303,6 +284,7 @@ def _row_key(text: str) -> str:
     return first
 
 
+
 def check(points: list[dict], cases: list[dict], soft: float = 0.10,
           boundary_kws: list[str] | None = None, project: str = "",
           weak: float | None = None) -> dict:
@@ -326,8 +308,14 @@ def check(points: list[dict], cases: list[dict], soft: float = 0.10,
              for c in cases]
     boundary: list[dict] = []
     scoreable: list[dict] = []
+    # 页面级用例验证不了的（后端实现/埋点类）：单列一档，不计入覆盖分子分母，
+    # 也不算缺口、不进补录清单——否则平台会照着它们去补「触发请求」这种用例。
+    no_page: list[dict] = []
     kws = boundary_kws if boundary_kws is not None else load_boundary_kws(project)
     for p in points:
+        if p.get("page_ok") is False:
+            no_page.append({"id": p["id"], "text": p["text"]})
+            continue
         if _row_is_boundary(p["text"], kws):
             best = max((_score(t, p["text"]) for t in texts), default=0.0)
             boundary.append({"id": p["id"], "text": p["text"],
@@ -338,6 +326,12 @@ def check(points: list[dict], cases: list[dict], soft: float = 0.10,
     uncovered: list[dict] = []
     soft_covered: list[dict] = []
     weak_covered: list[dict] = []
+    # 字段表型的页面：需求点按行抽出来（每行一条），用例一条就覆盖多个字段行。
+    # 这类页面按「**整页被写过**」判：有定义型用例、且有异常型用例，该页的字段行
+    # 即算覆盖——否则按行逐条相似度，一个 24 行字段表永远凑不齐（2026-12-09 实测：
+    # 一页 18 条用例写全了字段，账本仍报该页字段点未覆盖，可交付判定据此降档）。
+    page_fields = field_point_ids(points)
+    page_ok = page_written(cases) if page_fields else False
     # 弱匹配带（2026-12-01 用户口径「真缺口才报」）：2-gram 对表格行/长段落天然
     # 低估，实测 147 条「未覆盖」里 134 条最佳相似度落在 0.08~0.15——语义沾边但
     # 够不到 soft。这些既不报真缺口（冤枉生成）也不计入覆盖（虚增覆盖率），单列
@@ -346,22 +340,15 @@ def check(points: list[dict], cases: list[dict], soft: float = 0.10,
     for p in scoreable:
         if counts.get(p["id"]):
             continue
-        key = _row_key(p["text"])
-        if key:
-            base = _field_base(key)
-            if any(base in t for t in texts) or any(key in t for t in texts):
-                # 字段级覆盖：表格行按首格字段名判定（说明见 _row_key）。
-                soft_covered.append({"id": p["id"], "text": p["text"],
-                                     "evidence": 1.0, "by": "字段名"})
-                continue
-            # 首格可能只是个标签（「异常-16」「BR-3」），真需求在别的单元格里：
-            # 任一大单元格在用例正文出现过就算覆盖（≥4 字，短词全是噪声）。
-            cells = [c.strip() for c in str(p["text"]).split(" / ") if len(c.strip()) >= 4]
-            hit = next((c for c in cells[1:] if any(c in t for t in texts)), "")
-            if hit:
-                soft_covered.append({"id": p["id"], "text": p["text"],
-                                     "evidence": 1.0, "by": f"单元格「{hit[:12]}」"})
-                continue
+        if page_ok and p["id"] in page_fields:
+            soft_covered.append({"id": p["id"], "text": p["text"],
+                                 "evidence": 1.0, "by": "字段表整页已写"})
+            continue
+        hit = field_hit(p["text"], texts)
+        if hit:
+            soft_covered.append({"id": p["id"], "text": p["text"],
+                                 "evidence": 1.0, "by": hit})
+            continue
         best = max((_score(t, p["text"]) for t in texts), default=0.0)
         # soft=0 时不能「best>=0 恒真」——那会把每个点都判成覆盖（实测 soft=0
         # 给出 100% 覆盖，纯属判据写错）。要严格就传 soft=None 只认 req_id。
@@ -373,22 +360,35 @@ def check(points: list[dict], cases: list[dict], soft: float = 0.10,
                                  "evidence": round(best, 3), "by": "弱语义"})
         else:
             uncovered.append({"id": p["id"], "text": p["text"]})
+    _cov_ids = {str(p["id"]) for p in covered} | {str(p["id"]) for p in soft_covered}
     total = len(points)
-    denom = len(scoreable)                      # 分母排除平台边界项
+    denom = len(scoreable)                      # 分母排除平台边界项与不可页面验证项
     valid = {p["id"] for p in points}
     orphan = [str(c.get("用例标题", ""))[:40] for c in cases
               if str(c.get("req_id", "") or "").strip() not in valid]
     return {
         "total_points": total,
-        "boundary_count": len(boundary),
+        "boundary_count": len(boundary) + len(no_page),
+        "no_page_points": no_page,
         "boundary": boundary,
         "covered_points": len(covered) + len(soft_covered),
         "coverage": round((len(covered) + len(soft_covered)) / denom, 3)
                     if denom else 1.0,
-        "point_case_counts": {p["id"]: counts.get(p["id"], 0) for p in points},
+        # point_case_counts 是「覆盖判定的逐点投影」，台账靠它出状态行。
+        # 以前只回显显式 req_id 指派，soft（相似度/字段表整页）覆盖的点一律算 0，
+        # 于是自检页一边写「50/75 有用例」，规则台账一边写「uncovered 90」——
+        # 同页两个矛盾结论（2026-12-14 评审指出）。这里把 covered+soft 记为 >0。
+        "point_case_counts": {
+            p["id"]: (int(counts.get(p["id"], 0)
+                          or (1 if p["id"] in _cov_ids else 0)))
+            for p in points},
         "uncovered": uncovered,
         "soft_covered": soft_covered,
         "weak_covered": weak_covered,
         "weak_threshold": weak_th,
         "orphan_cases": orphan,
     }
+
+
+# 规则级台账已拆到 rule_ledger（本文件 400 行红线）：老名字继续可用。
+from core.generator.rule_ledger import ledger, rows_for, uncovered_names  # noqa: E402,F401

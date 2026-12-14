@@ -112,6 +112,17 @@ def split_for_generation(text: str, char_limit: int = _CHAR_LIMIT) -> list[str]:
 _UNIT_CHAR_LIMIT = 4500
 
 
+def _unit_limit(char_limit: int | None) -> int:
+    """显式传了就用传入值（测试要固定规模），否则读配置，配置坏了退回常量。"""
+    if char_limit:
+        return int(char_limit)
+    try:
+        from core import model_config
+        return model_config.unit_char_limit()
+    except Exception:  # noqa: BLE001  切块不该因为配置读取失败而中断
+        return _UNIT_CHAR_LIMIT
+
+
 def _pack(blocks: list[str], char_limit: int) -> list[str]:
     """把小块贪心拼到不超过 char_limit（拼得越满，块数越少，模型越难按块乘条数）。"""
     out, cur = [], ""
@@ -129,7 +140,7 @@ def _pack(blocks: list[str], char_limit: int) -> list[str]:
 _HINT_IN_TITLE = re.compile(r"（本节属于功能「[^」]*」[^）]*）")
 
 
-def split_units(text: str, char_limit: int = _UNIT_CHAR_LIMIT,
+def split_units(text: str, char_limit: int | None = None,
                 units_wanted: list[str] | None = None,
                 unit_titles: dict[str, str] | None = None) -> list[dict]:
     """按**功能单元**切块（不是按最深小标题）。
@@ -138,9 +149,13 @@ def split_units(text: str, char_limit: int = _UNIT_CHAR_LIMIT,
     权限…）时，父级标题就是一个完整功能。没有分层结构（整篇平铺、或只有一层
     标题）时自动退回「整篇 = 一个单元」，不做猜测。
 
+    char_limit 不传就读 `config/models.json` 的 `unit_char_limit`（默认 4500）：
+    开流式后可以调到 1~2 万，一次喂整个功能；没开流式别超 5000，否则撞网关窗口。
+
     返回 [{"unit": 单元名, "text": 正文, "part": 第几块(从1起), "parts": 共几块}]，
     顺序保持原文。单块不超过 char_limit；一个单元超过时按子小节贪心拼块。
     """
+    char_limit = _unit_limit(char_limit)
     lines = [ln for ln in (text or "").splitlines() if ln.strip()]
     if not lines:
         return []

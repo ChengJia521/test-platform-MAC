@@ -66,6 +66,13 @@ _S2_SLOT = re.compile(r"(?:提示|显示|出现|展示)[，,]\s*(?![「『\"“�
 # 「列表展示」的名词尾巴，不是"动词后无宾语"。re.M 让 $ 只认行尾（_lines 已按行切，
 # 这里防的是正文里出现软换行）。
 _S2_DANGLE = re.compile(r"(?:提示|显示|出现|展示)[，,：:]?[ \t]*$", re.M)
+
+# 「由【待确认】变为【待确认】」这类占位对：两端都是占位，等号两边同形，既没写
+# 起始值也没写终值，是空话而不是断言（2026-12-14 阶段2 缺陷①）。占位词只放通用
+# 标记，不放任何业务词。
+_S2_PH_PAIR = re.compile(
+    r"【(?:待确认|待定|待补充|待补|TBD|未知)】[^。；\n]{0,8}?"
+    r"(?:变为|改为|转为|更新为|变成|切换为)[^。；\n]{0,8}?【(?:待确认|待定|待补充|待补|TBD|未知)】")
 # 句末动词前面只允许一个裸主语；"恢复列表"这类动宾短语一律不算（见 _dangle_ok）。
 _SUBJ_END = re.compile(r"(?:页面|系统|界面|弹窗|按钮|列表|图表|区域|输入框)$")
 # 句末动词的从句必须只有裸主语：直接复用 `_SUBJ_END` 的词表，不另立一份。
@@ -133,6 +140,8 @@ def _slot_ok(body: str, start: int) -> bool:
 def _s2(case: dict) -> dict | None:
     for line in _lines(case.get("预期结果") or ""):
         body = _STEP_NO.sub("", line)
+        if _S2_PH_PAIR.search(body):
+            return _hit(case, "S2", body)
         for m in _S2_SLOT.finditer(body):
             if _slot_ok(body, m.start()):
                 return _hit(case, "S2", body)

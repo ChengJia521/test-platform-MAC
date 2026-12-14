@@ -98,8 +98,9 @@ def _requirement(project: str) -> str:
 
     ch = kb_store.load_kb("prd_baseline_chapters", project) or {}
     keys = [k for k in ch if not (ch.get(k) or {}).get("title_only")]
-    return chapter_scope.compose(keys, ch, extra="", change_text="",
-                                 background=chapter_scope.load_default_background(project),
+    return chapter_scope.compose(keys, ch, extra="", change_text="", brief=True,
+                                 background=chapter_scope.load_default_background(project)
+        + chapter_scope.sibling_sections(keys, ch),
                                  with_deps=True)
 
 

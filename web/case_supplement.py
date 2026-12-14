@@ -204,6 +204,25 @@ def supplement_matrix(jid: str, requirement: str, out: dict, kind: str,
         if qc_stat["anomaly_added"] or qc_stat["boundary_added"] or qc_stat["cleanup_fixed"]:
             _append_steps(jid, [f"[质量闭环] 补清理 {qc_stat['cleanup_fixed']}、"
                                 f"异常 {qc_stat['anomaly_added']}、边界 {qc_stat['boundary_added']}"])
+        # 输入格式闸（2026-12-09）：位数没依据的边界用例不进交付表——"该字段定长
+        # N 位"或"长度由规则决定"的字段，模型按默认最多 20 字切出来的边界执行人
+        # 照着做只会得到"需求没规定"，评审也判不了对错。删掉的理由进追问台账，
+        # 让产品把规则补上（补上后按 rule_matrix 的位数边界重出）。
+        from core.generator import boundary_format
+        merged, bf_removed = boundary_format.drop_unsupported(merged)
+        if bf_removed:
+            _append_steps(jid, [f"[输入格式闸] {len(bf_removed)} 条边界用例的位数无依据"
+                                f"（字段有定长规则或长度由规则决定），未写入交付表："
+                                + "、".join(f"{r['title'][:16]}（{r['why']}）"
+                                           for r in bf_removed[:4])])
+            try:
+                from web import question_store
+                question_store.register(str((meta or {}).get("project") or ""), [
+                    {"question": f"{r['why']}。请补充该字段的格式规则（位数/字符集/校验规则），"
+                                 f"补上后按规则重出边界用例。", "ref": r["title"]}
+                    for r in bf_removed], src="输入格式闸")
+            except Exception:  # noqa: BLE001  台账失败不影响交付
+                pass
         out["cases"], out["count"] = merged, len(merged)
         merged_meta = dict(meta or {})
         merged_meta["pending_items"] = items

@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""同章节 A/B：一次跑三组模型配置，把耗时/token/空心预期/规则覆盖记成一张表。
+
+为什么不是「跑三次手工对比」：手工跑三次，中间变量（章节、切块、时间）每次都变，
+结论没法用。这里固定章节，三组只差 `config/models.json`——用 MODELS_CONFIG 环境
+变量把改过的配置喂给子进程，真实的 config/models.json 一个字都不动。
+
+    .venv/bin/python scripts/ab_gen_upgrade.py --project _eval_gen_upgrade \
+        --chapters 4.2.1,...,4.2.10 --out data/eval/gen_upgrade/ab
+
+产出：<out>/<组名>.log、<out>/<组名>.json、<out>/report.md（含结论行）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from core.generator.chain_cases import _EMPTY_EXPECT  # noqa: E402  口径与闸门保持一致
+
+TITLE_COL = "用例标题"
+
+
+def _groups(cfg: dict) -> dict:
+    """三组只差模型链/流式/思考开关，其它（温度、max_tokens）保持项目现值。"""
+    g = {}
+    a = json.loads(json.dumps(cfg, ensure_ascii=False))
+    a["streaming"] = True
+    g["A_now_stream"] = a
+
+    b = json.loads(json.dumps(cfg, ensure_ascii=False))
+    b["streaming"] = True
+    b["chain"] = ["deepseek:deepseek-chat", "glm:glm-4.5-air"]
+    b["agent_model"] = "deepseek:deepseek-chat"
+    g["B_official_stream"] = b
+
+    # 开思考：不发「关思考」参数，厂商就按默认（DeepSeek 官方默认开思考）。
+    # 不用新增 enable 模板：不填 = 不干预，这本身就是最准的「开」。
+    c = json.loads(json.dumps(cfg, ensure_ascii=False))
+    c["streaming"] = True
+    c["chain"] = ["deepseek:deepseek-chat", "glm:glm-4.5-air"]
+    c["agent_model"] = "deepseek:deepseek-chat"
+    c["providers"]["deepseek"]["thinking"] = False
+    g["C_thinking_on"] = c
+    return g
+
+
+def _cells(path: str) -> list[dict]:
+    """读最近一次产出的 xlsx：按列名定位，不认列序号（10 列格式以后会变）。"""
+    import openpyxl
+
+    wb = openpyxl.load_workbook(path, read_only=True)
+    out: list[dict] = []
+    for name in wb.sheetnames:
+        rows = list(wb[name].iter_rows(values_only=True))
+        head_at = next((i for i, r in enumerate(rows)
+                        if any(str(c or "").strip() == TITLE_COL for c in r)), None)
+        if head_at is None:
+            continue
+        head = [str(c or "").strip() for c in rows[head_at]]
+        for r in rows[head_at + 1:]:
+            rec = {h: str(v) for h, v in zip(head, r) if h and v is not None}
+            if rec:
+                out.append(rec)
+    return out
+
+
+def _usage(t0: float, t1: float) -> dict:
+    """耗时/token 只看本次窗口内的用量记录（usage.jsonl 是全局共享的）。"""
+    log = os.path.join(ROOT, "data", "kb", "platform_usage.jsonl")
+    calls, tok, comp, slow = 0, 0, 0, 0
+    if os.path.exists(log):
+        with open(log, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                ts = r.get("ts") or ""
+                if not (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t0)) <= ts
+                        <= time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t1))):
+                    continue
+                calls += 1
+                tok += int(r.get("total_tokens") or 0)
+                comp += int(r.get("completion_tokens") or 0)
+                slow += 1 if float(r.get("elapsed") or 0) >= 150 else 0
+    return {"calls": calls, "total_tokens": tok, "completion_tokens": comp,
+            "calls_over_150s": slow}
+
+
+def _rule_coverage(cases: list[dict], rule_text: str) -> dict:
+    """规则覆盖：把规则正文逐行取其「要点前缀」当原子规则，看有没有被用例提到。
+    粗糙但诚实——只用来比三组谁少漏，不当验收。"""
+    keys = []
+    for ln in (rule_text or "").splitlines():
+        ln = ln.strip().lstrip("-*| ").strip()
+        if len(ln) < 6:
+            continue
+        key = re.split(r"[：:，,。；;（(]", ln)[0].strip(" *|")
+        # 规则行常带编号（BR-1 / 3.2.1），用例正文不会照抄编号，去掉才对得上。
+        key = re.sub(r"^(?:[A-Z]{1,4}-\d+|\d+(?:\.\d+)*)\s*[、.)]?\s*", "", key)
+        if 2 <= len(key) <= 20 and not key[0].isdigit():
+            keys.append(key)
+    keys = sorted(set(keys))
+    body = " ".join(" ".join(r.values()) for r in cases)
+    # 用例不会照抄规则原文（「导入失败需逐行显示原因」写成「导入失败逐行提示」），
+    # 所以按 4 字窗口判「提到过这个规则要点」，全串包含太严会把真覆盖算成漏。
+    def _seen(k: str) -> bool:
+        k = re.sub(r"\s+", "", k)
+        return any(k[i:i + 4] in body for i in range(max(1, len(k) - 3)))
+    hit = [k for k in keys if _seen(k)]
+    return {"rules": len(keys), "hit": len(hit), "missing": [k for k in keys if k not in hit][:8]}
+
+
+def _run(name: str, cfg: dict, out: str, args) -> dict:
+    from core import model_config
+
+    path = os.path.join(out, f"models_{name}.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    env = dict(os.environ, MODELS_CONFIG=path)
+    log = os.path.join(out, f"{name}.log")
+    t0 = time.time()
+    with open(log, "w", encoding="utf-8") as f:
+        subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "gen_cases.py"),
+                        "--project", args.project, "--chapters", args.chapters,
+                        "--ver", f"ab_{name}"], cwd=ROOT, env=env,
+                       stdout=f, stderr=subprocess.STDOUT, check=False)
+    t1 = time.time()
+    made = [p for p in glob.glob(os.path.join(
+        ROOT, "data", "projects", args.project, "cases", "ui", "*.xlsx"))
+        if os.path.getmtime(p) >= t0 - 2]
+    cases = _cells(sorted(made)[-1]) if made else []
+    expect = " ".join(r.get("预期结果", "") for r in cases)
+    empty = len(_EMPTY_EXPECT.findall(expect))
+    rule_text = _chapter_text(args.project, args.rule_chapter) if args.rule_chapter else ""
+    res = {"group": name, "wall_seconds": round(t1 - t0, 1), "cases": len(cases),
+           "empty_expect_sentences": empty, "file": os.path.basename(made[-1]) if made else "",
+           **_usage(t0, t1), **_rule_coverage(cases, rule_text)}
+    with open(os.path.join(out, f"{name}.json"), "w", encoding="utf-8") as f:
+        json.dump(res, f, ensure_ascii=False, indent=2)
+    return res
+
+
+def _chapter_text(project: str, chapter: str) -> str:
+    """取一章正文（章节 json 结构：{章节号: {number,title,path,text}}）。"""
+    try:
+        from core import kb_store
+        node = (kb_store.load_kb("prd_baseline_chapters", project) or {}).get(chapter) or {}
+    except Exception:  # noqa: BLE001  取不到就不算覆盖，别把整次 A/B 带崩
+        return ""
+    return str(node.get("text") or "")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="同章节三组模型 A/B")
+    ap.add_argument("--project", required=True)
+    ap.add_argument("--chapters", required=True)
+    ap.add_argument("--rule-chapter", default="", help="规则覆盖取样章节（如 4.2.6）")
+    ap.add_argument("--out", default="data/eval/gen_upgrade/ab")
+    ap.add_argument("--only", default="", help="只跑某几组（逗号分隔组名）")
+    args = ap.parse_args()
+    out = os.path.join(ROOT, args.out) if not os.path.isabs(args.out) else args.out
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(ROOT, "config", "models.json"), encoding="utf-8") as f:
+        cfg = json.load(f)
+    rows = []
+    for name, gcfg in _groups(cfg).items():
+        if args.only and name not in args.only.split(","):
+            continue
+        print(f"[ab] {name} 开始…", flush=True)
+        rows.append(_run(name, gcfg, out, args))
+        print(f"[ab] {name} -> {rows[-1]['wall_seconds']}s "
+              f"{rows[-1]['cases']} 条 空心{rows[-1]['empty_expect_sentences']}", flush=True)
+    lines = ["| 组 | 墙钟(s) | 调用数 | 输出token | 用例 | 空心预期 | 规则命中 | >150s |",
+             "|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        lines.append(f"| {r['group']} | {r['wall_seconds']} | {r['calls']} | "
+                     f"{r['completion_tokens']} | {r['cases']} | "
+                     f"{r['empty_expect_sentences']} | {r['hit']}/{r['rules']} | "
+                     f"{r['calls_over_150s']} |")
+    text = "\n".join(lines) + "\n"
+    with open(os.path.join(out, "report.md"), "w", encoding="utf-8") as f:
+        f.write(text)
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

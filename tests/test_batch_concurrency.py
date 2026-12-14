@@ -271,6 +271,19 @@ def test_batch_hint_carries_unit_quota():
     assert "write_cases" in hint and "10~13" not in hint
 
 
+def test_batch_hint_carries_page_only_rules():
+    """块指令要写到「预期怎么算可判 + 步骤只做页面动作」这个颗粒度。
+
+    2026-12-09 实测：只说「页面上看得见的结果」，模型仍产出 299 条「页面提示，」和
+    6 条抓包/重放步骤；判据必须点名「提示了哪类反馈」「3~6 步」「（接主流程）」。
+    """
+    hint = cj._batch_hint(9, "示例功能", 2, 3)
+    assert "提示了哪类反馈" in hint and "PASS/FAIL" in hint
+    assert "页面无报错提示" in hint
+    assert "抓包" in hint and "重放" in hint and "查看返回数据" in hint
+    assert "3~6 步" in hint and "（接主流程）" in hint
+
+
 def _units(n: int) -> list[dict]:
     """_run_batches 现在的入参是 split_units 的块（dict），不再是裸字符串。"""
     return [{"unit": f"功能{i}", "text": t, "part": 1, "parts": 1}

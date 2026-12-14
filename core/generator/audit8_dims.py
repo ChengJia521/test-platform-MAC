@@ -206,7 +206,7 @@ def _e(cases, requirement: str):
     if score == 2 and str(requirement or "").strip():
         from core.generator import traceability
 
-        pts = traceability.extract_points(requirement)
+        pts = traceability.extract_points(requirement, tag_chapters=True)
         if pts:
             cov = traceability.check(pts, cases, soft=0.15).get("coverage", 1.0)
             if cov < 0.5:

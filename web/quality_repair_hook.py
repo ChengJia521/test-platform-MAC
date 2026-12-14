@@ -70,7 +70,16 @@ def maybe(jid: str, out: dict, requirement: str, project: str = "") -> None:
         if not res.get("changed"):
             _append_steps(jid, [f"[预期返修] 跳过：{res.get('note') or '无需返修'}"])
             return
-        _write_xlsx(path, path, res["cases"])  # 就地回填预期列
+        _write_xlsx(path, path, res["cases"])  # 就地回填预期列（只碰预期列）
+        # 内存里的前置/备注可能是返修前的副本（其间语义修正已改过盘上文本），
+        # 以盘上为准回读，免得返回给前端的是旧前置。
+        try:
+            from core.agents.case_agent.spec_io import read_workbook
+            disk = read_workbook(path)
+            if disk:
+                out["cases"] = disk
+        except Exception:  # noqa: BLE001  回读失败就用返修结果
+            out["cases"] = res["cases"]
         # 自检表是快照，预期改了就得重拍，否则 V3/V9/成立性/交付结论全是旧的。
         try:
             from scripts.refresh_selfcheck import refresh as _refresh
@@ -80,7 +89,7 @@ def maybe(jid: str, out: dict, requirement: str, project: str = "") -> None:
                                f"{res['after'].get('V3',0)}、V9 {res['before'].get('V9',0)}→"
                                f"{res['after'].get('V9',0)}）；本表其余数字为返修前快照，"
                                f"重算失败：{type(e).__name__}")
-        out["cases"] = res["cases"]  # 同步内存，前端展示与交付文件一致
+        out["cases"] = out.get("cases") or res["cases"]  # 回读成功用盘上文本
         bf, af = res["before"], res["after"]
         # 【待确认】标记 = 需外部补信息，不是真修复；同步进追问台账供产品答复，避免石沉大海。
         pending = res.get("pending") or []
@@ -95,29 +104,37 @@ def maybe(jid: str, out: dict, requirement: str, project: str = "") -> None:
                 n_registered = len(pending)
             except Exception as e:  # noqa: BLE001  登记失败不影响交付
                 _append_steps(jid, [f"[预期返修] 待确认登记台账失败：{type(e).__name__}: {e}"])
-        _append_steps(jid, [f"[预期返修] {res['changed']} 条｜"
-                            f"V3 {bf.get('V3',0)}→{af.get('V3',0)} "
-                            f"V9 {bf.get('V9',0)}→{af.get('V9',0)}"
-                            f"｜带【待确认】{len(pending)}行（需外部补信息，已登记台账 {n_registered}）"])
-        _postprocess(jid, path, project, requirement)
+        repair_msg = (f"{res['changed']} 条｜V3 {bf.get('V3',0)}→{af.get('V3',0)} "
+                      f"V9 {bf.get('V9',0)}→{af.get('V9',0)}"
+                      f"｜带【待确认】{len(pending)}行（需外部补信息，已登记台账 {n_registered}）")
+        _append_steps(jid, [f"[预期返修] {repair_msg}"])
+        _postprocess(jid, path, project, requirement, repair_msg)
     except Exception as e:  # noqa: BLE001  增益产物不该拖垮主生成
         _append_steps(jid, [f"[预期返修] 跳过：{type(e).__name__}: {e}"])
 
 
-def _postprocess(jid: str, path: str, project: str, requirement: str) -> None:
-    """落盘后处理（返修 → 覆盖补录 → 自检重拍），可重入。
+def _postprocess(jid: str, path: str, project: str, requirement: str,
+                 repair_msg: str = "") -> None:
+    """生成进程里的后处理阶段（补录/控件/文案/重拍/说明），可重入。
 
-    原先三步内联在生成进程里，实测全量落盘后进程被杀，返修与补录一起丢，只能整轮
+    原先整套内联在生成进程里，实测全量落盘后进程被杀，返修与补录一起丢，只能整轮
     重跑 30 分钟。现在交给 scripts.postprocess 按阶段记账，进程死了单跑脚本就能续：
     `python scripts/postprocess.py <xlsx> --project <项目>`。
+    **`repair` 阶段不在这里跑**：它整列重写预期，而后面 `case_quality_pipeline` 还会
+    修语义——生成进程里跑两次，第二次拿的是改前快照，会把第一次的修正冲掉
+    （2026-12-09 实测：语义修正报"已修 6 条"，交付稿里原样留着）。生成进程只跑下面的
+    阶段，`repair` 留给脚本/重跑时执行（那时修正已在盘上，整列写回不会丢东西）。
     开关：TESTPLATFORM_POSTPROCESS=0 关闭；失败只记日志，不拖垮主生成。
     """
     if str(os.environ.get("TESTPLATFORM_POSTPROCESS") or "").strip() == "0":
         return
     try:
-        from scripts.postprocess import run as _run
+        from scripts.postprocess import STAGES, _save_state, run as _run
 
-        for stage, msg in _run(path, project, requirement).items():
+        for stage, msg in _run(path, project, requirement,
+                               stages=tuple(s for s in STAGES if s != "repair")).items():
             _append_steps(jid, [f"[后处理·{stage}] {msg}"])
+        if repair_msg:  # repair 已做（就是上面那次），记账，续跑时不必重跑模型
+            _save_state(path, {"repair": f"ok {repair_msg}"})
     except Exception as e:  # noqa: BLE001
         _append_steps(jid, [f"[后处理] 跳过：{type(e).__name__}: {e}"])

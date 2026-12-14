@@ -105,3 +105,33 @@ def test_ambiguity_collected_once_when_appears_twice():
     c = _case("1、a（拦截反馈文案以实测为准）。\n2、b（拦截反馈文案以实测为准）。")
     out, _ = expect_clean.strip([c])
     assert out[0]["备注"].count("提示文案需求未写") == 1, out[0]["备注"]
+
+
+# ---- 空宾语/否定式兜底（2026-12-09）------------------------------------------
+# 下面 5 句逐字取自全量交付稿：动词后直接断句，执行人不知道该看什么提示。
+_REAL_BARE = [
+    "6、页面显示，列表新增 1 行且「车辆所属」显示「自有」",
+    "8、页面显示，列表新增 1 行",
+    "11、页面提示，列表新增 1 行，该行「车辆所属」显示「自有」、「绑定状态」显示「绑定成功」",
+    "6、页面提示，弹窗不关闭且列表不新增行",
+    "3、页面提示，该行「绑定状态」显示「已解绑」",
+]
+
+
+def test_real_bare_object_lines_are_detected_and_filled():
+    out, stat = expect_clean.fill_object([_case("\n".join(_REAL_BARE))])
+    assert stat["filled"] == 1 and stat["lines"] == len(_REAL_BARE)
+    body = out[0]["预期结果"]
+    assert "页面显示（提示了哪类反馈），列表新增 1 行且" in body
+    assert "页面提示（提示了哪类反馈），弹窗不关闭" in body
+    assert "页面提示（提示了哪类反馈），该行「绑定状态」显示「已解绑」" in body
+    assert expect_clean.dangling_lines(body) == []      # 补完不再命中
+    again, st2 = expect_clean.fill_object([out[0]])
+    assert st2["filled"] == 0                           # 幂等
+
+
+def test_negation_only_reports_real_line_but_spares_observable_ones():
+    bad = "4、点击【提交】后页面无报错提示。"
+    assert expect_clean.negation_only_lines(bad) == ["点击【提交】后页面无报错提示。"]
+    ok = "1、页面加载完成：查询条件区与结果区可见，无错误提示。"
+    assert expect_clean.negation_only_lines(ok) == []   # 有「可见」，否定只是附属句

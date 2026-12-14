@@ -40,6 +40,35 @@ _CTRL_TAIL = re.compile(
 # 降级后相邻的同种占位合并：「（文案以实测为准）（文案以实测为准）」是残句。
 _PH = ("（文案以实测为准）", "（页面名待确认）")
 
+# 归一化匹配用：空白与标点不参与比对。
+_PUNCT = re.compile(r"[\s，,。.；;、：:！!？?…·\-—_/\\（）()\[\]【】「」『』“”\"'|]+")
+
+
+def _norm(s: str) -> str:
+    return _PUNCT.sub("", str(s or "")).lower()
+
+
+def _grounded(q: str, requirement: str, extra: str = "") -> bool:
+    """引号内容在需求原文/页面证据里**有出处**吗。
+
+    归一化后再比，不要求逐字节相同。为什么：需求常写成「授权类型」为「临时」，
+    用例写成「临时」；需求写「导入失败需逐行显示原因」，用例写「导入失败逐行
+    显示原因」——多一层引号、少一个顿号就判成「查无出处」，等于把 PRD 已经写明
+    的行为降级进待澄清。这是误降级的主要来源（2026-12-14 阶段2 ②）。
+
+    太短的串（≤2 字）不走归一化：去掉标点后「已」「是」几乎能在任何正文里命中，
+    那不是在比对出处，是在给编造文本放行。
+    """
+    raw = str(q or "").strip()
+    if not raw:
+        return False
+    if raw in requirement or (extra and raw in extra):
+        return True
+    n = _norm(raw)
+    if len(n) <= 2:
+        return False
+    return n in _norm(requirement) or (bool(extra) and n in _norm(extra))
+
 
 def _is_io_value(q: str, case: dict) -> bool:
     """这个引号是「测试输入的数据」而不是「页面应当显示的字」吗。
@@ -61,6 +90,54 @@ def _is_io_value(q: str, case: dict) -> bool:
     if not re.search(r"[\u4e00-\u9fff]", s):
         return True                      # 纯 ASCII/数字/符号：不可能是页面中文文案
     return False
+
+
+def _attach_step_evidence(case: dict, siblings: list[str] | None = None) -> bool:
+    """把「提示（文案以实测为准）」对应编号的步骤原文写进备注，返回是否写入。
+
+    只写步骤原文，不生成任何新断言——备注是给人看的判据提示。触发条件（2026-12-09
+    第二版）：这一行**只剩**提示、丢了文案就无可判定物（同一条里没有别的「取值」
+    断言）；或者本条有文案被降级（`siblings`），把它的步骤原文一并附上。幂等。
+    """
+    exp_lines = [x for x in str(case.get("预期结果") or "").splitlines() if x.strip()]
+    step_lines = [x for x in str(case.get("测试步骤") or "").splitlines() if x.strip()]
+    if not step_lines:
+        return False
+    num = re.compile(r"^\s*(\d+)\s*[.、)）]")
+    steps = {}
+    for s in step_lines:
+        m = num.match(s)
+        if m:
+            steps[m.group(1)] = s.strip()
+    picks: list[str] = []
+    for e in exp_lines:
+        if "文案以实测为准" not in e:
+            continue
+        rest = e.replace("（文案以实测为准）", "").replace("（页面名待确认）", "")
+        m = num.match(e)
+        s = steps.get(m.group(1)) if m else None
+        # 丢了文案仍能判的句子（有「取值」）不挂；只剩"提示/显示"的才挂
+        if s and not re.search(r"「[^」]+」", rest) and s not in picks:
+            picks.append(s)
+        elif s and siblings and s not in picks:
+            picks.append(s)          # 本条有文案被降级：附上它的步骤原文
+    if not picks:
+        # 兜底按行序对齐：第 i 条预期 ↔ 第 i 个编号步骤。早先取「前两步」，而那些
+        # 往往只是「登录系统」「进入菜单」，写进备注等于没给判据（2026-12-14 缺陷②）。
+        numbered = [s for s in step_lines if num.match(s)]
+        for i, e in enumerate(exp_lines):
+            if "文案以实测为准" not in e and "页面名待确认" not in e:
+                continue
+            if i < len(numbered) and numbered[i] not in picks:
+                picks.append(numbered[i])
+    if not picks:
+        return False
+    note = str(case.get("备注") or "").strip()
+    add = "判据参考（对应步骤原文，核提示是否属该场景即可）：" + " / ".join(picks[:2])
+    if add in note:
+        return False
+    case["备注"] = (note + "；" + add) if note else add
+    return True
 
 
 def demote_unref(cases: list[dict], requirement: str,
@@ -95,18 +172,23 @@ def demote_unref(cases: list[dict], requirement: str,
     from core.ui import page_evidence as pe
 
     stats = {"demoted": 0, "loc": 0, "text": 0, "kept_io": 0, "kept_ctrl": 0,
-             "details": []}
+             "evidenced": 0, "evidence_details": [], "details": []}
     cols = ("预期结果",) + tuple(c for c in extra_cols if c != "预期结果")
     for case in cases or []:
         expect = str(case.get("预期结果") or "")
-        if "「" not in expect and not any("「" in str(case.get(c) or "") for c in cols):
+        if "「" not in expect and "文案以实测为准" not in expect \
+                and not any("「" in str(case.get(c) or "") for c in cols):
             continue
         changed = False
+        # 本条里被降级的提示文案：降级完再把 *同一句* 里是否需要挂步骤原文判一次
+        # （2026-12-09：只看整句"有没有出现降级"会把「提示「X」，列表该车绑定状态
+        # 保持「未绑定」」这类本来就可判定的句子也挂上备注，备注被噪音淹没）。
+        compromised: list[str] = []
 
         def _sub(m: re.Match, col: str = "预期结果") -> str:
             nonlocal changed
             q = m.group(1).strip()
-            if not q or q in requirement:
+            if not q or _grounded(q, requirement):
                 return m.group(0)
             try:
                 if pe.has(q, project):
@@ -122,11 +204,11 @@ def demote_unref(cases: list[dict], requirement: str,
                 stats["kept_ctrl"] += 1
                 return m.group(0)          # 「X」输入框：X 是控件名
             changed = True
+            compromised.append(q)
             if _LOC_NAME.search(q):
                 stats["loc"] += 1
                 return "（页面名待确认）"
             stats["text"] += 1
-            return "（文案以实测为准）"
 
         touched = []
         for col in cols:
@@ -140,6 +222,15 @@ def demote_unref(cases: list[dict], requirement: str,
             if new != raw:
                 case[col] = new
                 touched.append(col)
+        # 分级降级（2026-12-09）：整句只剩「页面提示（文案以实测为准）」，执行人只能
+        # 判"有没有提示"、判不了"对不对"。这类句子若配了步骤编号，就把同一编号的
+        # 步骤原文写进备注——执行时照着步骤里的真实取值核一句，通常是"该车状态仍为
+        # 未绑定""列表条数不变"这类步骤里已经写明的东西。备注不承担断言，只给判据。
+        # 判据是行的结尾形态而不是 `touched`：早先某道闸写进来的占位不会再被改写，
+        # 看 `touched` 会漏掉它们。
+        if _attach_step_evidence(case, siblings=compromised):
+            stats["evidenced"] += 1
+            stats["evidence_details"].append(str(case.get("用例标题") or "")[:30])
         if not changed:
             continue
         stats["demoted"] += 1
@@ -178,7 +269,7 @@ def drop_ungrounded(cases: list[dict], requirement: str,
         def _sub(m: re.Match) -> str:
             nonlocal changed
             q = m.group(1)
-            if q in requirement or q in known:
+            if _grounded(q, requirement, known):
                 return m.group(0)
             head = expect[:m.start()]
             if not _PROMPT_CTX.search(head):

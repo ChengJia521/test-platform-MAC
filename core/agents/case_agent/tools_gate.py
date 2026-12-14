@@ -47,7 +47,7 @@ def _points(req: str = "") -> list[dict] | None:
     from core.generator import traceability
 
     try:
-        return traceability.extract_points(body) or None
+        return traceability.extract_points(body, tag_chapters=True) or None
     except Exception:                     # noqa: BLE001 抽取失败不拦交付
         return None
 
@@ -87,16 +87,83 @@ def quick_check(cases: list[dict], kind: str = "") -> dict:
         else:
             hint = ("按下面这几条改，**只提交改动的那几条**（mode=\"update\"），"
                     "其余用例原样保留；改一次仍不通过就收尾并把未修项写进总结")
+        review = advisory(cases)
+        if review["条数"]:
+            hint += ("；另有「其他核对」里的问题（后台实现语言/字段串章节/操作无出处），"
+                     "能改就改，改不了写进总结，不要为它整批重写")
         return {"pass": not hard,
                 "阻断": hard[:3],
                 "剩余阻断数": max(0, len(hard) - 3),
                 # 口径类：告诉模型「知道就行」，不要为了它反复重写
                 "口径提示": soft[:2],
                 "口径提示条数": len(soft),
+                "其他核对": review["明细"] or None,
+                "其他核对条数": review["条数"],
                 "by_rule": gated.get("by_rule") or {},
                 "提示": hint}
     except Exception as e:  # noqa: BLE001
         return {"pass": None, "error": f"{type(e).__name__}: {e}"}
+
+
+def advisory(cases: list[dict]) -> dict:
+    """非阻断的核对：后台实现语言 / 字段串章节 / 操作无出处（2026-12-09）。
+
+    三项都不阻断（阻断会让模型整批重写、把已对的改写坏），但必须让它**当场看见**
+    ——这三类错靠事后人工翻稿成本最高，靠模型自己再读一遍最便宜。本轮生成上下文里
+    有章节号 + 需求原文时才跑章节归属；没有就跳过（宁可漏报）。
+    """
+    from core.generator import backend_lang
+    lines: list[str] = []
+    n = 0
+    try:
+        be = backend_lang.audit(cases)
+        n += len(be)
+        lines += backend_lang.feedback(be)
+    except Exception:                     # noqa: BLE001  附加核对失败不拦交付
+        pass
+    try:
+        ctx = get_context()
+        project = str(ctx.get("project") or "")
+        req = str(ctx.get("fact_source") or ctx.get("requirement") or "")
+        chs = _chapter_nums(req, project)
+        if chs and req:
+            from core import kb_store
+            from core.generator import case_chapter_guard as guard
+            if isinstance(chs, dict):
+                chapters = kb_store.load_kb("prd_baseline_chapters", project) or {}
+                res = guard.check_cases(cases, chapters, str(chs["own"]),
+                                        background=chs["bg"], background_text=req)
+                n += len(res)
+                lines += guard.feedback(res)
+    except Exception as e:                    # noqa: BLE001  章节归属核对失败只少一项提示
+        lines.append(f"章节归属核对未执行（{type(e).__name__}: {e}）")
+    return {"条数": n, "明细": lines[:10]}
+
+
+def _chapter_nums(req: str, project: str = "") -> dict:
+    """从本次拼给模型的需求原文里取「本批章节 + 背景章节」。
+
+    本批 = 改动段里**最后一个**【k 标题】段（compose 把重点放在改动段最后），
+    背景 = 其余全部段。模型可一次拿多章，多章时取第一个当本批（保守，宁可漏报）。
+    """
+    import re as _re
+
+    from core.generator import chapter_scope
+
+    req = str(req or "")
+    segs = list(dict.fromkeys(_re.findall(r"【(\d+(?:\.\d+)*)\s", req)))
+    if not segs:
+        return {}
+    own = segs[0]
+    if chapter_scope.CHANGE_LABEL in req:
+        after = list(dict.fromkeys(_re.findall(
+            r"【(\d+(?:\.\d+)*)\s", req.split(chapter_scope.CHANGE_LABEL, 1)[1])))
+        if not after:
+            return {}
+        own = after[-1]
+    bg = chapter_scope.find_references([own], chapter_scope.load_chapters(project)) \
+        if project else []
+    return {"own": own, "bg": [k for k in bg if k != own]}
 
 
 # ---------------------------------------------------------------- 工具 5
@@ -169,6 +236,7 @@ def quality_gate(cases_json: str = "", kind: str = "", strict: bool = False) -> 
             "flagged": flagged,
             "规范问题": spec_flagged,
             "交付门禁": gate_view,
+            "其他核对": advisory(cases),
         })
     except Exception as e:  # noqa: BLE001
         return f"[quality_gate 失败] {type(e).__name__}: {e}"

@@ -51,8 +51,9 @@ def _requirement(project: str) -> str:
     if not keys:
         return ""
     return chapter_scope.compose(
-        keys, ch, extra="", change_text="",
-        background=chapter_scope.load_default_background(project), with_deps=True)
+        keys, ch, extra="", change_text="", brief=True,
+        background=chapter_scope.load_default_background(project)
+        + chapter_scope.sibling_sections(keys, ch), with_deps=True)
 
 
 def _stage_repair(path: str, project: str, req: str, model: str | None) -> str:
@@ -143,13 +144,24 @@ def _stage_wording(path: str, project: str, req: str, model: str | None) -> str:
 
     if not req.strip():
         return "未核对：没有需求原文（宁可不判）"
+    from core.generator import count_assert
+
     wb, cases, loc, idx = read_delivery(path)
     bad = fact_audit.bad_wordings(cases, req)
     fixed = strip_bad_wordings(cases, bad)
-    if not fixed:
-        return "无自造文案"
+    # 快照绝对计数 → 一致性断言（2026-12-14 阶段2 缺陷④）：PRD 没写的数字
+    # 写成硬断言必假失败，执行人分不清是缺陷还是用例过期。
+    cnt = count_assert.soften(cases, req)
+    from core.generator import pre_common
+    cases, common = pre_common.common_block(cases)
+    if common:
+        _COMMON[path] = common
+        cnt = dict(cnt, common=len(cases))
+    if not fixed and not cnt["changed"] and not cnt.get("common"):
+        return "无自造文案，无快照绝对计数"
     write_delivery(path, wb, cases, loc, idx)
-    return f"去引号 {len(fixed)} 处（" + "、".join(sorted({w for _, w in fixed})[:4]) + "）"
+    return (f"去引号 {len(fixed)} 处（" + "、".join(sorted({w for _, w in fixed})[:4]) + "）"
+            + (f"；快照计数软化 {cnt['changed']} 处" if cnt["changed"] else ""))
 
 
 def _stage_gapfill(path: str, project: str, req: str, model: str | None) -> str:
@@ -194,6 +206,8 @@ def _stage_note(path: str, project: str, req: str, model: str | None) -> str:
              "## 待补边界清单（机器不编，需人工补）", ""]
     lines += [f"- `{m}`（{n} 条）——缺【边界】用例：先按页面真实控件定阈值/上限/空值组合"
               for m, n in gaps] or ["- 无（每个模块都有边界用例）"]
+    if _COMMON.get(path):
+        lines += ["", _COMMON[path]]
     lines += ["", "## 说明", "",
               "- 边界/异常只落到本模块真实控件；取不到控件时**不产出**用例，因此 E 覆盖维可能为 1。",
               "- 预期结果里的「状态/文案」取自需求原文或快照，需求未给的写「以实测为准」。", ""]
@@ -201,6 +215,10 @@ def _stage_note(path: str, project: str, req: str, model: str | None) -> str:
     with open(dest, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
     return f"缺边界模块 {len(gaps)} 个 → {os.path.basename(dest)}"
+
+
+# 公共前置文本按稿子路径暂存：wording 阶段抽出来，note 阶段写进交付说明
+_COMMON: dict[str, str] = {}
 
 
 _HANDLERS = {"repair": _stage_repair, "controls": _stage_controls, "wording": _stage_wording,

@@ -74,6 +74,16 @@ def _unclear_pending(cases: list[dict], requirement: str,
     # 用例自身的待确认项（实测把「机型不能为空」的追问挤出清单）。
     if not requirement:
         return items, notes
+    # 事实核对必须拿**整章/整份**原文当证据：`requirement` 在分批模式下只是切给
+    # 模型的一片，拿片段核对会把片段外的真字段判成臆造（2026-12-14 评审实测：
+    # 「通知渠道」「永久」在 4.2.3 有字面原文，却因核对只用片段而被标待确认）。
+    try:
+        from core.generator import chapter_scope as _cs
+        _full = _cs.full_requirement(project) if project else ""
+        if _full and len(_full) > len(requirement):
+            requirement = str(requirement or "") + "\n" + _full
+    except Exception:  # noqa: BLE001  取不到全集就按原样核对
+        pass
     try:
         from core.generator import fact_refs
         rep = fact_refs.audit(cases, requirement, project) or {}

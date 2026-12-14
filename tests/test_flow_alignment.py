@@ -45,11 +45,17 @@ def test_journey_block_lists_steps_and_branches():
 
 
 def test_source_flow_field_makes_coverage_exact(monkeypatch):
-    gap = coverage_gap._flow_gap(
-        [{"用例标题": "【正向】绑定车辆", "来源流程": "门户用户进入与主体角色归属",
-          "测试步骤": "1、进入门户", "预期结果": "显示 1 行", "模块": "运踪授权"}],
-        "2.4", "冷链物流综合平台")
-    assert gap["evaluated"] and gap["covered"] >= 1
+    """单靠「来源流程」字段也算覆盖：但这个字段要写流程名（可按旅程序号前缀匹配），
+    不能拿模块名充数——「运踪授权」是模块、不是流程，对不上任何旅程。"""
+    case = {"用例标题": "【正向】绑定车辆", "测试步骤": "1、进入门户",
+            "预期结果": "显示 1 行", "模块": "运踪授权"}
+    by_module = coverage_gap._flow_gap(
+        [dict(case, 来源流程="门户用户进入与主体角色归属")], "2.4", "冷链物流综合平台")
+    assert by_module["evaluated"] and by_module["covered"] == 0
+    by_flow = coverage_gap._flow_gap(
+        [dict(case, 来源流程="旅程 1：门户用户进入与主体角色获取")], "2.4",
+        "冷链物流综合平台")
+    assert by_flow["evaluated"] and by_flow["covered"] >= 1
 
 
 def test_s5_flags_undecidable_expected_text():

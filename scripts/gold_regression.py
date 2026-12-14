@@ -1,0 +1,152 @@
+# -*- coding: utf-8 -*-
+"""跨领域人工金标回归（2026-12-14 阶段3②）。
+
+金标 = 24 条手写用例（8 个领域：冷链/订单/退款/权限/导出/复制/通知/效期/搜索/上传/
+分页/表单），每条带一句 PRD 原文和人工裁决（Y 可交付 / N 不该交付）。Y 标用来防
+「越改越松」，N 标用来防「一味讨好，什么都判可交付」。
+
+两把尺子：
+  规则尺（默认跑，零成本）—— core.generator.case_validity.judge()，判 Y/N；
+  模型尺（--model 才跑）—— review_model，一轮 6 条，强模型复核后再接线。
+判据只有一条：**Y 标的通过率不许低于基线**，N 标的应判 N。
+
+用法：
+  python scripts/gold_regression.py            # 规则尺，对照基线
+  python scripts/gold_regression.py --record    # 把当前结果记成基线
+  python scripts/gold_regression.py --model glm:glm-4.7  # 加模型尺
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+GOLD = os.path.join("data", "eval", "gold", "gold_cases.json")
+BASE = os.path.join("data", "eval", "gold", "baseline.json")
+BATCH = 6
+
+
+def load() -> list[dict]:
+    with open(GOLD, encoding="utf-8") as f:
+        return json.load(f)
+
+
+_PUNCT = re.compile(r"[\s，,。.；;、：:！!？?「」『』【】\"'（()）]+")
+
+
+def _plain(text: str) -> str:
+    return _PUNCT.sub("", str(text or ""))
+
+
+def rule_verdict(item: dict) -> tuple[str, list[str]]:
+    from core.generator import case_validity
+
+    case = dict(item["case"])
+    issues = case_validity.judge(case, item.get("prd") or "")
+    # 臆造判据：引号里锁死的文案必须在 PRD 原文出现，否则就是编的（N 标靠这条判住）
+    prd = _plain(item.get("prd") or "")
+    fake = [w for w in re.findall(r"「([^」]{2,40})」", case.get("预期结果") or "")
+            if _plain(w) and _plain(w) not in prd]
+    if fake:
+        issues = issues + ["自造文案「%s」" % w[:20] for w in fake[:2]]
+    return ("N" if issues else "Y"), [str(x)[:60] for x in issues[:3]]
+
+
+_ASK = """你是资深测试评审。逐条判断下面用例是否**可以直接交付执行**。
+判 Y：步骤可执行、预期有判据、且不编造 PRD 没写的行为。
+判 N：预期出现 PRD 没有的文案/拦截/数量等臆造，或缺可执行步骤。
+只输出 JSON 数组：[{{"id":"G01","verdict":"Y","why":"≤20字"}}]
+
+{blob}"""
+
+
+def model_verdicts(items: list[dict], model: str) -> dict[str, tuple[str, str]]:
+    from core.generator import case_generator
+
+    out: dict[str, tuple[str, str]] = {}
+    for i in range(0, len(items), BATCH):
+        chunk = items[i:i + BATCH]
+        blob = "\n".join(
+            f"id={x['id']}\nPRD: {x.get('prd', '')}\n标题: {x['case'].get('用例标题', '')}"
+            f"\n步骤: {x['case'].get('测试步骤', '')}\n预期: {x['case'].get('预期结果', '')}"
+            for x in chunk)
+        body, _elapsed = case_generator.chat(model, _ASK.format(blob=blob))
+        choice = (body.get("choices") or [{}])[0] if isinstance(body, dict) else {}
+        reply = str((choice.get("message") or {}).get("content") or "")
+        start, end = reply.find("["), reply.rfind("]")
+        try:
+            rows = json.loads(reply[start:end + 1]) if start >= 0 else []
+        except json.JSONDecodeError:
+            rows = []
+        for r in rows:
+            out[str(r.get("id"))] = (str(r.get("verdict") or "?")[:1].upper(),
+                                     str(r.get("why") or "")[:20])
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default="", help="同时跑模型尺（给模型名，如 glm:glm-4.7）")
+    ap.add_argument("--record", action="store_true", help="把本次结果写成基线")
+    args = ap.parse_args()
+
+    items = load()
+    res: dict[str, dict] = {}
+    for it in items:
+        verdict, why = rule_verdict(it)
+        res[it["id"]] = {"rule": verdict, "rule_why": why,
+                         "expect": it["verdict"], "domain": it["domain"]}
+    if args.model:
+        for gid, (v, why) in model_verdicts(items, args.model).items():
+            if gid in res:
+                res[gid]["model"] = v
+                res[gid]["model_why"] = why
+
+    y_ids = [g for g in res if res[g]["expect"] == "Y"]
+    n_ids = [g for g in res if res[g]["expect"] == "N"]
+    rule_y = sum(1 for g in y_ids if res[g]["rule"] == "Y")
+    rule_n = sum(1 for g in n_ids if res[g]["rule"] == "N")
+    rate = rule_y / max(1, len(y_ids))
+    print(f"规则尺：Y 标通过 {rule_y}/{len(y_ids)} = {rate:.0%}；"
+          f"N 标判住 {rule_n}/{len(n_ids)}")
+    bad = [(g, res[g]) for g in y_ids if res[g]["rule"] != "Y"]
+    for g, r in bad:
+        print(f"  ✗ {g}({r['domain']}) {r['rule_why'][:2]}")
+    if args.model:
+        m_y = sum(1 for g in y_ids if res[g].get("model") == "Y")
+        m_n = sum(1 for g in n_ids if res[g].get("model") == "N")
+        print(f"模型尺（{args.model}）：Y 标通过 {m_y}/{len(y_ids)}；"
+              f"N 标判住 {m_n}/{len(n_ids)}")
+
+    if args.record:
+        os.makedirs(os.path.dirname(BASE), exist_ok=True)
+        with open(BASE, "w", encoding="utf-8") as f:
+            json.dump({"model": args.model, "rate": round(rate, 3),
+                       "n_caught": rule_n, "detail": res}, f,
+                      ensure_ascii=False, indent=1)
+        print(f"基线已写 {BASE}")
+        return 0
+    if not os.path.exists(BASE):
+        print("无基线（先跑 --record 定基线）")
+        return 0
+    with open(BASE, encoding="utf-8") as f:
+        base = json.load(f)
+    floor = float(base.get("rate", 0))
+    n_floor = int(base.get("n_caught", 0))
+    if rate + 1e-9 < floor:
+        print(f"❌ 退化：{rate:.0%} < 基线 {floor:.0%}")
+        return 1
+    if rule_n < n_floor:
+        print(f"❌ N 标判住数下降：{rule_n} < 基线 {n_floor}（判宽容了）")
+        return 1
+    print(f"✅ 未退化（基线 {floor:.0%}）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

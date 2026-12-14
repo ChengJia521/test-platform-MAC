@@ -221,6 +221,13 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
     rows += [
         ("生成方法", f"平台自动生成（用例生成 Agent）· 模型链：{_chain_text()}"),
         ("RAG 检索状态", str(meta.get("rag") or "").strip() or "未执行"),
+        # 大纲漏点：read_chapter 给了 TP 点，落库时点名没被任何用例覆盖的那些。
+        # 放自检页是因为它最容易被当成「模型的私事」——执行的人看不到，
+        # 漏点就永远是漏点（2026-12-14 评审 D）。
+        ("测试点大纲", ("未展开 %d 个：%s" % (
+            len(meta.get("outline_missing") or []),
+            "、".join(str(x) for x in (meta.get("outline_missing") or [])[:10])))
+            if meta.get("outline_missing") else "全部测试点都有用例覆盖（无大纲时为未展开）"),
     ]
     # 环境符合度（方案 2，只报告不改写）：拿环境侦察事实核对这批用例的枚举取值，
     # 并统计「注入后可消除的待确认」。零侦察项目如实说明，不报任何越界。
@@ -261,28 +268,16 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
     if req:
         try:
             from core.generator import traceability as _tr
-            _pts = _tr.extract_points(req)
+            from core.generator.chapter_scope import scoped_requirement as _scoped
+            _proj = str(meta.get("project") or "")
+            # 分母必须与 coverage_gap 同口径：传了 scope_keys 就只按勾选章节抽点，
+            # 否则台账按全量抽点、缺口统计按勾选章节，同页两个分母互相打架。
+            _keys = meta.get("scope_keys") or []
+            _pts = _tr.extract_points((_scoped(_proj, _keys) if _keys else "") or req,
+                                      tag_chapters=True)
             if _pts:
-                _r = _tr.check(_pts, cases, soft=0.15,
-                               project=str(meta.get("project") or ""))
-                _miss = "；".join(f"{p['id']} {p['text'][:26]}"
-                                 for p in _r["uncovered"][:6])
-                # 分子分母必须同源：coverage 的分母排除平台自己推导的边界项，
-                # 而屏幕上写的是 covered/total（41/46 配 98%，评审一算就问）。
-                denom = _r["total_points"] - int(_r.get("boundary_count") or 0)
-                denom = denom or _r["total_points"]
-                _weak = _r.get("weak_covered") or []
-                rows.append(("需求点覆盖（账本）",
-                             f"{_r['covered_points']}/{denom} 条可核对需求点有用例"
-                             f"（{_r['coverage']:.0%}；匹配阈值 0.15、分母只算"
-                             "可核对需求点）"
-                             f"；需求点共 {_r['total_points']} 条"
-                             f"（其中 {_r['total_points'] - denom} 条为平台推导的"
-                             "边界项，不计入分母）"
-                             f"；未覆盖 {len(_r['uncovered'])} 条"
-                             + (f"（另有 {len(_weak)} 条弱匹配待人工确认，"
-                                "不计覆盖也不算缺口）" if _weak else "")
-                             + (f"；未覆盖明细：{_miss}" if _miss else "")))
+                _r = _tr.check(_pts, cases, soft=0.15, project=_proj)
+                rows.extend(_tr.rows_for(_pts, cases, _r))
         except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
             rows.append(("需求点覆盖（账本）", f"未统计（{type(e).__name__}: {e}）"))
         try:
@@ -290,7 +285,7 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
             rows.append(("串台核对",
                          _sg.check(cases, req,
                                    str(meta.get("project") or "")).summary()))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001  核对失败只在自检行显示"未统计"，不拦写盘
             rows.append(("串台核对", f"未统计（{type(e).__name__}: {e}）"))
         try:
             from core.generator import sections as _sec
@@ -298,13 +293,13 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
             rows.append(("改动作用域",
                          f"变更段 + 受影响章节共 {len(_imp)} 段："
                          + "、".join(t[:16] for t, _c in _imp[:8])))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001  同上，统计失败不拦写盘
             rows.append(("改动作用域", f"未统计（{type(e).__name__}: {e}）"))
         try:
             from core.generator import gate_sections as _gs
             _thr = _gs.threshold_section(cases, req)
             rows.append(("阈值边界（trio）", _thr["summary"]))
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001  同上，统计失败不拦写盘
             rows.append(("阈值边界（trio）", f"未统计（{type(e).__name__}: {e}）"))
     # 口径提醒单列一行（全局固定）：上面每行的括号提醒只在该维度有命中时
     # 才出现，批次里某个维度为 0 时整表就看不到这句提醒——而「为 0」恰恰

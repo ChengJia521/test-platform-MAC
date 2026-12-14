@@ -256,6 +256,14 @@ def selfcheck_block(groups: dict[str, list[dict]], cases: list[dict],
                   f"共 {n} 条待澄清/口径问题，不随用例文件输出——"
                   "已随「追问文档」单独导出，产品答复后从用例生成页导回以补充用例。")
                  if n else "本次生成未发现需要产品确认的缺输入信息。"))
+    hits = [c for c in cases
+            if "评审可择一保留" in str(c.get("备注") or "")
+            or "与页面级用例可能重复" in str(c.get("备注") or "")]
+    rows.append(("与页面级用例疑似重复",
+                 (f"{len(hits)} 条链路用例的备注已标注「与页面级用例可能重复」"
+                  f"（判定或操作对象重合，未自动删除）；前 5 条："
+                  + "、".join(str(c.get("用例编号") or "") for c in hits[:5]))
+                 if hits else "无（链路用例与页面级用例未发现判定或对象重合）"))
     return rows
 
 

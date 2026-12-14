@@ -223,12 +223,7 @@ def _model_node(state: CaseState, max_iterations: int) -> dict:
                      "log": [f"[{iteration}] model -> {desc}",
                              f"[耗时] 第{iteration}轮 主模型 {_model_name()} "
                              f"{elapsed:.1f}s（上下文 {len(messages)} 条消息）"]}
-    if calls and iteration >= max_iterations:
-        updates["log"].append(
-            f"[{iteration}] 结束原因：达到最大轮次 {max_iterations}，"
-            f"返回当前草稿 {len(state.get('draft_cases') or [])} 条")
-        updates["end_reason"] = "max_iterations"
-    elif not calls:
+    if not calls:
         if er.should_retry(state, max_iterations):
             # 空产出不许结束：回填继续指令，让模型再读章节并落库。
             updates["messages"].append(er.retry_message())
@@ -276,16 +271,80 @@ def pending_all_ok(text: str) -> bool:
     return "pass=True" in str(text or "")
 
 
+_WRITE = "write_cases"
+
+
+def _wanted(state: CaseState) -> set[str]:
+    """模型这一轮想调的工具名。"""
+    last = (state.get("messages") or [None])[-1]
+    if not isinstance(last, AIMessage):
+        return set()
+    return {str(c.get("name") or "") for c in getattr(last, "tool_calls", None) or []}
+
+
 def _route(state: CaseState, max_iterations: int) -> str:
-    messages = state.get("messages") or []
-    last = messages[-1] if messages else None
-    wants_tools = isinstance(last, AIMessage) and bool(
-        getattr(last, "tool_calls", None))
-    if wants_tools and int(state.get("iteration", 0)) < max_iterations:
+    """model 节点之后唯一的判定入口。
+
+    轮次上限只用来**阻止继续检索**，不用来阻止写入：到顶后模型要写就放行，
+    要读才转兜底，两者都不是才结束。此前到顶一律不执行工具，兜底轮发出的
+    write_cases 也被挡掉（实测：兜底轮写了，文件里没有，最后记 error）。
+    """
+    wanted = _wanted(state)
+    drafted = bool(state.get("draft_cases") or [])
+    if wanted and int(state.get("iteration", 0)) < max_iterations:
         return "tools"
+    if wanted:
+        if _WRITE in wanted:
+            # 到顶了但模型要写：放行执行（执行完 tools 回来再判，见 _post_tools）
+            return "tools"
+        if not drafted and not state.get("force_used"):
+            return "force"                     # 到顶了还在读、一篇没写：叫停检索
+        return END
     if er.should_retry(state, max_iterations):
         return "retry"
     return END
+
+
+def _route_force(state: CaseState) -> str:
+    if state.get("end_reason") == "max_iterations":
+        return END
+    # 不计入轮次上限：兜底轮是"只许写"的收尾，计数穿过去会让 _post_tools
+    # 下一圈仍旧判"轮次用尽"，永远回不到 END。
+    return "model"
+
+
+def _force_node(state: CaseState) -> dict:
+    """轮次用尽仍未落库：注入"停止检索、本轮只写"的指令，并放开图递归上限。
+
+    迭代计数不回退：兜底轮之后再回来 iteration 已超过上限，`_post_tools` 看
+    到兜底指令已存在即回 model 做空产出重试，`should_retry` 的 MAX_RETRIES
+    兜底收尾——不会死循环，也不会永远回不到 END。
+    """
+    had = state.get("force_used")
+    if had:
+        return {"end_reason": "max_iterations",
+                "log": ["[收尾] 兜底轮仍未落库，按最大轮次结束"]}
+    return {"messages": [er.force_write_message()],
+            "force_used": True,
+            "recursion_extra": 4,
+            "log": [f"[{int(state.get('iteration', 0))}] 轮次用尽仍未落库："
+                    "叫停检索，再给一轮只写用例"]}
+
+
+def _post_tools(state: CaseState, max_iterations: int) -> str:
+    """tools 跑完去哪儿：交 `_route` 统一判定，这里只补"落库收尾"一条。
+
+    落库自查通过就收；其余一律回 `_route` 看下一轮要走哪——到顶仍要读时它
+    会转兜底，到顶要写时已在上一次放行。
+    """
+    if state.get("written_ok"):
+        return END
+    if int(state.get("iteration", 0)) < max_iterations:
+        return "model"
+    drafted = bool(state.get("draft_cases") or [])
+    if not drafted and state.get("force_used"):
+        return END                             # 兜底轮执行完仍零产出：收尾
+    return "model"                             # 写没写成功都回 model 收尾/重试一次
 
 
 def build_agent(max_iterations: int = DEFAULT_MAX_ITERATIONS):
@@ -293,11 +352,16 @@ def build_agent(max_iterations: int = DEFAULT_MAX_ITERATIONS):
     g = StateGraph(CaseState)
     g.add_node("model", lambda s: _model_node(s, max_iterations))
     g.add_node("tools", _tools_node)
+    g.add_node("force", _force_node)
     g.set_entry_point("model")
     g.add_conditional_edges("model", lambda s: _route(s, max_iterations),
-                            {"tools": "tools", "retry": "model", END: END})
-    g.add_conditional_edges("tools", lambda s: END if s.get("written_ok") else "model",
-                            {END: END, "model": "model"})
+                            {"tools": "tools", "retry": "model",
+                             "force_write": "force", "force": "force", END: END})
+    g.add_conditional_edges("tools", lambda s: _post_tools(s, max_iterations),
+                            {END: END, "model": "model", "force": "force",
+                             "tools": "tools", "retry": "model"})
+    g.add_conditional_edges("force", _route_force, {"model": "model", END: END})
+    # tools 后：轮次用尽且未落库 → force（叫停检索，再给一轮只写），其余 → model
     return g.compile()
 
 
@@ -308,7 +372,8 @@ def run(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
         existing_cases: list[dict] | None = None,
         project: str = "未命名项目", kind: str = "ui",
         doc: str = "", ver: str = "", on_step=None, chunk: int = 0,
-        diff_text: str = "", fact_source: str = "") -> dict:
+        diff_text: str = "", fact_source: str = "",
+        scope_keys: list | None = None) -> dict:
     """跑一次用例生成（实现见 `graph_run.run_impl`，这里只转发）。
 
     保留这个入口而不是让调用方直接 import graph_run：`graph.run` 被 web/case_jobs、
@@ -318,4 +383,5 @@ def run(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
     return run_impl(requirement, max_iterations=max_iterations,
                     existing_cases=existing_cases, project=project, kind=kind,
                     doc=doc, ver=ver, on_step=on_step, chunk=chunk,
-                    diff_text=diff_text, fact_source=fact_source)
+                    diff_text=diff_text, fact_source=fact_source,
+                    scope_keys=scope_keys)

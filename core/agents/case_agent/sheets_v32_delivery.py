@@ -194,9 +194,13 @@ def _sheet_doc_info(wb, meta: dict, pending_count: int) -> None:
     doc = str(meta.get("source_doc") or meta.get("doc") or "未登记")
     ver = str(meta.get("version") or meta.get("ver") or "未标注")
     model = str(meta.get("model") or "未登记")
+    # 优先用生成时真实检索结果（tools_meta.meta 写入的 meta["rag"] 是人读的一句话）；
+    # 没有这行才退回计数口径，两者都没有就写未执行——不拿固定话术冒充检索结论。
     rag = meta.get("rag_hits")
-    rag_text = (f"有命中 {int(rag)} 条" if isinstance(rag, int) and rag > 0
-                else "无命中（检索词：本次变更段关键词）")
+    rag_text = str(meta.get("rag") or "").strip()
+    if not rag_text:
+        rag_text = (f"有命中 {int(rag)} 条" if isinstance(rag, int) and rag > 0
+                    else "未执行检索（本次生成未调用知识库）")
     scope = str(meta.get("test_scope") or "").strip()
     if not scope:
         change = int(meta.get("change_modules") or 0)

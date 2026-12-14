@@ -18,7 +18,7 @@ from web.job_store import _append_steps
 
 def run_batches(jid: str, chunks: list[dict], project: str, kind: str,
                  doc: str, ver: str, diff: str = "",
-                 fact_source: str = "") -> dict:
+                 fact_source: str = "", scope_keys: list | None = None) -> dict:
     """分批并发生成，全部完成后按原逻辑合并重写。
 
     并发为什么安全：每块的落库结果与上下文都放在线程局部（`tools_io`），
@@ -37,6 +37,7 @@ def run_batches(jid: str, chunks: list[dict], project: str, kind: str,
     total = len(chunks)
     workers = min(batch_workers(), total)
     _append_steps(jid, [f"[分批生成] 章节拆为 {total} 批，并发 {workers} 路生成后合并"])
+
 
     from core.generator import quota
 
@@ -59,25 +60,33 @@ def run_batches(jid: str, chunks: list[dict], project: str, kind: str,
         try:
             part = graph.run(req, project=project, kind=kind, doc=doc, ver=ver,
                              chunk=i, diff_text=diff, fact_source=fact_source,
+                             scope_keys=scope_keys,
                              on_step=lambda entries, w=where: _append_steps(
                                  jid, [f"{w} {e}" for e in entries]))
         except Exception as e:  # noqa: BLE001  单块失败不拖垮其他块
             _append_steps(jid, [f"{where} 失败：{type(e).__name__}: {e}"])
             return {"chunk": i, "cases": [], "file": "", "timings": [],
                     "llm_elapsed": 0.0, "end_reason": "error", "quality": None,
-                    "unit": u["unit"], "part": u["part"], "parts": u["parts"]}
+                    "unit": u["unit"], "part": u["part"], "parts": u["parts"],
+                    "force_used": False}
         _append_steps(jid, [f"{where} 完成 {part.get('count', 0)} 条"
                             f"（模型 {float(part.get('llm_elapsed') or 0):.1f}s）"])
         return {"chunk": i, "cases": part.get("cases") or [],
                 "file": part.get("file") or "", "timings": part.get("timings") or [],
                 "llm_elapsed": float(part.get("llm_elapsed") or 0),
                 "end_reason": part.get("end_reason") or "", "quality": part.get("quality"),
-                "unit": u["unit"], "part": u["part"], "parts": u["parts"]}
+                "unit": u["unit"], "part": u["part"], "parts": u["parts"],
+                "force_used": bool(part.get("force_used"))}
 
     t0 = time.time()
     with ThreadPoolExecutor(max_workers=workers) as ex:
         parts = list(ex.map(_one, range(1, total + 1)))
     wall = time.time() - t0
+    forced = sum(1 for p in parts if p.get("force_used"))
+    if forced:
+        _append_steps(jid, [f"[兜底轮] {forced}/{total} 块是「轮次用尽仍未落库、"
+                            "叫停检索后重写」才产出的——兜底率高说明模型一直在读不写，"
+                            "需回到工作流程指令看"])
 
     cases, timings, files, llm_elapsed = [], [], [], 0.0
     end_reason, quality, errors = "", None, 0
@@ -136,7 +145,10 @@ def run_batches(jid: str, chunks: list[dict], project: str, kind: str,
                                   # 双文档模式下基线正文压根不在 chunks 里，拿切片当
                                   # 「出处」会把基线里的真实内容判成臆造（2026-11-03）。
                                   "requirement": fact_source or "\n".join(
-                                      c["text"] for c in chunks)})
+                                      c["text"] for c in chunks),
+                                  # 兜底轮记账进自检页：模型空转不是用例问题，
+                                  # 但要让人打开文件就看得到（评审/维护者）。
+                                  "blocks": total, "forced_blocks": forced})
         # 逐批 os.remove 会触发平台批量删除保护（实测 49 批挂起），改走归档。
         # 排除 path 本身：各块落库共用自动名时 files 里全是同一路径，
         # 若把它也归档，第一个 move 就把刚写好的合并文件搬走（2026-11-22）。
@@ -146,4 +158,5 @@ def run_batches(jid: str, chunks: list[dict], project: str, kind: str,
             "end_reason": "error" if errors == total else end_reason,
             "timings": timings, "llm_elapsed": llm_elapsed, "file": path,
             "batch_wall": round(wall, 1), "batch_workers": workers,
-            "missing_units": missing}
+            "missing_units": missing, "forced_blocks": forced,
+            "blocks": total}

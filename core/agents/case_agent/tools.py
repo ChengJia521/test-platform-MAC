@@ -134,11 +134,26 @@ def read_chapter(number: str, source: str = "baseline") -> str:
                           "available": [{"number": k, "title": v.get("title", "")}
                                         for k, v in data.items()]})
         text = str(node.get("text", "") or "")
-        return _dump({"ok": True, "number": num,
-                      "title": node.get("title", ""),
-                      "body_len": node.get("body_len", len(text)),
-                      "table_count": node.get("table_count", 0),
-                      "text": text})
+        out = {"ok": True, "number": num,
+               "title": node.get("title", ""),
+               "body_len": node.get("body_len", len(text)),
+               "table_count": node.get("table_count", 0),
+               "text": text}
+        # 第一段：测试点大纲（带 PRD 行号出处）。生成前先有清单，漏点才能按 TP 点出来。
+        try:
+            from core.generator import test_outline as _to
+            pts = _to.build(text, chapter_no=num)
+            if pts:
+                out["test_points"] = _to.counts(pts)
+                out["outline"] = _to.render(pts)
+                try:
+                    from core.agents.case_agent.tools_io import set_outline
+                    set_outline(pts)
+                except Exception:  # noqa: BLE001  登记失败不影响读章节
+                    pass
+        except Exception:  # noqa: BLE001  大纲只是增强，算不出来不该挡读章节
+            pass
+        return _dump(out)
     except Exception as e:  # noqa: BLE001
         return f"[read_chapter 失败] {type(e).__name__}: {e}"
 
@@ -206,6 +221,15 @@ def kb_search(keyword: str, project: str = "") -> str:
     返回精简片段（不含全文），用于对齐团队写法、避免重犯老问题。
     """
     try:
+        # 模型经常不传 project，结果只搜平台公共库、项目级 PRD/页面快照永远
+        # 「RAG: 无命中」（2026-12-14 实测：带项目名 3 命中，不带 0 命中）。
+        # 不传就落到当前生成任务的项目，别让零命中伪装成「库里没有」。
+        if not str(project or "").strip():
+            try:
+                from core.generator import pre_cond as _pc
+                project = _pc.current_project() or ""
+            except Exception:  # noqa: BLE001
+                project = ""
         kws = _keywords(keyword)
         if not kws:
             return _dump({"ok": False, "error": "keyword 为空"})

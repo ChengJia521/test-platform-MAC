@@ -210,8 +210,11 @@ def test_time_span_over_limit_downgrades_to_weak():
 
 
 def test_time_span_within_limit_asserts_both_values():
-    """7 天内的合法时段仍要断两个 range 输入的具体取值。"""
-    code, kind, _ = am.one("「查询时段」显示2026-06-01 08:00～2026-06-04 08:00")
+    """7 天内的合法时段仍要断两个 range 输入的具体取值（日期相对今天取，别写死）。"""
+    import datetime as _dt
+    end = _dt.date.today()
+    start = end - _dt.timedelta(days=3)
+    code, kind, _ = am.one(f"「查询时段」显示{start:%Y-%m-%d} 08:00～{end:%Y-%m-%d} 08:00")
     assert kind == "value" and "_expect_time_range(" in code
 
 

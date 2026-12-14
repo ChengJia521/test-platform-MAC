@@ -22,6 +22,11 @@ _DEFAULTS = {
     # 但它**不该设得比模型正常耗时还小**——实测有 184s 才返回的成功请求，
     # 窗口设 175 会把这类正常结果掐掉。所以默认关闭，按部署环境调。
     "request_window": 0,
+    # 流式（SSE）开关。上游网关对「单个请求多久没动静」设窗口，整包等一次
+    # 会撞 ~190s 504；流式让字节持续回传，同一份输出不会因为慢被判超时。
+    "streaming": True,
+    # 功能单元切块上限（字符）。够放下「主流程+字段+分支」一个完整功能。
+    "unit_char_limit": 4500,
     "providers": {
         "glm": {"base_url": "https://open.bigmodel.cn/api/paas/v4",
                 "key_env": "GLM_API_KEY", "thinking": False},

@@ -233,17 +233,20 @@ def run_gate(cases: list[dict], kind: str = "", strict: bool = False,
         # 必须硬阻断，否则门禁形同虚设。E4/E5/E6（句式问题，要人改）仍只提醒，
         # 全阻断会像八维那样把生成功能关掉（口径见 gate_deliver 注释）。
         by_code = section_expect.get("by_code", {})
-        e7, e9 = by_code.get("E7", 0), by_code.get("E9", 0)
-        if e7 or e9:
-            parts = []
-            if e7:
-                parts.append(f"整句无可观测落点（E7）{e7} 句")
-            if e9:
-                parts.append(f"把判定推给实测（E9）{e9} 句")
+        # E10/E11（值位空缺、占位页面名）在 strict（对外交付）时同样硬阻断：
+        # 2026-12-10 的 20 条人工裁决里，不可交付的一半是这两类，交付稿留着就是
+        # 半成品；日常生成期只提醒，免得卡死产出（口径同 E4-E6）。
+        hard = {"E7", "E9"} | ({"E10", "E11"} if strict else set())
+        labels = {"E7": "整句无可观测落点", "E9": "把判定推给实测",
+                  "E10": "值位空缺", "E11": "占位页面名"}
+        hard_hits = [(c, by_code.get(c, 0)) for c in ("E7", "E9", "E10", "E11")
+                     if c in hard and by_code.get(c, 0)]
+        if hard_hits:
+            parts = [f"{labels[c]}（{c}）{n} 句" for c, n in hard_hits]
             blocked.append({"code": "G11",
                             "detail": "；".join(parts) + "："
                                       f"改坏也判不出 PASS/FAIL，必须重写"})
-        if section_expect["hit"] - e7 - e9:
+        if section_expect["hit"] - sum(n for _, n in hard_hits):
             warnings.append({"code": "G11", "detail": section_expect["detail"]})
     blocked += section_mod["blocked"]
     blocked += section_zone["blocked"]

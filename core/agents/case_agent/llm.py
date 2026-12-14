@@ -55,6 +55,10 @@ def get_llm(model: str | None = None):
         # 软窗口启用时取小值：网关对单请求另有窗口，等到本地 600s 早就被 504 了。
         timeout=model_config.effective_timeout()[0],
         extra_body=model_config.thinking_payload(provider) or None,
+        # 流式：网关的 ~190s 是「单请求没动静」的窗口，不是总时长窗口。整包等
+        # 一次，慢模型必撞 504；SSE 持续回字节就不会。invoke() 内部仍会攒成
+        # 一条完整消息，graph.py 的调用方式一行都不用改。
+        streaming=model_config.streaming(provider),
     )
 
 

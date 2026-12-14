@@ -91,16 +91,20 @@ def _meta_from(wb, project: str, requirement: str, pending: int,
     if not str(requirement or "").strip() and project:
         # 没给需求原文就拿基线重拼：否则 FactGuard 无原文可核，会把每条
         # 页面/菜单/字段名都判成编造（实测 636 处假编造），比不重算更误导。
+        # brief=True：这是给核对用的背景摘要，不追加「三类都要覆盖」的补充要求——
+        # 否则那几句说明会被抽成需求点，未覆盖清单凭空多几条（2026-12-09）。
         from core import kb_store
         from core.generator import chapter_scope
         ch = kb_store.load_kb("prd_baseline_chapters", project) or {}
         keys = [k for k in ch if not (ch.get(k) or {}).get("title_only")]
         requirement = chapter_scope.compose(
-            keys, ch, extra="", change_text="",
-            background=chapter_scope.load_default_background(project), with_deps=True)
+            keys, ch, extra="", change_text="", brief=True,
+            background=chapter_scope.load_default_background(project)
+        + chapter_scope.sibling_sections(keys, ch), with_deps=True)
     meta = {"requirement": requirement, "project": project, "source_doc": doc,
             "version": ver, "chapters": chapters, "pending_count": pending,
             "id_style": "v32" if "用例明细" in wb.sheetnames else ""}
+    # 兜底轮记账只在生成时写；重拍会整页重建，不写数字、不伪造
     if scope_keys:
         # 覆盖分母按本次勾选章节算，页面才敢写「分母=本次生成章节」
         meta["scope_keys"] = [str(k) for k in scope_keys]
@@ -195,8 +199,9 @@ def main() -> int:
         from core import kb_store
         ch = kb_store.load_kb("prd_baseline_chapters", a.project) or {}
         keys = [k for k in ch if not (ch.get(k) or {}).get("title_only")]
-        req = chapter_scope.compose(keys, ch, extra="", change_text="",
-                                    background=chapter_scope.load_default_background(a.project),
+        req = chapter_scope.compose(keys, ch, extra="", change_text="", brief=True,
+                                    background=chapter_scope.load_default_background(a.project)
+                                    + chapter_scope.sibling_sections(keys, ch),
                                     with_deps=True)
     n = refresh(a.file, a.project, req)
     print(f"已重算自检页 {n} 行：{a.file}")

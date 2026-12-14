@@ -54,9 +54,8 @@ def _env_profile(project: str) -> dict:
     文件缺失或损坏返回 {}，由调用方降级处理（走 CLI 参数 / 语义登录兜底）。
     """
     try:
-        from core.ui import selector_map
-        safe = selector_map.safe_project(project)
-        p = os.path.join(os.getcwd(), "data", "projects", safe,
+        from core import project_config
+        p = os.path.join(project_config.project_dir(project),
                          "config", "env_profile.json")
         if os.path.isfile(p):
             with open(p, encoding="utf-8") as f:

@@ -51,6 +51,54 @@ def _key(provider: str = "glm") -> str:
     return model_config.api_key(provider)
 
 
+def _parse_stream_body(raw: bytes) -> dict:
+    """把 SSE 流（`data: {...}` 多行）拼成一次性响应的形状。
+
+    为什么必须走流式：上游网关的 ~190s 是「这个请求多久没字节回来」的窗口，
+    不是总时长窗口。整包等一次，慢模型必然 504；流式每几秒吐一段，同一份输出
+    就不会因为慢被判死。这里把增量拼回 content / tool_calls / usage，下游
+    parse_json 与 generate() 一行都不用改。
+    """
+    parts: list[str] = []
+    tools: dict = {}
+    usage: dict = {}
+    model = ""
+    for line in raw.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue                     # 空行、: keep-alive、event: 一律跳过
+        data = line[5:].strip()
+        if data in ("", "[DONE]"):
+            continue
+        try:
+            chunk = json.loads(data)
+        except ValueError:             # noqa: BLE001  断流/半截行跳过，整批不该陪葬
+            continue
+        if not isinstance(chunk, dict):
+            continue
+        model = chunk.get("model") or model
+        usage = chunk.get("usage") or usage
+        for ch in chunk.get("choices") or []:
+            if not isinstance(ch, dict):
+                continue
+            d = ch.get("delta") or {}
+            if d.get("content"):
+                parts.append(d["content"])
+            for tc in d.get("tool_calls") or []:
+                slot = tools.setdefault(tc.get("index", 0), {
+                    "id": "", "type": "function",
+                    "function": {"name": "", "arguments": ""}})
+                slot["id"] = tc.get("id") or slot["id"]
+                fn = tc.get("function") or {}
+                slot["function"]["name"] += fn.get("name") or ""
+                slot["function"]["arguments"] += fn.get("arguments") or ""
+    msg: dict = {"role": "assistant", "content": "".join(parts)}
+    if tools:
+        msg["tool_calls"] = [tools[k] for k in sorted(tools)]
+    return {"model": model, "usage": usage or {},
+            "choices": [{"message": msg, "finish_reason": "stop"}]}
+
+
 def chat(model: str, prompt, max_tokens: int | None = None,
          timeout: int | None = None) -> tuple[dict, float]:
     """单次 LLM 调用。max_tokens / timeout 不传就用 config/models.json 的默认值。
@@ -81,6 +129,11 @@ def chat(model: str, prompt, max_tokens: int | None = None,
     # 发哪个参数、关掉时发什么值，全由 config/models.json 的 thinking 模板决定
     # （DeepSeek=thinking、OpenAI=reasoning_effort、Gemini=thinkingConfig），代码不认厂商名。
     payload.update(model_config.thinking_payload(provider))
+    use_stream = model_config.streaming(provider)
+    if use_stream:
+        # include_usage：流式默认不回 usage，不加就丢掉 token 记账。
+        payload["stream"] = True
+        payload["stream_options"] = {"include_usage": True}
     # 端点差异只落在配置里：有的网关除 Authorization 还要会话 ID / 自定义 UA，
     # 由 config/models.json 的 provider.headers 声明，代码不认厂商名。
     req_headers = {"Authorization": f"Bearer {_key(provider)}",
@@ -95,7 +148,10 @@ def chat(model: str, prompt, max_tokens: int | None = None,
     t0 = time.time()
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            body = json.loads(r.read().decode("utf-8"))
+            raw = r.read()
+        # 端点不认 stream 时回的是普通整包：按首字节认出哪种，别按开关猜。
+        body = (_parse_stream_body(raw) if use_stream and raw.lstrip()[:5] == b"data:"
+                else json.loads(raw.decode("utf-8")))
         model_breaker.note_ok(model)
         return body, time.time() - t0
     except Exception as e:  # noqa: BLE001

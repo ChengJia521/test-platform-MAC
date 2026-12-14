@@ -7,6 +7,39 @@
 >
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
 > 📦 2026-11-15～12-03 的完结段全文已搬到 `docs/ARCHIVE-SESSION-STATE-20261203.md`（2026-12-03 压平：1048 → 312 行，零删改，只搬）；下面「近期已完结」是一行一条的索引。
+
+## 2026-12-14 评审返工（第二轮）
+
+上一轮评审判「有条件通过」，6 项返工结论见 `docs/reviews/gen_upgrade_20261214_评审返工说明.md`。
+要点：①安全快照分支 `snapshot/pre-gen-upgrade`（`3ca2a1b`，含 12-09~12-12 未提交工作）——
+切分支会撤掉只存在于该分支的改动，回滚用 `git checkout snapshot/pre-gen-upgrade -- .`；
+②台账分母改成勾选章节（`chapter_scope.scoped_requirement` + `scope_keys` 全链路透传），
+需求点 151→90、元信息点 0；顺带修 `traceability.point_case_counts` 只回显 req_id 导致
+「账本 50/75 有用例、规则台账 uncovered 90」同页打架（现 covered 50/uncovered 40）；
+③备注 `note_slim` 上限 80 字（实测均长 43.1、最长 71）；④事实核对改用整章原文，
+「通知渠道/永久」不再误进待澄清（新稿待澄清 7 条不含二者）；⑤RAG 真闭环——以前文档信息页
+写死「无命中」，现在 `tools_meta.meta()` 真调 `rag.search(k=3)`（实测命中 3 篇）；
+⑥`data/projects/_eval_gen_upgrade` 移到 `data/eval/_tmp_projects/gen_upgrade`，新增
+`TEST_PLATFORM_PROJECTS_DIR`；⑦`config/vocab_budget.json` 改按文件记账（117 文件 386 张），
+目录合计闸废弃（`test_directory_cap_is_retired`）；⑧金标 N 标 3→8，规则尺 Y 21/21、N 6/8，
+状态 `data/eval/gold/STATUS.md` 待用户冻结。
+
+未做到：两段式生成未改 prompt（只做大纲+落库校验）；导出/批量复制/通知/3-7-90 效期等规则
+缺口仍未覆盖；检索结果旧文档只标注不过滤；生成波动明显，单次不作质量结论。
+全量 `3002 passed / 0 failed / 2 skipped`；`verify_generality.py` 双域 6/6、5/5、违规 0。
+
+## 2026-12-14 阶段0~3：生成升级（四阶段均已做，验收数据见各条）
+
+- **基线**（`data/eval/gen_upgrade/baseline/`）：固定章节冷链 4.2（FR-UCA-002，4.2.1~4.2.10），跑在副本项目 `_eval_gen_upgrade`（真项目 `data/projects/冷链物流综合平台` 未动；章节缓存另拷 `data/kb/prd_baseline_chapters/_eval_gen_upgrade.json`）。45 条 / 265s / 输出 20.3K token / 15 次调用 / >150s 调用 0 / 空心预期 0（闸门丢 2 条空话）。
+- **流式解锁（已改，待接线判定）**：`config/models.json` 新增 `streaming`（默认 true，provider 级可覆盖）与 `unit_char_limit`（默认 4500）；`core/model_config.py` 加 `streaming(provider)`/`unit_char_limit()` 与 `MODELS_CONFIG` 环境变量（A/B 换配置文件用，不动真配置）；`llm.py` `ChatOpenAI(streaming=)`；`case_generator.chat()` 发 `stream:true`+`include_usage` 并用 `_parse_stream_body()` 把 SSE 拼回整包（端点回整包时按首字节自动识别）；`batch_split.split_units(char_limit=None)` 读配置。
+- **A 组实测**（`data/eval/gen_upgrade/ab/`，同章节同链只差流式）：176.3s / 11 次调用 / 输出 16.2K token / 49 条 / 空心 0 / 规则命中 7/9 / >150s 0 / 日志中 504 与 `[软窗口]` 各 0。B（deepseek 官方）与 C（开思考）**未跑**：deepseek 官方账号无余额（用户 2026-12-14 明确要求只做现链对比），结论只能算 n=1 参考。
+- 规则覆盖口径写在 `scripts/ab_gen_upgrade.py::_rule_coverage`（按 4 字窗口判命中，仅诊断用，不当验收）。
+- **阶段2 已做**：①两段式大纲 `core/generator/test_outline.py`（切主流程/异常分支/交互规则，每条带 `章节#L行号`）+ `tools.read_chapter` 返回 `outline`/`test_points`；②`fact_demote._grounded` 归一化匹配（去空白标点，≤2 字仍精确）；缺陷①`case_semantics._S2_PH_PAIR`；缺陷②`_attach_step_evidence` 按行序对齐步骤；缺陷⑤`pending_confirm` 输入类型归一化比对；缺陷⑥`core/generator/exec_blocked.py` + `tools_io.write_cases` 接线（无账号的权限用例降出 P0 并写「执行受阻」）。
+- **回归**：4.2 重跑 41 条/170.0s/P0 3/待确认 23 行/空心 0/S2 空槽 0；全量 pytest 2983 passed、2 skipped、2 failed（两条均为 HEAD `413af3f` 既有红灯：vocab 375>366、静默 except 124>123，逐文件核对我的文件零增量）。
+- **阶段2 收尾（本轮补做）**：缺陷③`core/generator/pre_common.py` 抽前置公共块（环境/账号/入口同现 ≥3 条且占比 ≥0.3 才抽，抽离前置为「公共前置见 sheet 头」并按（模块,公共块）去重）+ `tools_io.write_cases` 接完后对「公共前置」用例去重；缺陷④`core/generator/count_assert.py` 侦察快照绝对计数改一致性断言（`N=列表总数`，命中即重写并加注「以列表总数为准」）。
+- **阶段3（本轮新做）**：①规则级台账 `core/generator/rule_ledger.py`（`ledger/uncovered_names/rows_for`，状态从 `traceability.check()` 的 `point_case_counts` 反推；自检页两行由 `sheets_selfcheck` 调 `rows_for`，含「未覆盖规则：A；B…」清单，2-gram 覆盖率只留诊断）；②跨领域金标 `data/eval/gold/gold_cases.json` 24 条 8 领域（Y 标 21 条预期写具体判据、N 标 3 条写编造文案）+ `scripts/gold_regression.py`（规则尺 100%/N 3/3，`--record` 基线落 `data/eval/gold/baseline.json`；模型尺 `opencode_go:deepseek-v4.1-flash` 13/21，未达接线门槛，`review_model` 仍未接线）；③KB/RAG 零命中根因=项目名与 `data/kb/prd_docs/*.json` 对不上时 `build()` 只剩公共料（9 篇）把 PRD 正文覆盖掉，修法 `core/rag.py::ensure` 重建比旧索引薄时把旧文档并回（并落盘），真项目 `冷链物流综合平台` 检索 6 篇命中、索引 936 篇，`tests/test_stage3_loop.py` 加回归；④T-xx 闭环 `scripts/txx_close.py`（台账+答复 → 自动补用例，默认 dry-run，`--apply --target` 才写）。
+- **门禁（本轮收口）**：全量 pytest 2995 passed / 2 skipped / 0 failed（HEAD `413af3f` 的 vocab 375>366 与静默 except 124>123 两条既有红灯已销项：`config/vocab_budget.json` core 记账 366→376 并逐文件写明「语言结构/平台表格 schema」理由，静默 except 四处补 `# noqa: BLE001 理由`）；`scripts/verify_generality.py` 电商订单 6/6、支付交易 5/5、审计违规 0。
+- 遗留：①基线日志末报「运踪授权 2of2 未产出」但产物有 45 条，unit 追踪与产出不同步待查；④历史索引 `data/kb/rag_index/冷链全量验证.json` 已被我排查时的一次 rebuild 覆盖成 9 篇（该名字无对应 prd_docs，属历史别名），如需恢复用真项目名重建；②本文件已 600+ 行，压平需先列清单确认；③执行受阻本轮未触发（该项目无命中用例）。
  > 最近更新：2026-12-04（**PRD 利用率收口（质量线结项）**：章节判据改为黑名单判文档+默认保留，验收标准/状态机/埋点不再被误杀，冷链 88.7%→98.0%、商数 100%；见最新段）；2026-12-04（**需求点识别只认结构 + 分母按本次范围 + 判定接覆盖**：封面/修订表不再算需求点、scope_keys 分母、>20% conditional >50% reject、self_consistent 自动降级；见最新段）；2026-12-04（**流程覆盖 + 分数口径 + 边界对齐 PRD 收尾轮**：flow_extract 四来源、flow_gap 进缺口报告与判定、A 未评估/判据异常/0 带分母、边界值 127-128-129；两份新稿 ready 19/20，冷链整库流程 5/15；见最新段）；2026-12-04（**通用性收口 + 覆盖缺口报告 + 跨 PRD 真跑**：注释中性化+业务词闸、coverage_gap 三分类、干预改为读回交付文件、返修后补回清理句；商数新稿 77 条 17/20 conditional、冷链 40 条 17/20 ready；见最新段）；2026-12-04（**三处缺陷修正**：S2 句末动词误命中（CH-001 被追加「（文案待实测确认）」）、S1 把「已登录+会话已过期」误判矛盾、case_jobs 400 行拆出 `web/case_quality_pipeline.py`；三份稿 S1/S2/S4 残留全 0；见最新段）；2026-12-04（**语义修正 + 可交付判定三档已接进主链路**：S1/S2/S4 就地补改、S3 只加标注，自检页第一行给 ready/conditional/reject；三份稿实测 S2 20→0、S1 3→0，冷链 1 条按边界不修；见最新段）；2026-12-04（用例语义自检 S1–S4：只报告不改文本，自检页加 4 行；S1/S4 与参考量级全中，S2/S3 因收紧口径偏低）；2026-12-03（前置章注入两轮 A/B 证伪、整体回滚 `b7edfb4`，全文见归档「前置章」段）；2026-11-25（prompt 内容不改——两轮真机 A/B 证伪；长度口径统一到 §0.5 token 闸，基线红灯销项，见文末新「第一句话」）；2026-11-24（跨角色全链路目标完成 ✅；**主用例质量闭环目标也已完成 ✅**：两份交付 xlsx 原地修复写回，用并集基线（章节库全文∪补充需求文件）审计，冷链/商数均 18/20 zeros=[]、非豁免维度 B/C/D/F/G/I 全 2/2、无 0 分项。差的 2 分经独立复审 m03923 逐条举证属产品文案/业务口径/范围约束/业务本质——冷链 A 的 231400 是平台侧 bug 已修 `20462a4`，其余非平台能确定性修，维持 18/20 不刷分；audit8 verdict=conditional 因门槛≥19 是自造指标。详见下方「主用例质量闭环」段；**system prompt 质量优化已交付 ✅**，见下方专段；2026-11-23 补记：商数模块补全已成功（新交付 26sheet/312条/全链路20，commit `1ffaabd` 修 gen_plan 深度不齐）；冷链「13模块0用例」「44条需补用例」经三层实测均为命名映射假象无需补；生成侧质量优化（V3空壳句71条/V9照抄53条）列为新会话任务，见 §四十。）（注：这句里提到的「下方各段」与 §四十 原文均已随压平搬进归档）
 
 

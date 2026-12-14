@@ -69,13 +69,14 @@ def _requirements(project: str) -> tuple[str, list[dict]]:
     ch = kb_store.load_kb("prd_baseline_chapters", project) or {}
     keys = [k for k in ch if not (ch.get(k) or {}).get("title_only")]
     req = chapter_scope.compose(
-        keys, ch, extra="", change_text="",
-        background=chapter_scope.load_default_background(project), with_deps=True)
+        keys, ch, extra="", change_text="", brief=True,
+        background=chapter_scope.load_default_background(project)
+        + chapter_scope.sibling_sections(keys, ch), with_deps=True)
     return req, gen_plan.build(project).get("units") or []
 
 
 def gaps(project: str, requirement: str, cases: list[dict], soft: float = 0.15) -> list[dict]:
-    pts = traceability.extract_points(requirement)
+    pts = traceability.extract_points(requirement, tag_chapters=True)
     res = traceability.check(pts, cases, soft=soft, project=project)
     return list(res.get("uncovered") or [])
 
@@ -84,7 +85,7 @@ def _unit_text(unit: dict, ch: dict) -> str:
     keys = [k for k in (unit.get("keys") or []) if k in ch]
     return chapter_scope.compose(
         keys, ch, extra="", change_text="",
-        background=None, with_deps=False) if keys else ""
+        background=None, with_deps=False, brief=True) if keys else ""
 
 
 _EXC_KW = ("拦截", "拒绝", "失败", "超", "为空", "未", "异常", "不通过", "置灰", "不可")

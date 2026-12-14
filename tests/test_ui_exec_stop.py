@@ -41,6 +41,10 @@ def test_c_不该执行到():
 
 PROJECT = "_停止自测"
 
+# 进度从 allure-results 数结果文件，没装 allure-pytest 整轮都落不了结果——
+# 那不是「停止」逻辑的问题，别在每个测试里白等 60 秒的「第一条没跑完」。
+pytest.importorskip("allure_pytest", reason="进度断言依赖 allure 结果文件")
+
 
 @pytest.fixture()
 def run_ctx():

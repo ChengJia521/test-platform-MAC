@@ -27,7 +27,18 @@ _PROMPT = ("上一轮没有产出任何用例（草稿为空）。**不要再回
            "mode=update 追加；若确实没有可写的检查点，也要调用 write_cases "
            "返回空数组并说明原因。")
 
-__all__ = ["retry_message", "should_retry"]
+__all__ = ["retry_message", "should_retry", "force_write_message", "MAX_RETRIES"]
+
+# 轮次到顶仍在读、还没写过任何用例时的停读指令。实测：读到第 8 轮还在补页面
+# 字段，信息已经够了却不落库；这时再叫"继续读"只会接着读，必须明确叫停。
+_FORCE = ("轮次已经用尽。**立刻停止一切检索/读章节/查字段**——信息已足够。"
+          "本轮回复必须只包含 write_cases 工具调用（mode=generate），"
+          "写不出全部就写目前能确定的，宁可少写 3 条也不要本轮再读一次。")
+_FORCE_MARK = "轮次已经用尽"
+
+
+def force_write_message() -> HumanMessage:
+    return HumanMessage(content=_FORCE)
 
 
 def retry_message() -> HumanMessage:
@@ -48,5 +59,6 @@ def should_retry(state: dict, max_iterations: int) -> bool:
         return False                      # 从没调过工具 → 不误伤既有链路
     retried = sum(1 for m in messages
                   if isinstance(m, HumanMessage)
-                  and _MARK in str(getattr(m, "content", "")))
+                  and (_MARK in str(getattr(m, "content", ""))
+                       or _FORCE_MARK in str(getattr(m, "content", ""))))
     return retried < MAX_RETRIES

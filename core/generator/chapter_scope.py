@@ -138,6 +138,9 @@ def find_references(keys: list[str], chapters: dict) -> list[str]:
     """选中章节正文里**引用到的其他章节号**（只保留真实存在的章节，宁缺勿造）。
 
     返回按 chapters 原顺序排列的 key 列表（稳定顺序，便于复现与核对）。
+    同功能兄弟子节**不在**这里（默认开启的依赖扩展会把整块功能带进背景：
+    勾「功能描述」就带进「字段与业务规则」）；本批常驻的兄弟子节由调用方用
+    `sibling_sections` 显式加进 background。
     """
     have = set(keys)
     hits: set[str] = set()
@@ -149,14 +152,58 @@ def find_references(keys: list[str], chapters: dict) -> list[str]:
     return [k for k in chapters if k in hits]
 
 
+def _scope_hint(keys: list[str], has_bg: bool) -> str:
+    """重点段的归属标注：点名本批章节，并说明其余段只是背景。
+
+    实测（某项目 4.1 一章）：只写「只为本章生成用例」时，模型仍把同功能别的
+    子节、乃至别的功能的字段和操作当成本页的（「第 2 页列表/点击下一步」）。
+    所以除了说「只为本章」，还要说「背景不是本页」——只说能生成什么，不说
+    不能写什么，等于没设边界。不点名任何业务词。
+    """
+    own = "、".join(keys) or "本章"
+    # 行首用【】：这一段是写给模型的指令，不该被需求点抽取当成需求（放在行首
+    # 普通文字里会被切成一条「本次只为第 4.1.1 章生成用例…」的永远盖不住的点）。
+    hint = (f"【【测试范围】本次只为第 {own} 章生成用例。本章的要求以本段为准；"
+            "本段落之外的内容（含同功能其它子节）只是理解上下文，"
+            "写用例时只在原文明确属于本页的地方取材。")
+    if has_bg:
+        hint += "背景段不是本页，不得按其内容编写用例。"
+    return hint + "】"
+
+
+def sibling_sections(keys: list[str], chapters: dict) -> list[str]:
+    """同功能下的兄弟子章节（直接父节点相同），**只当背景**。
+
+    章节库按子节拆分存档（功能描述 / 主流程 / 字段与业务规则…），子节原文里的
+    「见 X.Y.Z」常被解析时丢掉。只认逐字引用时，勾了「功能描述」就只想让模型
+    读描述，字段表整块缺失——模型只能凭印象补字段与规则。这些子节只作为背景
+    上下文，不为它们单独生成用例。
+    """
+    have = set(keys)
+    hits: set[str] = set()
+    for k in keys:
+        parent = k.rsplit(".", 1)[0] if "." in k else ""
+        if not parent:
+            continue
+        for c in chapters:
+            if c != k and c.startswith(parent + ".") \
+                    and "." not in c[len(parent) + 1:] and c not in have:
+                hits.add(c)
+    return [k for k in chapters if k in hits]
+
+
 def compose(keys: list[str], chapters: dict, extra: str = "",
             change_text: str = "", background: list[str] | None = None,
-            with_deps: bool = False) -> str:
+            with_deps: bool = False, brief: bool = False) -> str:
     """统一入口：勾中章节=重点，依赖/额外背景=背景，变更=重点补充。
 
     with_deps=True 时把「被引用章节」（find_references）与 `background` 显式指定
     的章节一起作为背景带上；重点仍是 keys，**只为 keys 生成用例**。
     无背景时退化为 build_requirement，与 web 端历史行为完全一致。
+
+    brief=True：只是给模型定位章节用的背景摘要，不追加「三类都要覆盖」——
+    某章单独抽需求点时，这段摘要的末尾几句会被当成需求说明，分母里凭空多出
+    永远盖不住的条目（2026-12-09 实测未覆盖清单里出现「补充要求…」这类句子）。
     """
     bg: list[str] = []
     if with_deps:
@@ -167,9 +214,14 @@ def compose(keys: list[str], chapters: dict, extra: str = "",
             bg.append(k)
     bg = [k for k in chapters if k in set(bg)]      # 按原顺序稳定排列
     if not bg:
+        if brief:
+            return "\n\n".join(_seg(k, chapters) for k in keys)
         return build_requirement(keys, chapters, extra, change_text)
+    if brief:
+        return "\n\n".join(_seg(k, chapters) for k in keys + bg)
 
     focus_body = "\n\n".join(_seg(k, chapters) for k in keys)
+    focus_body += "\n" + _scope_hint(keys, has_bg=True)
     bg_body = "\n\n".join(_seg(k, chapters) for k in bg)
     segs = [BASELINE_LABEL + "\n" + bg_body,
             CHANGE_LABEL + "\n" + focus_body]
@@ -204,6 +256,22 @@ def load_default_background(project: str) -> list[str]:
         return [str(x).strip() for x in (val or []) if str(x).strip()]
     except Exception:            # noqa: BLE001  配置读失败不许拖垮生成链路
         return []
+
+
+def scoped_requirement(project: str, scope_keys: list[str]) -> str:
+    """本次生成范围的正文（只含勾选章节及其子章节，不掺背景依赖）。
+
+    自检页的「需求点账本/规则台账」与覆盖缺口统计必须用同一分母：两处各取一份
+    正文时，台账按全量抽点（含其它章节与头信息表），缺口统计按勾选章节抽点，
+    同一张自检页就会出现两个分母，台账那行必然显得覆盖极低（2026-12-14 实测
+    151 点 vs 80 点，直接把这批产物判成 reject）。
+    """
+    chapters = load_chapters(project) if project else {}
+    if not chapters:
+        return ""
+    keys = [k for k in chapters
+            if any(k == s or k.startswith(str(s) + ".") for s in (scope_keys or []))]
+    return build_requirement(keys, chapters) if keys else ""
 
 
 def full_requirement(project: str) -> str:

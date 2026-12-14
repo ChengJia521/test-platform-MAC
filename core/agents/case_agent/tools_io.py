@@ -77,7 +77,7 @@ def reset_pending() -> None:
 
 def set_context(project: str = "", kind: str = "", doc: str = "",
                 ver: str = "", chunk: int = 0, requirement: str = "",
-                fact_source: str = "") -> None:
+                fact_source: str = "", scope_keys: list | None = None) -> None:
     """登记本次生成的上下文（由 graph.run 在开跑前调用）。
 
     project/kind 给工具参数兜底；doc/ver 写进附加 sheet 的「依据文档」列（不传
@@ -95,11 +95,40 @@ def set_context(project: str = "", kind: str = "", doc: str = "",
                kind=str(kind or "").strip(),
                doc=str(doc or "").strip(), ver=str(ver or "").strip(),
                chunk=int(chunk or 0), requirement=str(requirement or ""),
-               fact_source=str(fact_source or "").strip())
+               fact_source=str(fact_source or "").strip(),
+               scope_keys=[str(k) for k in (scope_keys or [])])
 
 
 def get_context() -> dict:
     return dict(_ctx_box())
+
+
+_TP_REF = re.compile(r"TP-\d{1,3}")
+
+
+def coverage_missing(cases: list[dict]) -> list[str]:
+    """大纲里没有被任何用例备注点到名的测试点（按原顺序，最多 10 条）。"""
+    want = get_outline()
+    if not want:
+        return []
+    hit: set[str] = set()
+    for c in cases or []:
+        blob = "%s %s" % (c.get("备注") or "", c.get("用例标题") or "")
+        hit.update(_TP_REF.findall(blob))
+    return [x for x in want if x not in hit]
+
+
+def set_outline(points: list | None) -> None:
+    """登记最近一次 read_chapter 的测试点（TP-xx）。落库时据此点名漏点。
+
+    分工：大纲在 read_chapter 现算（随章节变），这里只暂存最近一份——
+    生成是一条章节一条章节读的，模型落库时对照的就是它刚读完那一章的点。
+    """
+    _ctx_box()["outline"] = [str((p or {}).get("id") or "") for p in (points or [])]
+
+
+def get_outline() -> list[str]:
+    return [x for x in (_ctx_box().get("outline") or []) if x]
 
 
 def _resolve_project(given: str, tool_name: str) -> str:
@@ -178,6 +207,20 @@ def write_cases(cases_json: str, mode: str = "generate", target_run_id: str = ""
         # 对齐就对齐。自查门禁与写盘都看修好的这份——纯格式问题让模型返修要整批
         # 重写（单轮 30~160s），而这是确定性变换，不该消耗轮次。
         cases = _repair.repair(normalized)
+        # 没登记账号的权限类用例标「执行受阻」并让出 P0：跑不了的用例不该占最高档。
+        try:
+            from core.generator import exec_blocked as _eb
+            _eb.mark(cases, project)
+        except Exception:  # noqa: BLE001  标记是增强，失败不该挡落库
+            pass
+        # 大纲覆盖校验：read_chapter 给了 TP-xx 清单，这里点名没被任何用例覆盖的点。
+        # 只报不拦——漏点该让模型自己补（它会拿这条结果再调一次 update），
+        # 平台替它编一条用例才是真丢覆盖。
+        try:
+            unexpanded = coverage_missing(cases)
+            _ctx_box()["outline_missing"] = list(unexpanded)
+        except Exception:  # noqa: BLE001  校验失败不该挡落库
+            unexpanded = []
         fixed = _repair.stats(normalized, cases)
         # 标题为空的行写不进表（也就执行不了）。丢弃数必须回到模型和调用方：
         # 静默丢弃会让「提交 15 条、文件里只有 9 条」这种事故查不出来
@@ -199,6 +242,12 @@ def write_cases(cases_json: str, mode: str = "generate", target_run_id: str = ""
                "run_id": rec["name"], "file": rec["file"],
                "sheets": rec["sheets"],
                "target_run_id": target_run_id or None}
+        if unexpanded:
+            res["未展开测试点"] = (
+                f"{len(unexpanded)} 个测试点还没有任何用例覆盖："
+                + "、".join(unexpanded[:10])
+                + ("…" if len(unexpanded) > 10 else "")
+                + "。请为这些点补用例（备注带 TP 编号）后用 mode=\"update\" 重新提交。")
         if fixed.get("修复"):
             res["格式修复"] = (f"{fixed['修复']} 条的步骤/预期已自动对齐"
                               f"（{fixed['对齐前']} → {fixed['对齐后']}/{fixed['总数']}），"

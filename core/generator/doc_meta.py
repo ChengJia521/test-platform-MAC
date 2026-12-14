@@ -18,6 +18,9 @@ import re
 _META_TERMS = (
     "文档|版本|日期|作者|编制|审核|修订|产品|研发|设计|测试|项目|状态|负责人"
     "|评审|名称|编号|密级|等级|创建|更新|适用|范围|说明|内容|值|字段|属性|键|序号|项"
+    # 需求头信息表（FR 头表）改按结构识别，见 is_fr_head_table：靠「表头 + 功能编号行」
+    # 判，不再把「优先级/功能/类型」这类裸词并进术语表——那样「功能类型 / 用户类型」
+    # 这种真实字段也会被当成元信息吞掉（2026-12-14 评审 E）。
     "|最后|首次|当前|最近|关联|变更|原因|修订人|发起|归档|需求单|业务方|审批|"
     "评审人|参与|相关方|会议|结论"
 )
@@ -79,6 +82,25 @@ def is_meta_header(cells: list[str]) -> bool:
     """表头两列就是「项目/内容」这类元信息表头。"""
     cells = [_norm(c).replace(" ", "") for c in cells if _norm(c)]
     return len(cells) == 2 and (cells[0], cells[1]) in _META_HEADERS
+
+
+_FR_NO = re.compile(r"^(?:功能编号|用例编号|需求编号|FR)[\s:：-]*(?:[A-Z]{1,4}-)?\d*$")
+
+
+def is_fr_head_table(header: list[str], rows: list[list[str]]) -> bool:
+    """FR 头表：表头是「项目|内容」这类两列元信息表头，且表内有一行是「功能编号」。
+
+    为什么不用词表：词表判据分不清「优先级」是头表字段还是页面真实字段，
+    一扩就把 `功能类型 / 用户类型` 这类字段也判成元信息（评审 E 的回归点）。
+    结构判据只认「这确实是那份功能头表」，多一份证据、少一分误伤。
+    """
+    if not is_meta_header(header):
+        return False
+    for row in rows or []:
+        first = _norm(row[0]) if row else ""
+        if _FR_NO.match(first.replace(" ", "")):
+            return True
+    return False
 
 
 def is_meta(text: str) -> bool:

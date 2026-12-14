@@ -20,7 +20,9 @@ def test_paths_from_prd_quoted_menu(monkeypatch):
 def test_targets_empty_hints_returns_nothing():
     # hints 空 = 调用方没点目标页，不许自作主张跑登录点菜单
     assert recon_path.targets("冷链物流综合平台", []) == []
-    assert recon_path.targets("冷链物流综合平台", ["社会主体"]) != []
+    # 「社会主体」不在本项目 PRD 的菜单路径里 → 不点（宁缺勿造），这里锁的是
+    # 「有 hint 也未必命中」；命中与否只看 PRD 原文里有没有这条菜单。
+    assert recon_path.targets("冷链物流综合平台", ["社会主体"]) == []
 
 
 def test_paths_without_prd_returns_empty():

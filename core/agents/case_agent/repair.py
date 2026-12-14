@@ -152,9 +152,19 @@ def repair_case(case: dict) -> dict:
 
 
 def repair(cases: list[dict]) -> list[dict]:
-    """整批格式自愈（幂等：修好的结果再跑一次不变）。"""
-    return [repair_case(c) if isinstance(c, dict) else c
-            for c in (cases or [])]
+    """整批格式自愈（幂等：修好的结果再跑一次不变）。
+
+    末尾顺带瘦身备注列：备注只留本条 T 编号 + 执行受阻标记 + 清理句，台账复述/
+    判据参考/控件与入口警示在「待澄清清单」页已有完整一份（2026-12-14 评审返工，
+    实测单条 230~273 字，真判定理由被埋掉）。幂等，重复落盘不变。
+    """
+    out = [repair_case(c) if isinstance(c, dict) else c for c in (cases or [])]
+    try:
+        from core.generator import note_slim
+        note_slim.slim(out)
+    except Exception:  # noqa: BLE001  瘦身是增强，失败不该挡落库
+        pass
+    return out
 
 
 def _page_signature(cases: list[dict]) -> dict[str, set[str]]:

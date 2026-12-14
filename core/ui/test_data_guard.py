@@ -46,7 +46,8 @@ def _patterns(project: str) -> list[re.Pattern]:
     try:
         from core.ui import selector_map
         safe = selector_map.safe_project(proj)
-        p = os.path.join(os.getcwd(), "data", "projects", safe,
+        from core import project_config
+        p = os.path.join(project_config.project_dir(safe),
                          "config", "test_data_patterns.json")
         if os.path.isfile(p):
             d = json.load(open(p, encoding="utf-8"))

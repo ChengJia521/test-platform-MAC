@@ -41,6 +41,14 @@ report_tool.html 报告（五章 + Excel 统计）
 | 缺陷推送（三红线：默认 dry-run/只推产品缺陷/指纹幂等） | `core/defect_push.py` | ✅ |
 | 意图路由（长词加权/置信度门/三层词表） | `core/intent_router.py` | ✅ |
 | 模型配置（单文件热加载，改完即生效、不用改代码） | `config/models.json` + `core/model_config.py` | ✅ |
+| 流式调用（SSE，避免长输出撞网关 ~190s 504；`streaming` 开关，provider 级可单独关） | `core/generator/case_generator.py` + `core/agents/case_agent/llm.py` | ✅ |
+| 两段式生成（先按 PRD 原文切测试点大纲带 `章节#L行号`，读章节时一并返回，再逐点展开用例） | `core/generator/test_outline.py` + `core/agents/case_agent/tools.py::read_chapter` | ✅ |
+| 执行受阻标记（权限类用例但项目没登记账号 → 降出 P0 并在备注写明） | `core/generator/exec_blocked.py` + `core/agents/case_agent/tools_io.py::write_cases` | ✅ |
+| 前置条件公共块抽离（重复 ≥30% 的行提到交付说明，用例里只留差异项并重新编号） | `core/generator/pre_common.py` + `scripts/postprocess.py` 阶段 `wording`/`note` | ✅ |
+| 快照绝对计数改一致性断言（PRD 没写的「共 N 条」→「数量与列表总数一致」，原数字留备注） | `core/generator/count_assert.py` + `scripts/postprocess.py` 阶段 `wording` | ✅ |
+| 规则级追溯台账（PRD 原子规则→用例号，自检页按规则名列未覆盖；2-gram 仅作诊断） | `core/generator/traceability.py::ledger` + `core/agents/case_agent/sheets_selfcheck.py` | ✅ |
+| 跨领域人工金标回归（24 条 8 领域，Y 标通过率 + N 标判住数双闸，退化即红） | `data/eval/gold/` + `scripts/gold_regression.py` |；模型尺需 `--model` 且金标预期写具体判据，弱模型实测 12/21 未达接线门槛 |
+| T-xx 答复闭环（产品答复→自动补用例，否定答复跳过，dry-run 默认） | `scripts/txx_close.py` | ✅ |
 | CI 门禁（单测条数/审计/可判定率/通过率，采不到数必红） | `scripts/ci_gate.py` | ✅ |
 | 数据工厂（声明式造数：车牌池/场景词/一案一模板） | `core/data_factory/` | ✅ |
 | 字段校验矩阵（生成后确定性补逐字段正反校验，长度区间双向） | `core/generator/field_spec.py` + `field_matrix.py` | ✅ |
@@ -109,6 +117,40 @@ python scripts/platform_cli.py validate data/projects/我的项目/config/precon
 127/128/129 三条边界值；没写上限时写「具体上限需求未写明，以实测为准」，不再写死「50 个字符」。
 结项判据见 `docs/用例质量结项标准.md`。
 判据与干预边界见 `docs/PROJECT_PROMPT.md` §四。
+
+**2026-12-14 评审返工（口径有变，看这四条）**：
+
+- **台账分母只认勾选章节**：自检页「需求点账本」与「覆盖缺口」现在同一个分母
+  （`chapter_scope.scoped_requirement(项目, scope_keys)`，勾选章节正文）。以前一个用整份需求
+  151 点、一个用勾选章节 80 点，缺口清单会把 `优先级/P0` 这类元信息当未覆盖需求点名。
+  **在哪改**：前端勾章节 → `web/case_jobs.py` 把 `scope_keys` 透传到 `graph.run`
+  → `tools_io.set_context` → `tools_meta.meta` 落进文档信息页。**怎么验证**：生成后看
+  自检页「需求点账本」分母 == 勾选章节点数，且清单里没有元信息项。
+- **备注 ≤80 字，噪声搬去待澄清清单**：`core/generator/note_slim.py` 只留 `T-xx` 编号 +
+  `TP-xx` 大纲编号 + 【待确认】一句话 + 清理句；台账复述、判据参考原文、控件警示不再挤进备注
+  （它们已在自检页/待澄清清单）。截断时优先保住 T/TP 编号——大纲覆盖校验靠它点名。
+  漏掉的点写进自检页「测试点大纲」一行（`未展开 N 个：TP-03、TP-05…`）。**怎么验证**：生成稿备注均长与最大长度落在导出报告
+  `备注长度` 一行。
+- **事实核对用整章原文**：`case_marks` 判「待澄清/编造」时把分批生成用的片段与整章原文
+  拼起来核对（分批会把片段外的真字段判成臆造）。**怎么验证**：PRD 里有字面原文的字段
+  （如「通知渠道」「永久」）不应出现在待澄清清单，出现即回归。
+- **测试点大纲有落库校验**：`read_chapter` 现算 `TP-xx` 测试点清单并要求用例备注写覆盖的
+  点号；`write_cases` 会把没被任何用例覆盖的点逐条点名（`未展开测试点`），模型据此补用例。
+  **怎么验证**：落库结果里出现 `未展开测试点` 说明漏点被抓到了；备注里能看到 `TP-03` 这类编号。
+- **RAG 真的会被调用**：检索结果由交付管线按本次需求真调 `core.rag.search(项目, 需求, k=3)`
+  产出（`delivery_pipeline` 里原来写死 `"rag_hits": 0`，文档信息页于是恒显示「无命中/未执行」）。
+  现在只可能是「命中 N 篇 / 已检索未命中 / 检索失败」三种之一；自检页同步显示同一句。
+- **项目根目录只有一个来源**：`core/project_config.project_dir()` 统一读
+  `TEST_PLATFORM_PROJECTS_DIR`，环境档案（`config/env_profile.json`）、选择器、
+  跳过规则、跳过清单都从它取。评估区要连配置一起拷，只拷 cases 会读不到环境档案，
+  前置条件就退化成通用兜底（2026-12-14 评审 B）。
+- **共享层词表按文件记账**：`config/vocab_budget.json` 已有 `files` 逐文件上限，
+  `dirs` 目录合计闸已废弃（合计会被别的文件摊平），`tests/test_no_new_hardcoded_vocab.py`
+  会拦住重新加目录上限。
+- **元信息表按结构判，不按词表**：PRD 的 FR 头表（表头 `项目|内容` 且有「功能编号」行）整表
+  排除（`doc_meta.is_fr_head_table` + `trace_match` 表格状态机）；已撤回把
+  「优先级/功能/类型」这类裸词并进术语表的做法——那样 `功能类型 / 用户类型` 这种真实字段
+  会被当成元信息吞掉。**怎么验证**：`tests/test_rework_20261214.py::test_fr_head_table_structural_not_wordlist`。
 ## 多项目复用与配置外置
 
 配置分两层，**平台级管全局，项目级管差异**：

@@ -31,6 +31,10 @@ _SYSTEM = """你是资深测试设计专家。基于给定的需求片段编写�
 3. 步骤用文字描述真实页面操作，写明以谁操作；不要写纯技术实现链路（前端/服务/接口/第三方内部调用），
    也不要接口级动作（调用接口/服务端返回）。
 4. 预期结果必须可判定（写明具体状态/提示/数据变化），禁止"按规则处理/以实测为准"这类空话。
+   预期只能写**执行人在页面上看得见的变化**：列表某列显示什么值、页面提示什么、条数变
+   成多少、跳到哪里。禁止写后台实现——例如"服务端校验后建立绑定""系统自动刷新"
+   "数据写入数据库"，这些执行人看不到、无法判定；改写成它导致的页面结果（某行某列
+   显示某值 / 某按钮置灰 / 列表新增 N 行）。写不出页面结果的，这条就不写。
 5. 写「串得起来」的链路：多种业务主体接力（发起方→处理方→结果回流→发起方再操作），
    或**单一角色但跨 ≥2 个页面**的主流程（如进入门户→绑定资源→申请授权→查看结果）。
    只有单一角色且全程不跨页面的增删改查（同一列表页翻页/导出）不要写在这里。
@@ -64,6 +68,31 @@ _API_STEP = re.compile(
     r"|HTTP|API|json报文|调用服务", re.I
 )
 _BRACKET = re.compile(r"【([^】]{1,12})】")
+
+# 后台实现语言：描述的是「系统内部怎么做」，执行人在页面上核不到（2026-12-09 实测：
+# 链路用例预期写成「服务端校验所有人一致后直接建立绑定」「关系状态更新为已绑定」，
+# 与页面级用例的「该车「绑定状态」显示「已绑定」」讲同一件事，却判不了 PASS/FAIL）。
+# 判据是句式不是业务词：出现这些词且**同句没有**页面可观测量（「」取值/数字/显示/
+# 转为/置灰…）时，这一句判为后台语言。
+_BACKEND = re.compile(
+    r"服务端|后端|数据库|数据写入|写入数据库|接口|缓存|队列|回调|落库|报文|请求|响应"
+    r"|同步至|推送至|持久化|校验通过后|处理后|系统自动")
+_OBSERVABLE = re.compile(r"「[^」]+」|\d|显示|展示|变为|转为|置灰|不可|提示|跳转|不显示|出现")
+
+
+def _backend_lines(exp: str) -> list[str]:
+    """预期里既像后台实现、又给不出页面观测量的句子。
+
+    判定口径（2026-12-09 第二版）：按**分号/换行**切句——后台语言常与页面结果
+    混在同一个分句里（「提交成功，服务端校验所有人一致后直接建立绑定」），按句号
+    切会把「提交成功」的观测量借给后台句，永远判不出来。切完再抹掉编号。
+    """
+    bad = []
+    for line in re.split(r"[；;\n]", str(exp or "")):
+        s = re.sub(r"^\s*\d+[.、)]\s*", "", line).strip()
+        if s and _BACKEND.search(s) and not _OBSERVABLE.search(_BACKEND.sub("", s)):
+            bad.append(s)
+    return bad
 
 # PRD 通用结构标记（非业务词）：命中说明该章在描述端到端流程/状态/接力。
 # 领域 PRD（购物/支付/请假）的角色词不在 chain_matrix 词表里，靠结构信号兜底选章节。
@@ -121,7 +150,7 @@ def _pick_sources(chapters: dict, fragments: list[dict], max_chapters: int) -> l
     return candidates[:max_chapters]
 
 
-def _chain_block(fragments: list[dict]) -> str:
+def _chain_block(fragments: list[dict], covered: list[str] | None = None) -> str:
     lines = [
         "【跨模块链路片段（来源章节号可追溯）】",
         "下列片段摘自需求文档，描述页面/角色间接力关系。请把它们串成端到端链路用例：",
@@ -133,6 +162,13 @@ def _chain_block(fragments: list[dict]) -> str:
         lines.append("- %s：%s（来源 %s）" % (
             f["module"], " → ".join(f["chain"]), ",".join(f["sources"][:4])
         ))
+    if covered:
+        # 已单独成文的页面级用例：链路用例要写的是「把页面串起来之后才出现的结果」
+        # （跨页回流、许可生效后的自动状态、多步之后的幂等），不是把其中某一页的
+        # 单步场景再叙述一遍。只给标题、不给正文——不让模型照着页面级用例抄。
+        lines.append("【已单独成文的页面级用例：下列场景已有独立用例，链路用例请写它们"
+                     "串起来之后的新结果，不要重复其中单步场景】")
+        lines.extend(f"- {t}" for t in covered[:80])
     return "\n".join(lines)
 
 
@@ -161,13 +197,19 @@ def quality_filter(cases: list[dict]) -> tuple[list[dict], dict]:
     判据是模型标注的涉及角色去重 ≥2 —— 不写死角色词表（枚举不完，领域 PRD 抽不出）。
     """
     kept: list[dict] = []
-    dropped = {"空话预期": 0, "接口级步骤": 0, "链路不完整": 0, "单主体": 0, "重复": 0}
+    dropped = {"空话预期": 0, "接口级步骤": 0, "链路不完整": 0, "单主体": 0, "重复": 0,
+               "后台语言预期": 0}
     seen: set[str] = set()
     for c in cases:
         exp = str(c.get("预期结果") or "")
         steps = str(c.get("测试步骤") or "")
         if not exp.strip() or _EMPTY_EXPECT.search(exp):
             dropped["空话预期"] += 1
+            continue
+        # 预期写的是系统内部怎么实现、给不出页面上看什么：执行人判不了 PASS/FAIL，
+        # 这种条目比缺一条更糟（评审会当成已验证过的断言）。整条不入表。
+        if _backend_lines(exp):
+            dropped["后台语言预期"] += 1
             continue
         if _API_STEP.search(steps):
             dropped["接口级步骤"] += 1
@@ -246,11 +288,13 @@ def _journey_block(chapters: dict) -> tuple[str, list[str]]:
 
 def generate(chapters: dict, project: str, invoke=None,
              max_chapters: int = _MAX_CHAPTERS,
-             chunk_chars: int = _CHUNK_CHARS) -> tuple[list[dict], dict]:
+             chunk_chars: int = _CHUNK_CHARS,
+             covered: list[str] | None = None) -> tuple[list[dict], dict]:
     """链路片段 + 原文 → 独立调模型 → 闸门过滤。
 
     invoke 可注入（签名 ``(messages) -> reply``，reply 有 ``.content``），
     便于单测不烧 token。返 (用例, 统计)；无链路信号时返回空，不硬编。
+    covered：本次交付稿里已有用例的标题，下发给模型让它避开重复的单步场景。
     """
     data = cm.extract(chapters)
     fragments = data["fragments"]
@@ -274,7 +318,7 @@ def generate(chapters: dict, project: str, invoke=None,
     stats["journeys"] = journey_names
     human = (
         ((journey_text + "\n\n") if journey_text else "")
-        + _chain_block(fragments)
+        + _chain_block(fragments, covered)
         + "\n\n====== 章节原文 ======\n" + material
         + "\n\n请为上述链路编写端到端跨角色/跨页面用例，每条严格按"
           "「发起方操作 → 处理方 → 结果回流 → 发起方再操作」串联，覆盖每个分支。"

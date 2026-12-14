@@ -43,6 +43,28 @@ def meta() -> dict:
     meta.update({"requirement": req} if req else {})
     # project：事实核对维要靠它加载侦察快照（控件是否真在页面上）。
     # 没有它，控件核对只能查需求原文，看不到环境事实。
+    # scope_keys：本次勾选的章节号。自检页的「需求点账本/规则台账」要靠它把
+    # 分母限定在同一次生成范围，否则台账按全量原文抽点、缺口统计按章节抽点，
+    # 同一页两个分母（2026-12-14 实测 151 vs 90，产物被误判 reject）。
+    keys = [str(k) for k in (box.get("scope_keys") or []) if str(k).strip()]
+    if keys:
+        meta["scope_keys"] = keys
+    # RAG 检索状态：生成路径此前从没真调过检索，文档信息页永远写「未执行」，
+    # 库修好了也没进闭环（2026-12-14 评审指出）。这里按本次生成需求做一次实测
+    # 检索，命中/未命中都如实落到文档信息页；异常不外抛，不让检索坏了挡写盘。
+    try:
+        from core import rag as _rag
+        _q = str(box.get("requirement") or "")[:120].replace("\n", " ").strip()
+        _p = str(box.get("project") or "").strip()
+        if _q and _p:
+            _hits = _rag.search(_p, _q, k=3) or []
+            meta["rag"] = (f"命中 {len(_hits)} 篇：" + "、".join(
+                str((h or {}).get("title") or "")[:20] for h in _hits[:3])
+                if _hits else "已检索，未命中（本次需求与知识库无交集）")
+    except Exception as e:  # noqa: BLE001  检索只是留痕，不该影响落库
+        meta["rag"] = f"检索失败（{type(e).__name__}）"
+    if box.get("outline_missing"):
+        meta["outline_missing"] = list(box.get("outline_missing") or [])
     proj = str(box.get("project") or "").strip()
     if proj and proj != DEFAULT_PROJECT:
         meta["project"] = proj

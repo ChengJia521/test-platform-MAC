@@ -68,5 +68,6 @@ def _drop_storage(reason: str = "") -> None:
 def state_path(project: str, root: str = "") -> str:
     """<项目> 的登录态默认落盘路径（生成器/验收脚本统一从这里取）。"""
     base = root or os.getcwd()
-    return os.path.join(base, "data", "projects", project, "data",
+    from core import project_config
+    return os.path.join(project_config.project_dir(project), "data",
                         "ui_storage_state.json")

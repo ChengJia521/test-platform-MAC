@@ -47,7 +47,8 @@ def rules_path(project: str) -> str:
     if got:
         return got
     safe = re.sub(r"[\\/:*?\"<>|]", "-", str(project or "").strip()) or "未命名"
-    return os.path.join(_ROOT, "data", "projects", safe, "data", "skip_rules.json")
+    from core import project_config
+    return os.path.join(project_config.project_dir(safe), "data", "skip_rules.json")
 
 
 def clear_cache() -> None:

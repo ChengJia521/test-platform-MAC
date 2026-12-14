@@ -61,7 +61,8 @@ SYSTEM = """你是测试用例预期结果改写器。只输出JSON数组，数�
 4. 每一条预期都必须自带至少一个能直接在页面看到的可核落点：阿拉伯数字、「真实取值」、或"显示/展示/加载/回显/保持不变/一致/置灰/可见/提示/不显示"等状态词。
 5. 描述系统内部动作或机制（回到第一页、保持未丢失、地址栏为、下钻、打点、回写、取数、锁定、回填）时，改写成用户在页面上实际看到的结果，例如"分页显示第 1 页""三个区域显示内容保持不变""地址栏显示的值与配置一致""地图显示对应车辆点位""字段回显真实取值""相关字段置灰不可编辑"。落点必须是原文语义的等价表述，不得凭空编造数值或控件名；需求与步骤都没有页面表现的，追加"（页面表现【待确认】）"。
 6. 禁止「页面可见/系统正常/显示XX页面」空话，禁止照抄PRD功能描述句。
-7. 不编造步骤和需求里都没有的数值；缺的写「【待确认】」"""
+7. 不编造步骤和需求里都没有的数值；缺的写「【待确认】」。
+8. 只输出「预期结果」整段，不得输出或复述前置条件、测试步骤、备注。"""
 
 # pass2：pass1 改不动的顽固裸行，只挑该行聚焦逐行改写（行级输入比整用例更易引导模型补落点）
 SYSTEM2 = """你是预期结果逐行修订器。输入是若干条"缺少可核落点"的预期行及其所属用例的步骤。只输出JSON数组，数组外无任何文字：[{"用例标题":"<原样>","原行":"<原样>","新行":"<改写后>"}]
@@ -334,24 +335,10 @@ def repair(cases: list[dict], req: str, model: str = MODEL) -> dict:
 
 
 def _write_xlsx(src: str, dst: str, cases: list[dict]) -> None:
-    from openpyxl import load_workbook
-    wb = load_workbook(src)
-    patched = 0
-    for ws in wb.worksheets:
-        head = [str(c.value or "").strip() for c in ws[1]]
-        if head[:5] != COLS[:5]:
-            continue
-        idx = {str(r[1].value or "").strip(): r for r in ws.iter_rows(min_row=2)
-               if r[1].value}
-        for c in cases:
-            row = idx.get(str(c.get(COL_TITLE) or "").strip())
-            if row and len(row) >= 5:
-                row[4].value = c[COL_EXPECT]
-                patched += 1
-    if not patched:
-        raise RuntimeError("找不到可回填的用例行（表头/标题不匹配）")
-    wb.save(dst)
+    """把返修结果写回（实现在 case_repair_io：只碰预期列，保护其他阶段的修正）。"""
+    from scripts.case_repair_io import write_xlsx
 
+    write_xlsx(src, dst, cases)
 
 def main() -> int:
     ap = argparse.ArgumentParser()

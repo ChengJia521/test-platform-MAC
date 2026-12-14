@@ -191,6 +191,14 @@ def check(cases: list[dict], requirement: str,
                     "ref": ref, "case": str(case.get("用例标题"))[:40],
                     "section": title,
                     "why": f"【{ref}】页面快照里有、需求本章节没写，确认是否本页入口"})
+            elif ref and ref in text:
+                # 原文里真有这个控件（只是没长在本节的步骤行）：与 fact_refs 同口径，
+                # 判「确认归属」而不是「编造」——否则审计编造数会高于事实核对，
+                # 同一条用例两处结论打架（2026-12-14 评审 D）。
+                rep.weak.append({
+                    "ref": ref, "case": str(case.get("用例标题"))[:40],
+                    "section": title,
+                    "why": f"【{ref}】需求原文出现过但不在本章节步骤行，确认归属"})
             else:
                 rep.items.append({
                     "kind": "invented", "ref": ref, "case": str(case.get("用例标题"))[:40],

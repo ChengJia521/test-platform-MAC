@@ -39,8 +39,9 @@ def _requirements(project: str) -> str:
     if not keys:
         return ""
     return chapter_scope.compose(
-        keys, ch, extra="", change_text="",
-        background=chapter_scope.load_default_background(project), with_deps=True)
+        keys, ch, extra="", change_text="", brief=True,
+        background=chapter_scope.load_default_background(project)
+        + chapter_scope.sibling_sections(keys, ch), with_deps=True)
 
 
 def _case_sheets(wb) -> list:

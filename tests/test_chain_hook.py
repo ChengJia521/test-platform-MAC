@@ -22,7 +22,7 @@ def _xlsx(tmp_path):
 def _patch(monkeypatch, cases=None, stats=None, raise_exc=None):
     import core.generator.chain_cases as cc
 
-    def fake(_chapters, _project):
+    def fake(_chapters, _project, covered=None):
         if raise_exc:
             raise raise_exc
         return (cases or []), (stats or {"raw": 0, "kept": 0})

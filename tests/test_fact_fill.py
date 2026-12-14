@@ -14,6 +14,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from core.generator import expect_clean          # noqa: E402
 from core.generator import fact_fill as ff        # noqa: E402
 from core.ui import state_facts as sf            # noqa: E402
 
@@ -201,11 +202,17 @@ def test_demote_unref_keeps_requirement_text():
 
 
 def test_demote_unref_marks_text_placeholder_for_non_location():
-    case = {"用例标题": "【异常】甲", "预期结果": "1、页面提示「必填项未填」。", "备注": "原备注"}
+    case = {"用例标题": "【异常】甲", "预期结果": "1、页面出现失败或降级提示「必填项未填」。", "备注": "原备注"}
     out, stat = ff.demote_unref([case], "需求里没写这句提示", "无此项目")
     assert stat["text"] == 1
-    assert "（文案以实测为准）" in out[0]["预期结果"]
+    # 降级这一步把占位剥掉了（这里只关心「降级了什么」，预期列的收口形态由
+    # 后处理 expect_clean 按句法判：说了后果的留「页面出现失败或降级提示」）。
+    assert "【待确认" not in out[0]["预期结果"]
     assert "原备注" in out[0]["备注"]
+    cleaned, _ = expect_clean.strip(out)
+    assert "（文案以实测为准）" not in cleaned[0]["预期结果"]
+    assert "失败或降级提示" in cleaned[0]["预期结果"]
+    assert "实际为准" in cleaned[0]["预期结果"] or "原备注" in cleaned[0]["备注"]
 
 
 def test_demote_unref_ignores_case_without_quotes():

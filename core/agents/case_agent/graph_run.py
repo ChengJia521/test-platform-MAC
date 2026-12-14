@@ -69,7 +69,8 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
              existing_cases: list[dict] | None = None,
              project: str = "未命名项目", kind: str = "ui",
              doc: str = "", ver: str = "", on_step=None, chunk: int = 0,
-             diff_text: str = "", fact_source: str = "") -> dict:
+             diff_text: str = "", fact_source: str = "",
+             scope_keys: list | None = None) -> dict:
     """跑一次用例生成。
 
     返回 {cases, count, quality, end_reason, steps, iteration}。
@@ -108,7 +109,7 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
     # 生成的），不注入就会一律落「未命名项目」目录。
     agent_tools.set_context(project=project, kind=kind, doc=doc, ver=ver,
                             chunk=chunk, requirement=requirement,
-                            fact_source=fact_source)
+                            fact_source=fact_source, scope_keys=scope_keys)
     # 打回反哺：把本项目历史口径带进首轮指令（没有可用历史就是一串空字符串，
     # 提示词逐字不变）。取不到不该让生成起不来——它是增益不是依赖。
     from core.generator import lesson_inject as _li
@@ -164,14 +165,15 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
         "timings": [],
         "end_reason": "",
     }
-    config = {"recursion_limit": max_iterations * 2 + 2}
+    config = {"recursion_limit": max_iterations * 2 + 8}
+    # 兜底轮（轮次用尽后"只许写"）要分两段：tools→force→model，固定多给几圈
     if on_step is None:
         out = app.invoke(state, config)
     else:
         # log 在 CaseState 上是 operator.add，每个 chunk 只带本轮新增，
         # 所以要自己累积成完整日志，否则只能拿到最后一轮。
         out = {"draft_cases": [], "log": [], "timings": [],
-               "iteration": 0, "end_reason": ""}
+               "iteration": 0, "end_reason": "", "force_used": False}
         # 开局注入行（打回反哺/页面事实/环境档案/用例库/需求对齐）挂在 state 上，
         # 不会出现在任何 stream chunk 里——此前这批行在页面与 CLI 日志上**从不显示**，
         # 「注入了什么」只剩模型行为一个间接证据。先原样吐出，注入可观测。
@@ -182,7 +184,7 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
             for val in chunk.values():
                 if not isinstance(val, dict):
                     continue
-                for key in ("draft_cases", "iteration", "end_reason"):
+                for key in ("draft_cases", "iteration", "end_reason", "force_used"):
                     if key in val:
                         out[key] = val[key]
                 out["timings"].extend(val.get("timings") or [])
@@ -203,6 +205,8 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
         "end_reason": end_reason,
         "steps": out.get("log") or [],
         "iteration": out.get("iteration", 0),
+        # 本次是否用过"叫停检索、只许写"的兜底轮（批次层汇总成兜底率）
+        "force_used": bool(out.get("force_used")),
         # 模型调用耗时留痕（逐轮 + 合计）：判断「是否撞网关单请求超时窗口」的依据。
         "timings": timings,
         "llm_elapsed": round(sum(float(t.get("seconds") or 0)

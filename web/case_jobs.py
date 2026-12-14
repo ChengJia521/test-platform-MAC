@@ -194,11 +194,11 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
             out = graph.run(chunks[0]["text"] if chunks else requirement,
                             project=project, kind=kind,
                             doc=doc, ver=ver, diff_text=diff,
-                            fact_source=requirement,
+                            fact_source=requirement, scope_keys=_keys,
                             on_step=lambda entries: _append_steps(jid, entries))
         else:
             out = _run_batches(jid, chunks, project, kind, doc, ver, diff,
-                               fact_source=requirement)
+                               fact_source=requirement, scope_keys=_keys)
         # 入口分流（core/intent_router）：需求写的是「跑 UI 用例」这类
         # UI 自动化诉求时 Agent 不会启动模型，直接把话挂进日志等人换入口。
         if out.get("end_reason") == "redirect":

@@ -73,7 +73,8 @@ def test_tool_signatures_unchanged():
     # 上面三个 @tool 是**模型可见**的签名，一个都不许动；set_context 是内部登记，
     # 加参数不改变模型调用方式（默认值保证老调用点不用改）。
     assert list(inspect.signature(tools.set_context).parameters) == [
-        "project", "kind", "doc", "ver", "chunk", "requirement", "fact_source"]
+        "project", "kind", "doc", "ver", "chunk", "requirement", "fact_source",
+        "scope_keys"]   # 2026-12-14：本次勾选章节号，供自检页台账与缺口统计同分母
 
 
 def test_import_any_module_first_still_works():

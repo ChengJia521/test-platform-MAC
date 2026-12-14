@@ -205,13 +205,41 @@ def build(project: str = "") -> dict:
 
 
 def ensure(project: str = "") -> dict:
-    """读索引文件；缺/坏/学习线语料已变 → 现场重建（产物落 data/kb/rag_index/）。"""
+    """读索引文件；缺/坏/学习线语料已变 → 现场重建（产物落 data/kb/rag_index/）。
+
+    重建不许比旧索引更薄：项目名与 prd_docs 文件名对不上时（历史别名、
+    改名），build() 只能收到 KB 公共料，PRD 正文全丢，检索随即「无命中」。
+    2026-12-14 实测就是这么坏的——重建产物 9 篇，旧索引里 PRD 章节全灭。
+    所以重建后若篇数变少，就把旧索引里没被覆盖的文档并回去再落盘。
+    """
     data = _read_json(_index_path(project))
     if isinstance(data, dict) and isinstance(data.get("docs"), list) \
             and data.get("version") == _INDEX_VERSION \
             and data.get("stamp") == _stamp():
         return data
-    return build(project)
+    old_docs = list((data or {}).get("docs") or []) if isinstance(data, dict) else []
+    idx = build(project)
+    new_docs = idx.get("docs") or []
+    if len(old_docs) > len(new_docs):
+        seen = {(str(d.get("title") or ""), str(d.get("text") or "")[:48])
+                for d in new_docs}
+        kept = []
+        for d in old_docs:
+            if (str(d.get("title") or ""), str(d.get("text") or "")[:48]) in seen:
+                continue
+            d = dict(d)
+            # 旧文档并不来自本次重建：打上原索引时间，检索结果据此标注「可能过期」，
+            # 否则 PRD 改版后旧章节会一直以「当前事实」的身份被召回（评审 2026-12-14）。
+            d.setdefault("built", str((data or {}).get("built") or ""))
+            d["merged_from_old"] = True
+            kept.append(d)
+        idx["docs"] = new_docs + kept
+        try:
+            with open(_index_path(project), "w", encoding="utf-8") as fh:
+                json.dump(idx, fh, ensure_ascii=False)
+        except OSError:  # noqa: BLE001  落盘失败也先用内存里并好的这份
+            pass
+    return idx
 
 
 # ------------------------------------------------------------------ 召回

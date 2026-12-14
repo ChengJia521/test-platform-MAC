@@ -130,6 +130,10 @@ def _final(jid: str, merged: list, requirement: str,
             f"{ur_stat['text']} 处文案在需求与页面证据里都查不到，已改为"
             f"「（页面名待确认）」/「（文案以实测为准）」："
             + "、".join(ur_stat["details"][:5])])
+        if ur_stat.get("evidenced"):
+            _append_steps(jid, [f"[降级判据] 其中 {ur_stat['evidenced']} 条整句只剩"
+                                f"「文案以实测为准」，已把对应步骤原文写进备注供执行人核对："
+                                + "、".join(ur_stat["evidence_details"][:5])])
     # 实测口径核对（2026-11-14）：上面几道闸的判据都是「需求**或**快照里有就放行」，
     # 于是 PRD 自己写错的叫法永远过闸（PRD 与实现改名不一致时，全批沿用错名）。
     # 这里补最后一道：构件类引用名以**页面实测**为准——有快照且没这个词就标

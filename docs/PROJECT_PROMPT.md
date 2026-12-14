@@ -26,6 +26,16 @@
 | **模型配置位置** | 全部收敛到 `config/models.json`（`core/model_config.py` 是唯一读取入口）：**换模型只改 url / key_env / model / thinking 四项**，保存即生效，不用重启、不用改代码 |
 | 关思考 | 各家参数名不同（DeepSeek/Claude=`thinking`、OpenAI o 系=`reasoning_effort`、Gemini=`thinkingConfig`），所以配置里填的是模板 `{"param": …, "disabled": …}`，`chat()` 只做 `{param: disabled}` 组装，不认厂商名。DeepSeek 系不关思考会吃满 max_tokens、正文为空且 parse-fail |
 | 评审模型 | 配置键 `review_model` 保留但**未接入**：2026-11 用 `glm:glm-4.7-flash` 做严格 A/B（120 条真实产物、报 7 点仅 1 真且为既有能力覆盖、误报 6/7），未证明边际价值，故不接线 |
+| 流式（SSE） | `config/models.json` 顶层 `streaming: true`（默认开）。**为什么开**：网关的 ~190s 是「单请求多久没字节回来」的窗口，不是总时长窗口；整包等一次，输出一长就 504。开流式后字节持续回传，同一份输出不会被判超时。**某家端点不认 stream**（回整包或 400）→ 只在那家 `providers.<代号>` 里加 `"streaming": false`，别关全局。**验证**：同一章节跑一次，看日志里是否还有 504/`[软窗口]`，再跑 `scripts/analyze_latency.py` 对比 120~190s 档占比 |
+| 单块上限 | `config/models.json` 的 `unit_char_limit`（默认 4500，可调到 1~2 万）。**开流式后**才敢调大：一次喂整个功能（主流程+字段+分支），块数少、上下文完整；没开流式别超 5000，否则单请求必撞窗口。**验证**：`scripts/gen_cases.py --dry-run` 先看切块数，真跑一次看有无 504 |
+| 前置公共块 | 生成后跑 `python scripts/postprocess.py <稿.xlsx> --project <项目> --stages wording,note`。同一句前置在 ≥30% 用例里出现就提到 `<稿>-交付说明.md` 的「公共前置」，用例里只留差异项并重新编号。**在哪改**：阈值在 `core/generator/pre_common.py::common_block(threshold=0.3)`。**怎么验证**：打开交付说明看有没有「公共前置」段，随机的用例前置从「1.」开始编号 |
+| 绝对计数 | 预期里的「页签共 3 个」「合计 12 条」若这个数字在 PRD 原文里没有，阶段 `wording` 会改成「数量与列表总数一致（以列表实际总数为准）」，原数字写进备注可追溯。**在哪改**：正则与规则在 `core/generator/count_assert.py`。**怎么验证**：看阶段返回「快照计数软化 N 处」，抽查备注里是否有「原绝对计数」 |
+| 规则台账 | 自检页多一行「规则台账（PRD 原子规则→用例）」：共多少条规则、各档多少、未覆盖规则名最多 12 条。**为什么**：2-gram 覆盖率只说明「大差不差写过」，评审要按 PRD 逐行点。**在哪改**：`core/generator/traceability.py::ledger`（复用 `check()` 分档，不另立口径） |
+| 金标回归 | 改生成/判定逻辑前后各跑 `python scripts/gold_regression.py`（零成本规则尺），退化会 `❌` 退出。**怎么改基线**：确认是「有意放宽」才 `--record`。**模型尺**：`--model <强模型名>` 走 review_model 口径重测，模型端点可用时再接线。**2026-12-14 实测**：金标每条预期必须落到可观测判据（Y 标写具体数量/状态/文案，N 标写编造文案），否则模型尺会整批判「预期笼统」而失真——修完口径后 `opencode_go:deepseek-v4.1-flash` 从 3/21 升到 12/21（评审返工后再测 13/21），仍未达接线门槛，故 review_model 暂不接入。**同日评审认定金标「考卷是考生改的」**：N 标已扩到 8 条（G25~G29 新增通知重复/导出条数写死/无权限预期正常/必填留空提交/缺步骤），规则尺当前 Y 21/21、N 6/8（G26 绝对计数、G27 权限盲区判不住，属尺子盲区，别为变绿改判据）。冻结权在用户，状态见 `data/eval/gold/STATUS.md`；确认后可删该文件并重新 `--record` |
+| T-xx 闭环 | 产品答复存成 `{"T-01":"…"}` 的 JSON，跑 `python scripts/txx_close.py --ledger <台账.json> --answers <答复.json>`（默认 dry-run），加 `--apply --target <稿.xlsx>` 才追加。答复含「不支持/不做/无此」自动跳过 |
+| RAG 兜底 | 模型调 `kb_search` 时常不传 `project`，导致项目级 PRD/快照永远「RAG: 无命中」。现在不传就落到当前生成任务的项目（`core/agents/case_agent/tools.py::kb_search`）。**怎么验证**：生成日志里 `RAG:` 段有命中或明确「无命中」而不是空 |
+| 测试点大纲 | 读章节工具（`read_chapter`）返回里多 `outline`/`test_points` 字段，由 `core/generator/test_outline.py` 按 PRD 原文切「主流程/异常分支/交互规则」，每条带 `章节#L行号`。**怎么用**：模型先照大纲逐点展开，漏点按 TP 编号回原文核；**不改配置**，切不出来就不返回该字段（不挡读章节）。**验证**：`pytest tests/test_test_outline.py`；真跑一次看日志/产物用例能否对上 TP |
+| 执行受阻 | 项目 `config/env_profile.json` 没登记 `accounts` 时，用「无权限/越权/无该模块」这类前置的用例自动降为 P1 并在备注写「执行受阻：项目未登记可用账号」。**在哪改**：登记账号即可恢复正常；不想要这条行为就改 `core/agents/case_agent/tools_io.py::write_cases` 里那段调用。**验证**：`pytest tests/test_exec_blocked.py` |
 | 覆盖驱动 | 触发器矩阵 A~I（非扁平清单），命中必测点或标 T-xx 待澄清 |
 | 性能测试 / 禅道 Jira | 占位，不做 |
 | 编码规范 | ponytail（`AGENTS.md`）；测试**内容**生成按 `skills/*/SKILL.md` |
@@ -290,6 +300,44 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
     兜底术语表只放通用测试术语（输入框/下拉框/必填/格式/长度/边界值）。
     机械拦截见 `tests/test_generic_thinking.py`；带业务词的翻译词典（`field_patterns` 等）
     属于必要映射，不在此列。
+
+### 2026-12-14 评审返工后的判定口径（四条，改这四处要连带看）
+
+1. **台账分母 = 勾选章节**：`sheets_selfcheck` 的需求点账本与「覆盖缺口」都走
+   `chapter_scope.scoped_requirement(项目, scope_keys)`。`scope_keys` 由前端勾选一路透传
+   （`web/case_jobs.py` → `web/case_batches.py` → `graph.run` → `graph_run.run_impl`
+   → `tools_io.set_context` → `tools_meta.meta`）。**别**再用 `meta["requirement"]` 全量
+   算分母：两边不同源时清单会把 `优先级/P0` 这种元信息当未覆盖需求点名。
+   **怎么验证**：生成后自检页分母 == 勾选章节点数。
+2. **备注上限 80 字**（`core/generator/note_slim.py`，在 `repair.repair()` 末尾执行）：
+   只留 `T-xx` 编号 + 【待确认】一句话 + 清理句。台账复述、判据参考原文、控件警示
+   留在自检页/待澄清清单 sheet。**怎么验证**：导出报告「备注长度」行 ≤80。
+3. **事实核对用整章原文**：`case_marks._unclear_pending` 把分批片段与
+   `chapter_scope.full_requirement()` 拼接后再 `fact_refs.audit`。分批生成时片段外的真
+   字段（「通知渠道」「永久」）不该被判臆造。**怎么验证**：PRD 有字面原文的字段不出现在
+   待澄清清单。
+4. **测试点大纲有校验**：`read_chapter` 现算 `TP-xx` 并登记（`tools_io.set_outline`），
+   `write_cases` 用 `coverage_missing()` 点名没被任何用例备注覆盖的点（`未展开测试点`）。
+   **怎么验证**：漏点时落库结果里能看到该字段。
+
+另外几处口径：
+- **RAG 状态只能有三种**：命中 N 篇 / 已检索未命中 / 检索失败。取数在
+  `delivery_pipeline.run()`（按本次需求真调 `core.rag.search`），以前那里写死
+  `"rag_hits": 0`，文档信息页于是恒显示「未执行」。**怎么验证**：任意生成稿的「文档信息」
+  sheet 的 RAG 一行。
+- **前提条件的环境口径**来源顺序：调用方 `env_note` → 项目 `config/env_profile.json`
+  （`_env_note_from_profile`）→ 通用兜底。评估区必须整目录拷贝（含 `config/`），
+  只拷 cases 会让环境档案读不到，前置退化成通用句。
+- **项目根目录只认 `project_config.project_dir()`**（读 `TEST_PLATFORM_PROJECTS_DIR`）：
+  环境档案、选择器、跳过规则都从它取，别再硬拼 `data/projects`。
+- **元信息排除按结构**：`doc_meta.is_fr_head_table`（`项目|内容` 表头 + 「功能编号」行）+
+  `trace_match` 状态机整表跳过；裸词表已撤回，`功能类型/用户类型` 这类真实字段不被吞。
+- **串台核对与事实核对同口径**：控件出现在需求原文任意位置但不在本章节步骤行时，只算
+  「确认归属」提醒，不计编造（`scope_guard.check`）。
+`config/vocab_budget.json` 按**文件**记上限，`dirs` 目录合计闸已废弃
+（`tests/test_no_new_hardcoded_vocab.py::test_directory_cap_is_retired` 拦回来）。
+跑验证要读真实项目历史数据时用 `TEST_PLATFORM_PROJECTS_DIR=data/eval/_tmp_projects`
+指向评估区副本，别往 `data/projects/` 里放副本。
 
 ## 六、目录结构
 

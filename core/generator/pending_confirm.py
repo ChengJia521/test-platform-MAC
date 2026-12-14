@@ -149,7 +149,9 @@ def _kind_of(case: dict, prd_norm: str, prd_raw: str,
             return "文案", m.end(), frag
 
     for w in _TYPE_WORDS:
-        if w in title + steps and w not in prd_raw:
+        # 归一化后再比：PRD 写成「金额（元）」、用例写「金额」，逐字节比会把
+        # PRD 已经写明的输入类型当成缺口问出去（2026-12-14 缺陷⑤）。
+        if w in title + steps and _norm(w) not in prd_norm:
             return "输入类型", -1, w
     return "", -1, ""
 

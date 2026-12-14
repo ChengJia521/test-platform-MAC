@@ -65,7 +65,8 @@ def test_quality_filter_five_gates():
     cases = [_EMPTY_TALK, _API_LEVEL, _GOOD, _GOOD_MULTI, dup]
     kept, dropped = cc.quality_filter([cc._normalize(c) for c in cases])
     assert [c["用例标题"] for c in kept] == [_GOOD_MULTI["用例标题"]]
-    assert dropped == {"空话预期": 1, "接口级步骤": 1, "链路不完整": 0, "单主体": 1, "重复": 1}
+    assert dropped == {"空话预期": 1, "接口级步骤": 1, "链路不完整": 0, "单主体": 1,
+                       "重复": 1, "后台语言预期": 0}
 
 
 def test_quality_filter_single_subject_gate():

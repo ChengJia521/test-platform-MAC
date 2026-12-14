@@ -28,7 +28,7 @@ from core import env_bootstrap  # .env 里的 key_env 变量补齐（不覆盖�
 
 _DEFAULT_CONFIG_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config", "models.json")
-CONFIG_PATH = _DEFAULT_CONFIG_PATH
+CONFIG_PATH = os.environ.get("MODELS_CONFIG") or _DEFAULT_CONFIG_PATH
 
 # 内置默认与降级策略拆成两个独立模块（各自的注释讲自己的事），这里原样转出：
 # 老调用 `from core.model_config import should_fallback / classify_error` 不失效。
@@ -190,6 +190,29 @@ def generation() -> dict:
             "timeout": _num(cfg.get("timeout"), _DEFAULTS["timeout"], int),
             "request_window": _num(cfg.get("request_window"),
                                    _DEFAULTS["request_window"], float)}
+
+
+def streaming(provider_name: str = "") -> bool:
+    """要不要用流式（SSE）。
+
+    顶层的 `streaming` 是全局开关（默认开）；某个 provider 块里写了
+    `"streaming": false` 就以它为准 —— 个别网关不认 `stream: true`
+    （回普通整包或直接 400），只改那一家，不影响其它端点。
+    """
+    cfg = load()
+    prov = cfg.get("providers", {}).get(provider_name) or {}
+    if isinstance(prov, dict) and "streaming" in prov:
+        return bool(prov["streaming"])
+    val = cfg.get("streaming")
+    return _DEFAULTS.get("streaming", True) if val is None else bool(val)
+
+
+def unit_char_limit() -> int:
+    """功能单元切块上限（字符）。调大 = 一次喂整个功能，块数少但单请求更久；
+    流式开启后可以放心调到 1~2 万，没开流式就别超过 5000（会撞网关窗口）。"""
+    cfg = load()
+    return max(500, _num(cfg.get("unit_char_limit"),
+                         _DEFAULTS["unit_char_limit"], int))
 
 
 def effective_timeout(timeout: int | None = None) -> tuple[int, bool]:

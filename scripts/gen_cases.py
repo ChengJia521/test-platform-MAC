@@ -136,6 +136,10 @@ def main() -> int:
             return 2
         bg = chapter_scope.normalize_keys(args.background, chapters) if args.background else []
         bg += chapter_scope.load_default_background(args.project)
+        # 同功能兄弟子节（字段表/主流程/异常…）只作背景：章节库按子节拆分，
+        # 只给「功能描述」时字段与规则全在别的子节里，缺了它们用例只能凭空写。
+        _sib = chapter_scope.sibling_sections(keys_arg, chapters)
+        bg += [k for k in _sib if k not in bg and k not in keys_arg]
         req = chapter_scope.compose(keys_arg, chapters, extra="", change_text="",
                                     background=bg, with_deps=not args.no_auto_deps)
         print(f"[gen] 章节模式：重点={keys_arg}"

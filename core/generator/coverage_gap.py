@@ -111,19 +111,27 @@ def _points(cases: list[dict], requirement: str, project: str, t: dict,
     try:
         from core.generator import traceability
 
-        points = traceability.extract_points(requirement)
+        points = traceability.extract_points(requirement, tag_chapters=True)
         res = traceability.check(points, cases, soft=0.15, project=project or "")
     except Exception as e:  # noqa: BLE001  覆盖统计失败不该拖垮生成
         return {"error": "%s: %s" % (type(e).__name__, e),
                 "total": 0, "covered": 0, "uncovered": 0, "real": 0, "real_ids": []}
+    # 未覆盖点里已经不含页面不可验证项（traceability.check 单列进 no_page_points），
+    # 这里再按非功能词过滤一层，口径不变。
     real = []
     for p in res.get("uncovered") or []:
         text = str((p or {}).get("text") or "")
         if not _has(text, t["nonfunctional"]):
             real.append(p)
-    return {"total": res["total_points"], "covered": res["covered_points"],
+    # 分母与分子同源：边界项和不可页面验证项都不计（check 的 covered 已排除它们）。
+    no_page = len(res.get("no_page_points") or [])
+    denom = res["total_points"] - int(res.get("boundary_count") or 0)
+    return {"total": denom or res["total_points"], "covered": res["covered_points"],
             "uncovered": len(res.get("uncovered") or []), "real": len(real),
             "real_ids": [str((p or {}).get("id") or "") for p in real[:10]],
+            "no_page": no_page,
+            "no_page_texts": [str((p or {}).get("text") or "")[:30]
+                              for p in (res.get("no_page_points") or [])[:5]],
             "scoped": bool(scoped)}
 
 
@@ -242,6 +250,7 @@ def report(cases: list[dict], requirement: str = "", project: str = "",
         "modules": len(groups),
         "cases": sum(len(g["items"]) for g in groups.values()),
         "points_total": pts.get("total", 0),
+        "points_no_page": int(pts.get("no_page") or 0),
         "flow_total": fg.get("total", 0), "flow_covered": fg.get("covered", 0),
         "flow_evaluated": bool(fg.get("evaluated")),
         "points_evaluated": bool(pts.get("evaluated", True)),
@@ -268,10 +277,12 @@ def summary_line(gap: dict) -> str:
                                               s.get("points_real", 0), s.get("points_total", 0)))
     flow = ("流程覆盖 %d/%d" % (s.get("flow_covered", 0), s.get("flow_total", 0))
             if s.get("flow_evaluated") else "流程覆盖：未评估")
+    no_page = ("；另有 %d 条后端实现/埋点类需求点页面无法验证，不计入分母"
+               % s.get("points_no_page", 0)) if s.get("points_no_page") else ""
     return ("缺边界 %d 个模块（需补 %d / 需求未写 %d / 可接受 %d）；缺异常 %d 个模块；"
-            "%s；%s（本轮共检查 %d 个模块 / %d 条用例）") % (
+            "%s；%s%s（本轮共检查 %d 个模块 / %d 条用例）") % (
         s.get("missing_boundary", 0), s.get("need_fix", 0), s.get("req_missing", 0),
-        s.get("acceptable", 0), s.get("missing_abnormal", 0), pts, flow,
+        s.get("acceptable", 0), s.get("missing_abnormal", 0), pts, flow, no_page,
         s.get("modules", 0), s.get("cases", 0))
 
 

@@ -40,7 +40,15 @@ def safe_name(project: str) -> str:
 
 
 def project_dir(project: str) -> str:
-    return os.path.join(_ROOT, "data", "projects", safe_name(project))
+    """项目根目录。统一走这里：`TEST_PLATFORM_PROJECTS_DIR` 可整体换区。
+
+    评估/演练要把项目放到持久评估区（`data/eval/gen_upgrade/projects/`），
+    以前各处硬拼 `data/projects` 导致环境档案、选择器、跳过规则读不到，
+    前置条件全部退化成通用兜底（2026-12-14 评审定位）。
+    """
+    base = os.environ.get("TEST_PLATFORM_PROJECTS_DIR") or os.path.join(
+        _ROOT, "data", "projects")
+    return os.path.join(base, safe_name(project))
 
 
 def config_dir(project: str) -> str:

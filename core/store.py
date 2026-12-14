@@ -24,7 +24,11 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
-PROJECTS_DIR = os.path.join(DATA, "projects")
+# 评估/演练用的临时项目区可以另指（默认仍只认 data/projects）：
+# 验证要跑真实项目的历史数据，但不能往 data/projects 里塞副本——那是真项目区，
+# 副本混进去会让「项目列表」出现假项目，也可能被误当交付稿。测试/评估场景设
+# TEST_PLATFORM_PROJECTS_DIR 指向 data/eval/_tmp_projects 即可。
+PROJECTS_DIR = os.environ.get("TEST_PLATFORM_PROJECTS_DIR") or os.path.join(DATA, "projects")
 REPORTS_DIR = os.path.join(DATA, "reports")
 
 for _d in (DATA, PROJECTS_DIR, REPORTS_DIR):

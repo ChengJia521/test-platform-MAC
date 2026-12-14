@@ -93,8 +93,19 @@ def _work(rid: str) -> None:
     env = app2._pytest_env(job["env"])
     _set(rid, env=env, total=0, base=0)
 
-    counts = _collect_counts(app2, script, results, env)
-    _set(rid, total=counts["total"], base=counts["base"], state="running")
+    counts = {"total": 0, "base": 0}
+    try:
+        counts = _collect_counts(app2, script, results, env)
+        _set(rid, total=counts["total"], base=counts["base"], state="running")
+    except Exception as e:  # noqa: BLE001
+        # 收集期就能判定跑不起来（如缺 allure-pytest）：别起进程白跑一轮，
+        # 直接按「起不来」收尾，原因写进 error 给结果页显示。
+        out = f"启动失败：{e}"
+        report = app2._finalize_run(run, script, env, -2, out, job["started"],
+                                    job["t0"], job["title"], job["kind"],
+                                    stopped=_is_stopping(rid), counts=counts)
+        _set(rid, state="done", rc=-2, out=out, report=report, error=out)
+        return
 
     t0, started, title, kind = job["t0"], job["started"], job["title"], job["kind"]
     if _is_stopping(rid):
@@ -221,6 +232,11 @@ def _collect_counts(app2, script: str, results: str, env: dict) -> dict:
     用例数 = 节点 id 去掉 `[...]` 后去重的函数数（一个用例对应一个 def）。
     收集阶段不执行 fixture、不开浏览器，几秒内完成；拿不到时两个数都是 0，
     页面退化成「只显示已完成条数」，不阻断真正的执行。
+
+    没装 allure-pytest（截图钩子 fixture 建不起来）时整轮会**全部**记成 error、
+    allure-results 一个结果文件都没有，进度永远停在 0——实测就踩过。`--ll` 总时限
+    形同虚设：进得去的用例全挂，等于没跑。这种情况直接按「起不来」抛出去，
+    由调用方给出明确原因。
     """
     try:
         args = app2._pytest_args(app2.PYTEST_PY, script, results, env,
@@ -230,12 +246,24 @@ def _collect_counts(app2, script: str, results: str, env: dict) -> dict:
         out = app2._decode_out(proc.stdout, proc.stderr)
     except Exception:  # noqa: BLE001
         return {"total": 0, "base": 0}
+    _require_allure(app2, out)
     nodes = _node_ids(out)
     total = _match_total(out) or len(nodes)
     # 没有节点列表（pytest 版本换了输出格式）就认为「没有参数化展开」，
     # 别硬编一个 base=0 让页面显示成「0 条用例 + 103 条展开」。
     base = len({n.split("[", 1)[0] for n in nodes}) if nodes else total
     return {"total": total, "base": base}
+
+
+def _require_allure(app2, collect_out: str) -> None:
+    """收集期就报 `fixture 'allure_report' not found` → 缺 allure-pytest，抛起不来。
+
+    只认这条明确的 fixture 报错：别的收集告警（插件版本、缓存）不该拦执行。
+    """
+    if re.search(r"fixture ['\"]?allure_\w+['\"]? not found", collect_out or ""):
+        raise RuntimeError(
+            f"{app2.PYTEST_PY} 未安装 allure-pytest：结果文件不会落盘，进度与报告都是空的。"
+            f"请执行 {app2.PYTEST_PY} -m pip install allure-pytest")
 
 
 def _match_total(out: str) -> int:

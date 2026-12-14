@@ -10,6 +10,8 @@ Markdown 稿 → 页间追溯自检 → Step 6 校验。项目差异全在 cfg /
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -119,6 +121,29 @@ def _call(py: str, args: list[str], root: Path) -> tuple[int, str]:
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
+def _env_note_from_profile(project: str) -> str:
+    """从项目环境档案拼一句前置口径（不编地址/账号，档案缺就返回空）。"""
+    try:
+        from core import project_config
+        p = os.path.join(project_config.project_dir(project),
+                         "config", "env_profile.json")
+        if not os.path.isfile(p):
+            return ""
+        with open(p, encoding="utf-8") as f:
+            prof = json.load(f)
+    except Exception:  # noqa: BLE001  档案缺失/损坏不拦交付
+        return ""
+    roles = [str((a or {}).get("role") or "").strip()
+             for a in (prof.get("accounts") or [])]
+    roles = [r for r in roles if r]
+    parts = ["测试环境"]
+    if prof.get("base_url"):
+        parts.append("入口地址见项目环境档案")
+    if roles:
+        parts.append("可用账号角色：" + "、".join(roles[:3]))
+    return "；".join(parts) + "（不随交付稿公开）"
+
+
 def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
         project: str, prd_text: str = "", product: str = "", version: str = "",
         model: str = "", source_doc: str = "", env_note: str = "",
@@ -167,17 +192,38 @@ def run(input_path: str | Path, out_path: str | Path, cfg: dict, *,
     patches, _patch_ev = dscope.drop_duplicate_id_patches(cases0, patches)
     evidence += _patch_ev
     evidence += fixes.apply_patches(cases0, patches)
+    # RAG 真检索：以前这里写死 "rag_hits": 0，文档信息页于是恒显示「无命中/未执行」——
+    # 库建好了、检索也没被调用，闭环是假的（2026-12-14 评审 C）。这里按本次需求检索一次，
+    # 命中/未命中/失败三种结果都如实落到文档信息页。
+    rag_text, rag_hits = "", 0
+    try:
+        from core import rag as _rag
+        _q = str(prd_text or "")[:120].replace("\n", " ").strip()
+        if _q:
+            hits = _rag.search(project, _q, k=3) or []
+            rag_hits = len(hits)
+            rag_text = (f"命中 {rag_hits} 篇：" + "、".join(
+                str((h or {}).get("title") or "")[:20] for h in hits[:3])
+                if hits else "已检索，未命中（本次需求与知识库无交集）")
+        else:
+            rag_text = "未执行（本次未带需求正文）"
+    except Exception as e:  # noqa: BLE001  检索只是留痕，不该挡交付
+        rag_text = f"检索失败（{type(e).__name__}）"
     meta = {"id_style": "v32", "project": project,
             "product": product or cfg.get("product") or project,
             "requirement": prd_text, "source_doc": source_doc or src.name,
             "version": version or "未标注", "model": model or "未登记",
-            "rag_hits": 0}
+            "rag": rag_text, "rag_hits": rag_hits}
     spec_io.write_workbook(cases0, str(mid), "ui", meta=meta)
     wb = openpyxl.load_workbook(mid)
     cases = spec_io.read_workbook(str(mid))
     idx = _cell_index(wb)
     evidence += fixes.fix_empty_template(cases, _flow_text(wb))
-    evidence += fixes.fix_preconditions(cases, env_note or DEFAULT_ENV)
+    # 前置条件里的环境口径：优先用调用方给的口径，其次读项目环境档案
+    # （config/env_profile.json：被测地址 + 账号角色），最后才用通用兜底。
+    # 以前只认 env_note，CLI 生成路径不传 → 迁移项目的前置一律退化成 DEFAULT_ENV。
+    evidence += fixes.fix_preconditions(
+        cases, env_note or _env_note_from_profile(project) or DEFAULT_ENV)
     # 数据池作用域校正：模块不适用的数据池不许硬塞（跨对象串台，2026-11-10）
     evidence += dscope.fix_dataset_scope(cases, project)
     # 入口路径校正：前置写的入口页与模块所属页面不符 → 按登记/页面菜单改正（不猜词）
