@@ -17,6 +17,17 @@ __all__ = ["split_by_gate", "note_outline", "read_outline",
 # shortcut: 进程内假定一次只跑一个生成任务；并发多项目时后者会覆盖前者，
 # 要支持并发就改成按 project 分键。
 _OUTLINE: list[str] = []
+# 本次生成已见到的章节范围（按项目累积）：分批各自只报自己那批的 scope_keys，
+# 后一批不能把前一批的 TP 覆盖掉（2026-12-14 C 组 TP 27/10 漂移）。
+_OUTLINE_SCOPE: dict[str, list[str]] = {}
+
+
+def reset_outline_scope(project: str = "") -> None:
+    """开始新生成任务前清掉上一轮累积的章节范围。"""
+    if project:
+        _OUTLINE_SCOPE.pop(project, None)
+    else:
+        _OUTLINE_SCOPE.clear()
 
 
 def split_by_gate(cases: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -78,6 +89,12 @@ def ensure_outline(project: str, scope_keys: list[str] | None) -> list[str]:
         from core.generator import test_outline as _to
         ch = kb_store.load_kb("prd_baseline_chapters", project) or {}
         keys = [str(k) for k in (scope_keys or []) if str(k).strip()]
+        if project and keys:
+            seen = _OUTLINE_SCOPE.setdefault(project, [])
+            for k in keys:
+                if k not in seen:
+                    seen.append(k)
+            keys = list(seen)
         body = {k: v for k, v in ch.items() if not (v or {}).get("title_only")}
 
         def _ids(ks):

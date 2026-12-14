@@ -60,9 +60,10 @@ def default_config() -> dict:
 
 def _data_dir(project: str) -> str:
     """项目数据目录；项目为空则退到 `data/`（保持离线单测可跑）。"""
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     if project:
-        return os.path.join(root, "data", "projects", project, "data")
+        from core import project_config
+        return os.path.join(project_config.project_dir(project), "data")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(root, "data")
 
 

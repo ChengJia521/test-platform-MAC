@@ -39,7 +39,6 @@ from web.quality_repair_hook import maybe as _maybe_repair_quality  # 预期结�
 # 被限流时下调：set CASE_BATCH_WORKERS=2
 _BATCH_WORKERS = 4
 
-
 def batch_workers() -> int:
     """并发块数（环境变量可调，夹在 1~4 之间：1 = 退回逐块串行）。"""
     try:
@@ -47,7 +46,6 @@ def batch_workers() -> int:
     except (TypeError, ValueError):
         n = _BATCH_WORKERS
     return max(1, min(4, n))
-
 
 # 每块的生成指令：要求「一次写全」而不是「一次最多 N 条」——后者会让模型
 # 一轮只写几条、反复检索试探，把轮次耗在拆着写上（实测 8 轮里 3 轮这么没的）。
@@ -165,7 +163,6 @@ def create(project: str, kind: str, requirement: str,
     _spawn(jid, _work, requirement, project, kind)
     return jid
 
-
 def _work(jid: str, requirement: str, project: str, kind: str) -> None:
     try:
         from core.agents.case_agent import graph
@@ -174,6 +171,8 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
         from core.generator.batch_split import scope_for_generation, split_units
 
         _backup_same_day_draft(jid, project, kind)
+        from core.agents.case_agent.write_recover import reset_outline_scope
+        reset_outline_scope(str(project or ""))
         job = get(jid) or {}
         doc, ver = str(job.get("doc") or ""), str(job.get("ver") or "")
         diff = str(job.get("diff") or "")
@@ -319,8 +318,6 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
     except Exception as e:  # noqa: BLE001
         _finish(jid, status="error", error=f"{type(e).__name__}: {e}")
 
-
-
 def _running_same(project: str, kind: str) -> list[str]:
     from web.job_store import _JOBS
     return [j for j, job in _JOBS.items()
@@ -328,10 +325,8 @@ def _running_same(project: str, kind: str) -> list[str]:
             and str(job.get("project") or "") == project
             and str(job.get("kind") or "") == kind]
 
-
 # 分批并发生成拆在 case_batches（合并/去重/落盘），按老名字转出。
 _run_batches = run_batches
-
 
 def _unit_label(m: dict) -> str:
     """功能单元名（分块时带上 1of4 之类的块序，否则同单元多块看不出漏了哪块）。"""
@@ -339,11 +334,9 @@ def _unit_label(m: dict) -> str:
     parts = int(m.get("parts") or 1)
     return unit if parts <= 1 else f"{unit}（{m.get('part')}of{parts}）"
 
-
 def _missing_text(missing: list[dict], limit: int = 10) -> str:
     names = "、".join(_unit_label(m) for m in missing[:limit])
     return names + (f" 等 {len(missing)} 块" if len(missing) > limit else "")
-
 
 def _audit_line(cases: list[dict], requirement: str, project: str) -> dict:
     """交付结论（audit8 十维，纯正则，毫秒级）：给页面和日志一个可复核的数。
@@ -358,7 +351,6 @@ def _audit_line(cases: list[dict], requirement: str, project: str) -> dict:
                 "verdict": res["verdict"]}
     except Exception as e:  # noqa: BLE001  审计是附加信息，不该拖垮生成
         return {"summary": f"未审计（{type(e).__name__}: {e}）"}
-
 
 def _coverage_line(cases: list[dict], requirement: str, project: str) -> dict:
     """全集需求点覆盖：分母来自完整需求原文，与交付稿自检表同一口径。
@@ -382,7 +374,6 @@ def _coverage_line(cases: list[dict], requirement: str, project: str) -> dict:
                 "coverage": res["coverage"]}
     except Exception as e:  # noqa: BLE001
         return {"error": f"{type(e).__name__}: {e}"}
-
 
 def _p0_lines(cases: list[dict], project: str = "") -> list[str]:
     """P0 占比体检的日志行（超阈值时带警示与清单，供进度页直接看）。

@@ -26,7 +26,8 @@ _ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
 
 
 def _proj_dir(project: str) -> str:
-    return os.path.join(_ROOT, str(project or "").strip())
+    from core import project_config
+    return project_config.project_dir(project)
 
 
 def _conf(project: str) -> dict:

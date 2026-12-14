@@ -56,12 +56,8 @@ def _override(project: str) -> dict:
     这是适配层数据，任何项目可放自己的文件，核心逻辑零项目词；仅在上方
     自动探测都落空时才兜底使用，不影响已能自动识别的模块。
     """
-    try:
-        from core.ui import selector_map
-        safe = selector_map.safe_project(project)
-    except Exception:                       # noqa: BLE001  退化用原名
-        safe = project
-    p = os.path.join(os.getcwd(), "data", "projects", safe,
+    from core import project_config
+    p = os.path.join(project_config.project_dir(project),
                      "config", "menu_override.json")
     try:
         with open(p, encoding="utf-8") as f:

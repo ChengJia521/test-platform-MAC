@@ -43,6 +43,18 @@ def test_narrow_scope_falls_back_to_all_chapters(monkeypatch):
     assert narrow == wide
 
 
+def test_ensure_outline_unions_batch_scopes(monkeypatch):
+    from core import kb_store
+    kb = dict(KEYS)
+    kb["4.2.3"] = "1. 导出列表\n2. 点击通知发送\n必须提示成功"
+    monkeypatch.setattr(kb_store, "load_kb", lambda name, project=None: _kb(kb))
+    write_recover.reset_outline_scope("q")
+    first = write_recover.ensure_outline("q", ["4.2.1", "4.2.2"])
+    second = write_recover.ensure_outline("q", ["4.2.2", "4.2.3"])
+    whole = write_recover.ensure_outline("q", ["4.2.1", "4.2.2", "4.2.3"])
+    assert second == whole and len(second) > len(first)
+
+
 def test_render_tp_expand_default_off_and_switchable(monkeypatch):
     from core.generator import test_outline
     pts = test_outline.build("1. 打开运踪授权页面并切换页签\n2. 输入车牌号后点击查询", "4.2")

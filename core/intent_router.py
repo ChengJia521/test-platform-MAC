@@ -107,7 +107,8 @@ def config_paths(project: str = "") -> list[str]:
                 return paths
         except Exception:                      # noqa: BLE001
             pass
-        paths.append(os.path.join(_root(), "data", "projects", project, "data",
+        from core import project_config
+        paths.append(os.path.join(project_config.project_dir(project), "data",
                                   "intent_routes.json"))
     return paths
 
