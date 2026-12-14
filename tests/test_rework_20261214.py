@@ -79,7 +79,7 @@ def test_meta_reports_real_rag_status():
     tio2.set_context(project="P", kind="ui",
                      requirement="4.2.3 被授权社会主体为必填项，长度不超过 50 字。")
     got = str(tools_meta.meta().get("rag") or "")
-    assert got.startswith(("命中", "已检索", "检索失败")), got
+    assert got.startswith(("KB 命中", "检索失败")), got
 
 
 def test_fr_head_table_structural_not_wordlist():

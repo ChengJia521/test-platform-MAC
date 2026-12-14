@@ -42,14 +42,14 @@ def rag_status(project: str, requirement: str = "") -> str:
         p = str(project or "").strip()
         q = str(requirement or "").replace("\n", " ")[:120].strip()
         if not (p and q):
-            return "已检索，未命中（本次生成无可检索的需求正文）" if p else ""
+            return "KB 命中 0 条（原因：本次生成无可检索的需求正文）" if p else ""
         hits = _rag.search(p, q, k=3) or []
         if hits:
-            return "命中 %d 篇：%s" % (len(hits), "、".join(
+            return "KB 命中 %d 条：%s" % (len(hits), "、".join(
                 str((h or {}).get("title") or "")[:20] for h in hits[:3]))
-        return "已检索，未命中（本次需求与知识库无交集）"
+        return "KB 命中 0 条（原因：本次需求与知识库无交集）"
     except Exception as e:  # noqa: BLE001  检索只是留痕，不该影响落库
-        return f"检索失败（{type(e).__name__}）"
+        return f"KB 命中 0 条（原因：检索失败 {type(e).__name__}）"
 
 
 def meta() -> dict:
@@ -91,13 +91,13 @@ def meta() -> dict:
                 _q = ""
         if _q and _p:
             _hits = _rag.search(_p, _q, k=3) or []
-            meta["rag"] = (f"命中 {len(_hits)} 篇：" + "、".join(
+            meta["rag"] = (f"KB 命中 {len(_hits)} 条：" + "、".join(
                 str((h or {}).get("title") or "")[:20] for h in _hits[:3])
-                if _hits else "已检索，未命中（本次需求与知识库无交集）")
+                if _hits else "KB 命中 0 条（原因：本次需求与知识库无交集）")
         elif _p:
-            meta["rag"] = "已检索，未命中（本次生成无可检索的需求正文）"
+            meta["rag"] = "KB 命中 0 条（原因：本次生成无可检索的需求正文）"
     except Exception as e:  # noqa: BLE001  检索只是留痕，不该影响落库
-        meta["rag"] = f"检索失败（{type(e).__name__}）"
+        meta["rag"] = f"KB 命中 0 条（原因：检索失败 {type(e).__name__}）"
     if box.get("outline_missing"):
         meta["outline_missing"] = list(box.get("outline_missing") or [])
     # 大纲是否登记过：没登记就是「没出大纲」，不能写成「全覆盖」（空真）。

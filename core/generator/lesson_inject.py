@@ -58,6 +58,31 @@ def enabled() -> bool:
         "0", "off", "false", "no")
 
 
+def kb_recall(requirement: str = "", project: str = "", k: int = 3):
+    """生成前强制检索知识库（金标/规则/样例）；返回 (提示词块, 日志行)。
+
+    零命中不省略：日志与文档信息页要能看出「查了没中」及原因。
+    """
+    q = str(requirement or "").replace("\n", " ")[:200].strip()
+    if not q:
+        return "", "[KB召回] KB 命中 0 条（原因：无需求正文，无法检索）"
+    try:
+        from core import rag as _rag
+        hits = _rag.search(str(project or "").strip(), q, k=k) or []
+    except Exception as e:  # noqa: BLE001  检索是增益，不让生成起不来
+        return "", f"[KB召回] KB 命中 0 条（原因：检索异常 {type(e).__name__}）"
+    if not hits:
+        return "", "[KB召回] KB 命中 0 条（原因：本次需求与知识库无交集）"
+    lines = []
+    for h in hits[:k]:
+        title = str(h.get("title") or h.get("kind") or "")[:60]
+        snip = str(h.get("snippet") or "")[:120]
+        lines.append(f"- [{h.get('kind') or 'KB'}] {title}：{snip}")
+    block = "## 知识库参考（金标/打回规则/修正样例）\n" + "\n".join(lines)
+    names = "、".join(str((h.get("title") or ""))[:20] for h in hits[:3])
+    return block, f"[KB召回] KB 命中 {len(hits)} 条：{names}"
+
+
 def chapter_of(requirement: str) -> str:
     """从需求正文抽章节号（首个 3.1.1 这类编号）；抽不到返回空串 = 不过滤章节。"""
     m = _CHAPTER.search(str(requirement or ""))

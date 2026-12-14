@@ -1830,8 +1830,10 @@ def _questions_entry_html(project: str) -> str:
         n = 0
     if not n:
         return ""
-    return (f'<a class="btn" href="/cases/questions/import?project='
-            f'{urllib.parse.quote(project)}">导入追问答复（{n} 条待处理）</a>')
+    q = urllib.parse.quote(project)
+    return (f'<a class="btn" href="/cases/questions/import?project={q}">'
+            f'导入追问答复（{n} 条待处理）</a> '
+            f'<a class="btn" href="/cases/txx?project={q}">T-xx 答复补用例（{n} 条）</a>')
 
 
 def view_questions_export(params):

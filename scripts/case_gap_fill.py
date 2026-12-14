@@ -181,7 +181,8 @@ def fill(project: str, requirement: str, cases: list[dict], model: str = MODEL,
     return new, stats
 
 
-def append_xlsx(path: str, cases: list[dict], sheet: str = "", project: str = "") -> int:
+def append_xlsx(path: str, cases: list[dict], sheet: str = "", project: str = "",
+                meta: dict | None = None) -> int:
     """把新用例追加到对应模块 sheet（不存在则新建），编号续全簿最大号。"""
     from openpyxl import load_workbook
 
@@ -200,7 +201,8 @@ def append_xlsx(path: str, cases: list[dict], sheet: str = "", project: str = ""
         ws.append([case.get(k, "") for k in COLS])
     n = len(cases)
     from core.agents.case_agent.write_meta import save_delivery
-    save_delivery(wb, path, cases, {"project": project} if project else None)
+    save_delivery(wb, path, cases,
+                  meta or ({"project": project} if project else None))
     # 追加改变了用例集合，派生页必须同一动作里重拍，否则是过期快照
     if n:
         r = refresh_derived(path, project)

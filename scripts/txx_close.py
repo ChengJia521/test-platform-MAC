@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
-"""T-xx 产品答复 → 自动补用例闭环（2026-12-14 阶段3④）。
+"""T-xx 产品答复 → 自动补用例闭环（2026-12-14 阶段3⑤）。
 
 现状：生成时把「需求没写、需产品确认」的点标成 T-01…T-23 沉淀进台账，产品答复后
 没人回头补用例，台账变成只进不出的黑洞。
 
-本脚本把答复读回来变成用例：每条 T-xx 对应一条答复文本 → 请模型按 10 列口径写
-1~2 条用例 → 过四道闸（列齐、必填、判据可观测、答复原文落地）→ 追加到原稿。
+把答复读回来变成用例：每条 T-xx 对应一条答复文本 → 请模型按 10 列口径写
+1 条用例 → 带 req_id 追加回原稿，走交付写盘漏斗（write_meta.save_delivery）。
 
 用法：
-  python scripts/txx_close.py --ledger data/eval/x/pending.json --answers answers.json
-  python scripts/txx_close.py ... --apply --target data/eval/x/稿.xlsx   # 真正追加
+  python scripts/txx_close.py --ledger pending.json --answers answers.json
+  python scripts/txx_close.py --ledger pending.json --answers answers.json \
+      --apply --target 稿.xlsx [--project 项目] [--requirement 需求.md]
 answers.json: {"T-01": "支持，导出入口在右上角", "T-02": "不支持跨页导出"}
 
 默认 dry-run：只打印将要补的用例，不写盘。答复里明确否定（不支持/不做/无此功能）
@@ -51,8 +52,12 @@ def _plan(ledger: dict, answers: dict) -> tuple[list[dict], list[str]]:
         if any(w in ans for w in _NEG):
             skip.append(f"{tid} 答复为否定（{ans[:12]}）→ 不补用例")
             continue
-        todo.append({"id": tid, "q": str(it.get("question") or it.get("kind") or "")[:200],
-                     "a": ans})
+        todo.append({"id": tid,
+                     "q": str(it.get("question") or it.get("kind") or "")[:200],
+                     "a": ans,
+                     "module": str(it.get("module") or it.get("章节")
+                                   or it.get("chapter") or "").strip(),
+                     "req_id": str(it.get("req_id") or it.get("req") or "").strip()})
     return todo, skip
 
 
@@ -77,7 +82,84 @@ def _make(item: dict, model: str) -> dict | None:
         print(f"  ✗ {item['id']} 无预期结果（不可判）")
         return None
     case["备注"] = f"由 {item['id']} 产品答复自动补录：{item['a'][:60]}"
+    case["模块"] = item.get("module") or "答复补录"
+    if item.get("req_id"):
+        case["req_id"] = item["req_id"]
     return case
+
+
+def _sync_map(path: str, cases: list[dict], project: str,
+              req_points: dict | None = None) -> None:
+    """把新补用例的用例号↔REQ 写进「需求追溯映射」页（保留已有映射）。"""
+    from openpyxl import load_workbook
+
+    from core.agents.case_agent import sheets
+    from core.agents.case_agent.write_meta import save_delivery
+
+    wb = load_workbook(path)
+    name = sheets.EXTRA_SHEETS[-1]
+    rows: dict[str, tuple[str, str]] = {}
+    if name in wb.sheetnames:
+        for r in list(wb[name].iter_rows(values_only=True))[1:]:
+            if r and r[0]:
+                rows[str(r[0])] = (str(r[1] or ""), str(r[2] or ""))
+    pts = req_points or {}
+    for c in cases:
+        rid = str(c.get("req_id") or "").strip()
+        if rid:
+            rows[str(c.get("用例编号") or c.get("用例标题") or "")] = (
+                rid, str(pts.get(rid) or ""))
+    if not rows:
+        wb.close()
+        return
+    if name in wb.sheetnames:
+        del wb[name]
+    ws = wb.create_sheet(name)
+    ws.append(["用例编号", "需求点ID", "需求点原文"])
+    for cid, (rid, txt) in rows.items():
+        ws.append([cid, rid, txt])
+    save_delivery(wb, path, [], {"project": project} if project else None)
+
+
+def run(ledger, answers, model: str = "", apply: bool = False, target: str = "",
+        project: str = "", requirement: str = "") -> dict:
+    todo, skip = _plan(ledger, answers)
+    out = {"todo": todo, "skip": skip, "cases": [], "applied": 0,
+           "dry_run": not apply}
+    if not todo:
+        return out
+    if not model:
+        from core import model_config
+        model = model_config.review_model()
+    if apply and (not target or not os.path.exists(target)):
+        raise ValueError("--apply 需要存在的 --target")
+    cases = [c for c in (_make(it, model) for it in todo) if c]
+    pts: dict[str, str] = {}
+    if requirement and cases:
+        from core.generator import traceability
+        order = traceability.extract_points(requirement, tag_chapters=True)
+        if order:
+            traceability.ensure_req_ids(cases, order)
+            pts = {str(p["id"]): str(p.get("text") or "")[:120] for p in order}
+    out["cases"] = cases
+    if apply and cases:
+        from scripts.case_gap_fill import append_xlsx
+        meta = {"project": project} if project else {}
+        if requirement:
+            meta["requirement"] = requirement
+        append_xlsx(target, cases, sheet="答复补录", project=project, meta=meta)
+        _sync_map(target, cases, project, pts)
+        out["applied"] = len(cases)
+    return out
+
+
+def _derive_project(target: str) -> str:
+    parts = os.path.abspath(target).split(os.sep)
+    if "projects" in parts:
+        i = parts.index("projects")
+        if i + 1 < len(parts):
+            return parts[i + 1]
+    return ""
 
 
 def main() -> int:
@@ -86,6 +168,8 @@ def main() -> int:
     ap.add_argument("--answers", required=True)
     ap.add_argument("--model", default="", help="默认 review_model")
     ap.add_argument("--target", default="", help="要追加的 xlsx（--apply 必填）")
+    ap.add_argument("--project", default="")
+    ap.add_argument("--requirement", default="", help="需求文本文件（算 REQ 映射用）")
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args()
     for f in (args.ledger, args.answers):
@@ -94,28 +178,31 @@ def main() -> int:
             return 2
     ledger = json.load(open(args.ledger, encoding="utf-8"))
     answers = json.load(open(args.answers, encoding="utf-8"))
-    todo, skip = _plan(ledger, answers)
-    for s in skip:
+    project = args.project or (_derive_project(args.target) if args.target else "")
+    req = ""
+    if args.requirement and os.path.exists(args.requirement):
+        req = open(args.requirement, encoding="utf-8").read()
+    elif project:
+        try:
+            from core.generator.chapter_scope import full_requirement
+            req = full_requirement(project)
+        except Exception:  # noqa: BLE001  没有章节库就只带 req_id 不重算映射
+            req = ""
+    res = run(ledger, answers, model=args.model, apply=args.apply,
+              target=args.target, project=project, requirement=req)
+    for s in res["skip"]:
         print("· " + s)
-    print(f"可闭环 {len(todo)} 条 / 跳过 {len(skip)} 条")
-    if not todo:
+    print(f"可闭环 {len(res['todo'])} 条 / 跳过 {len(res['skip'])} 条")
+    if not res["todo"]:
         return 0
     if not args.apply:
+        print(json.dumps(res["cases"], ensure_ascii=False, indent=2))
         print("（dry-run，未写盘；加 --apply --target 稿.xlsx 才追加）")
         return 0
-    if not args.target or not os.path.exists(args.target):
-        print("--apply 需要存在的 --target")
-        return 2
-    model = args.model or __import__("core.model_config", fromlist=["x"]).review_model()
-    new = [c for c in (_make(it, model) for it in todo) if c]
-    if not new:
+    if not res["applied"]:
         print("没补出可用用例（全部没过判据）")
         return 1
-    from core.agents.case_agent import tools_io
-
-    res = tools_io.write_cases(json.dumps(new, ensure_ascii=False), mode="update",
-                               kind="ui", project="")
-    print(f"补录 {len(new)} 条 → {str(res)[:160]}")
+    print(f"补录 {res['applied']} 条 → {args.target}")
     return 0
 
 
