@@ -399,3 +399,18 @@ data/kb/<类别>/_shared.json      跟项目无关的通用内容（评审维度
 - 功能用例生成可用性定论：`docs/archive/history_20261031/功能用例生成_可用性定论_20261030.md`
 - 臆造文案确认清单（生成结果硬断言前把关）：`docs/archive/history_20261031/臆造文案确认清单_20261030.md`
 - 溯源缺口样例（需求点覆盖改判/补用例依据）：`data/eval/溯源缺口样例_20261030.md`
+
+
+## 确定性场景枚举 + 测试点人工评审（2026-12-16）
+
+范式：**LLM 抽规则 + 算法枚举场景 + 测试点人工评审**，模型链不动、不臆造、阈值不放松、通用不写业务词。
+
+| 环节 | 说明 | 入口 |
+|---|---|---|
+| 确定性场景枚举 | 权限矩阵角色×操作正/负用例、边界 min-1/min/max/max+1、状态机合法+非法迁移、跨章节旅程主/分支、BR 决策表；每场景带稳定 ID+PRD 出处+必测维度 | `core/generator/scenario_enum.py::enumerate_scenarios/prd_elements` |
+| 测试点人工评审门 | 场景折叠为 ≤25 个紧凑测试点（ID/维度/角色/前置/动作/预期要点/出处），CLI/页面可改可删可增，diff 评审前后，冻结为生成契约；模型逐点渲染（每点≥1用例，备注 TP 编号），缺失/无效点逐点点名，人工修改回流 golden_cases | `core/generator/review_gate.py`、`core/generator/review_render.py`、`scripts/review_testpoints.py`、`/cases/review` |
+| 断言防回声 | 强覆盖只认「步骤触发 + 预期直接断言规则结果」，仅复述规则关键词/「必须包含XX」判弱，避免假强覆盖 | `rule_ledger.observable_expected`、`review_render.validate_case` |
+| 生成契约 | 冻结后 `rule_ledger.contract_block` 优先走测试点契约；未冻结回退旧规则契约，原链路不动 | `core/generator/rule_ledger.py::contract_block` |
+| 物尽其用追溯 | PRD 元素（章节/表格行/旅程/矩阵/状态机）↔测试点↔用例双向映射，自检页与评审页报「未用 PRD 元素」清单 | `review_gate.py::trace`、`sheets_selfcheck.py`、`/cases/review` |
+
+验收：`TEST_PLATFORM_PROJECTS_DIR="$PWD/data/eval/gen_upgrade/projects" .venv/bin/python scripts/enum_ab_check.py --project _eval_gen_upgrade --scope 4.2 --out data/eval/gen_upgrade/enum_ab`；归档 `data/eval/gen_upgrade/enum_ab/`（4.2：133 场景、25 测试点、两轮模型渲染 120/119 条用例、防回声断言强覆盖 30/31 /36、场景漂移 0%、未用元素 36/107 清单在页）。单测 `pytest tests/test_review_gate.py tests/test_review_render.py`。

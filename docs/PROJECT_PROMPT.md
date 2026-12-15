@@ -503,3 +503,13 @@ kind = golden_cases / review_feedback / review_rules / review_edits /
 | `report-archive-spec` | 报告目录、命名、导出格式 |
 | `stepwise-ui-flow` | **多步骤流程改分步向导**（本轮新增） |
 | `ponytail`（`AGENTS.md`） | 平台自身代码：小改动、拒绝多余抽象 |
+
+
+## 2026-12-16 范式：LLM 抽规则 + 算法枚举场景 + 测试点人工评审
+
+- **场景枚举不靠模型自觉**：`core/generator/scenario_enum.py` 从结构化契约确定性枚举——权限矩阵角色×操作（允许正向/拒绝负向）、字段长度与数值范围（min-1/min/max/max+1 等价类）、状态机（每条合法迁移+非法迁移）、`flow_extract` 跨章节旅程（主路径+分支路径）、BR 条件组合（决策表）。每场景带稳定 ID（`SCN-<维度>-<hash>`）、PRD 元素出处与必测维度（权限/边界/状态迁移/旅程/多选/永久/决策表/原子规则）。
+- **人工评审门**：`core/generator/review_gate.py` 把场景折叠成 ≤25 个紧凑测试点（ID/维度/角色/前置/动作/预期要点/出处），CLI `scripts/review_testpoints.py` 与页面 `/cases/review` 均支持改/删/增、diff 评审前后、冻结为生成契约。冻结后 `rule_ledger.contract_block(project)` 自动切到「测试点契约」，由既有模型链经 `core/generator/review_render.py` 逐点渲染（每点≥1条用例，备注写 TP 编号），缺失/无效点逐点点名；落库走 `write_cases` 漏斗；未冻结时回退旧规则契约，模型链不改。
+- **回流金标**：人工评审冻结时按测试点幂等写回 `golden_cases`（备注 TP 编号）。
+- **断言防回声**：`rule_ledger.observable_expected` 与 `review_render.validate_case` 要求角色级前置、编号步骤、可观测预期；仅复述规则关键词/「必须包含XX」判弱或无效，避免假强覆盖。
+- **物尽其用追溯**：`review_gate.trace` 建立 PRD 元素（章节/表格行/旅程/矩阵/状态机）↔测试点↔用例双向映射，评审页与自检页（`sheets_selfcheck.py`）报「未用 PRD 元素」清单与无测试点、无用例项。
+- **验证**：`scripts/enum_ab_check.py` 对 4.2 章节两轮归档 `data/eval/gen_upgrade/enum_ab/`；实测 133 场景（权限正 8/负 10、多选 3、永久 7、状态合法 5/非法 8、旅程主路径覆盖 11 步+分支 13）、25 测试点（评审改 1 增 1 diff 可见）、两轮模型渲染 120/119 条用例、防回声断言强覆盖 30/31 /36、场景漂移 0%、未用元素 36/107 在页面展示。红线：通用层零业务词（`test_generic_business_words`）、阈值不放宽、数字出自归档。
