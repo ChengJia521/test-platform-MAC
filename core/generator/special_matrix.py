@@ -40,9 +40,14 @@ _TIME_SUFFIX = ("时间", "日期", "时刻", "年月日")
 # 章节标题/模块名里不算内容的分隔符（编号、斜杠、括号、空格）。
 _TITLE_NOISE = re.compile(r"[\s\d.．、/／\-—_:：()（）【】「」]+")
 
+_PERM_HINT = ("权限", "越权", "未授权", "无权", "角色")
+_DEP_HINT = ("依赖", "前序", "必须先", "需先", "前置流程")
+_IDEM_HINT = ("幂等", "重复提交", "重复点击", "防重", "只写入一次", "不重复")
+
 __all__ = ["build", "security_cases", "idempotent_cases",
-           "empty_state_cases", "perf_cases", "supplement",
-           "supplement_dual"]
+           "empty_state_cases", "perf_cases", "permission_cases",
+           "dependency_cases", "requirement_scenarios", "scenario_counts",
+           "scenario_row", "supplement", "supplement_dual"]
 
 
 def _case(title: str, module: str, menu: str, steps: list[str],
@@ -194,16 +199,52 @@ def perf_cases(text: str, specs: list[dict], module: str,
                         "实测值以执行记录为准"))]
 
 
+# ---------------------------------------------------------------- 权限/依赖
+def permission_cases(text: str, specs: list[dict], module: str,
+                     menu: str, plan: dict | None = None) -> list[dict]:
+    """PRD 明确写权限/角色要求 → 补无权限、越权被拒场景一条。"""
+    body = str(text or "")
+    if not any(s in body for s in _PERM_HINT):
+        return []
+    plan = plan or {}
+    act = str(plan.get("action") or "查询")
+    return [_case("【异常】权限-无操作权限时禁止执行", module, menu,
+                  ["使用无该操作权限的账号登录系统。", f"点击【{act}】。"],
+                  ["系统拒绝该操作并提示无权限（具体文案以实测为准）。",
+                   "本次操作未产生任何数据变更。"],
+                  "P1", note="权限矩阵以 PRD 为准；受限角色与提示文案以实测为准",
+                  pre="1. 已登录并进入对应功能页。\n2. 已准备无该操作权限的账号。")]
+
+
+def dependency_cases(text: str, specs: list[dict], module: str,
+                     menu: str, plan: dict | None = None) -> list[dict]:
+    """PRD 明确写前置依赖 → 补依赖未满足时的阻断场景一条。"""
+    body = str(text or "")
+    if not any(s in body for s in _DEP_HINT):
+        return []
+    plan = plan or {}
+    act = str(plan.get("action") or "查询")
+    return [_case("【异常】依赖-前置条件未满足时不可执行", module, menu,
+                  ["在依赖的前置数据或前序流程尚未完成时进入功能页。",
+                   f"点击【{act}】。"],
+                  ["系统阻止该操作并提示需先完成前置条件（具体文案以实测为准）。",
+                   "未生成或变更任何数据。"],
+                  "P1", note="依赖关系取自 PRD；提示文案与阻断方式以实测为准",
+                  pre="1. 已登录并进入对应功能页。\n2. 前置数据或前序流程尚未完成。")]
+
+
 # ---------------------------------------------------------------- 汇总入口
 def build(text: str, specs: list[dict], module: str = "",
           menu: str = "", plan: dict | None = None) -> list[dict]:
-    """一段需求 → 四类专项用例（每类没信号就返回空列表）。"""
+    """一段需求 → 六类专项用例（每类没信号就返回空列表）。"""
     body = str(text or "")
     plan = plan or {}
     return (security_cases(body, specs, module, menu, plan)
             + idempotent_cases(body, specs, module, menu, plan)
             + empty_state_cases(body, specs, module, menu, plan)
-            + perf_cases(body, specs, module, menu, plan))
+            + perf_cases(body, specs, module, menu, plan)
+            + permission_cases(body, specs, module, menu, plan)
+            + dependency_cases(body, specs, module, menu, plan))
 
 
 # ---------------------------------------------------------------- 批量挂载
@@ -285,6 +326,41 @@ def supplement(requirement: str, cases: list[dict],
             added.append(c)
     hits["added"] = len(added)
     return added, hits
+
+
+def requirement_scenarios(requirement: str) -> dict[str, bool]:
+    body = str(requirement or "")
+    return {"权限": any(s in body for s in _PERM_HINT),
+            "依赖": any(s in body for s in _DEP_HINT),
+            "幂等": any(s in body for s in _IDEM_HINT)}
+
+
+def scenario_counts(cases: list[dict]) -> dict[str, int]:
+    out = {"权限": 0, "依赖": 0, "幂等": 0}
+    for c in cases or []:
+        title = str(c.get("用例标题") or "")
+        if any(k in title for k in ("权限", "越权", "无权")):
+            out["权限"] += 1
+        if "依赖" in title:
+            out["依赖"] += 1
+        if any(k in title for k in ("幂等", "重复提交", "重复点击")):
+            out["幂等"] += 1
+    return out
+
+
+def scenario_row(cases: list[dict], requirement: str) -> tuple[str, str]:
+    need = [k for k, v in requirement_scenarios(requirement).items() if v]
+    if not need:
+        return ("权限/依赖/幂等场景覆盖", "未触发（PRD 未声明权限/依赖/幂等要求）")
+    got = scenario_counts(cases)
+    miss = [k for k in need if not got.get(k)]
+    text = ("PRD 要求 " + "、".join(need) + "；已生成 "
+            + "、".join(f"{k}{got.get(k, 0)}条" for k in need))
+    if miss:
+        text += "；缺口：" + "、".join(f"{k}场景 0 条" for k in miss)
+    else:
+        text += "；无缺口"
+    return ("权限/依赖/幂等场景覆盖", text)
 
 
 def supplement_dual(full_text: str, change_text: str,

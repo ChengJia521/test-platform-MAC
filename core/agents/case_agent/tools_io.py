@@ -26,6 +26,7 @@ import threading
 from langchain_core.tools import tool
 
 import core.store as store
+from core.agents.case_agent import case_json as _case_json
 from core.agents.case_agent import repair as _repair
 from core.agents.case_agent import spec
 from core.agents.case_agent.tools_context import (  # noqa: F401
@@ -189,11 +190,10 @@ def write_cases(cases_json: str, mode: str = "generate", target_run_id: str = ""
         用本次生成的项目名（页面提交时填的那个）。
     """
     try:
-        try:
-            cases = json.loads(cases_json)
-        except json.JSONDecodeError as e:
-            return (f"[write_cases 失败] cases_json 不是合法 JSON：{e}。"
-                    f"请只输出纯 JSON 数组，不要带 ``` 围栏或额外说明。")
+        cases, jerr = _case_json.load_cases(cases_json)
+        if jerr is not None:
+            return (f"[write_cases 失败] cases_json 不是合法 JSON：{jerr}。"
+                    f"请重发纯 JSON 数组（不要围栏/额外说明）；已有草稿可用 mode=update 分批提交。")
         if isinstance(cases, dict):
             cases = [cases]
         if not cases or not all(isinstance(c, dict) for c in cases):

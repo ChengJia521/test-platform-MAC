@@ -1,0 +1,89 @@
+"""补1~补4 的回归点：角色统一、强契约、权限/依赖场景、非法 JSON 容错与收尾。"""
+
+from __future__ import annotations
+
+from langgraph.graph import END
+
+from core.agents.case_agent import case_json, graph
+from core.agents.case_agent import sheets_selfcheck
+from core.generator import pre_fill, rule_ledger, special_matrix
+
+
+def test_pre_fill_reconciles_conflicting_role():
+    req = ("| 操作/角色 | 企业用户 | 平台运营 |\n|---|---|---|\n"
+           "| 新增授权 | √ | — |\n")
+    c = {"用例标题": "新增授权", "前置条件": "1. 平台运营账号已登录",
+         "测试步骤": "1. 点击新增授权", "预期结果": "1. 页面提示创建成功"}
+    assert pre_fill.reconcile([c], "p", req) == 1
+    assert "企业用户" in c["前置条件"] and "平台运营" not in c["前置条件"]
+
+
+def test_pre_fill_reconcile_skips_negative_permission_case():
+    req = ("| 操作/角色 | 企业用户 | 平台运营 |\n|---|---|---|\n"
+           "| 新增授权 | √ | — |\n")
+    c = {"用例标题": "越权新增授权", "前置条件": "1. 平台运营账号已登录",
+         "测试步骤": "1. 点击新增授权", "预期结果": "1. 提示无权限，数据未新增"}
+    assert pre_fill.reconcile([c], "p", req) == 0
+    assert "平台运营" in c["前置条件"]
+
+
+def test_full_contract_has_examples(monkeypatch):
+    rs = [{"name": "新增授权", "source": "4.2.1"},
+          {"name": "修改授权", "source": "4.2.2"}]
+    monkeypatch.setattr(rule_ledger, "forced_rules", lambda _p: rs)
+    monkeypatch.setenv("TESTPLATFORM_CONTRACT_AB", "full")
+    assert rule_ledger.contract_mode() == "full"
+    block = rule_ledger.contract_block("p", full=True)
+    for word in ("按功能单元", "正例1", "正例2", "反例", "禁止"):
+        assert word in block
+    assert "新增授权" in block and "修改授权" in block
+
+
+def test_permission_and_dependency_cases_generated():
+    rows = special_matrix.build("仅具备权限的角色可新增，依赖前置流程", [],
+                                 "M", "M")
+    titles = [r["用例标题"] for r in rows]
+    assert any("权限-" in t for t in titles)
+    assert any("依赖-" in t for t in titles)
+    row = special_matrix.scenario_row([], "权限要求：仅管理员可操作")
+    assert "缺口" in row[1]
+    row2 = special_matrix.scenario_row(rows, "权限要求：仅管理员可操作")
+    assert "权限" in row2[1]
+
+
+def test_selfcheck_has_scenario_row():
+    rows = special_matrix.build("权限要求：仅管理员可操作", [], "M", "M")
+    got = sheets_selfcheck.selfcheck_rows({"M": rows}, rows,
+                                          {"requirement": "权限要求：仅管理员可操作",
+                                           "project": ""})
+    assert any(k == "权限/依赖/幂等场景覆盖" for k, _ in got)
+
+
+def test_case_json_recovers_fence_and_trailing_comma():
+    text = "说明如下\n```json\n[{\"用例标题\": \"甲\",},]\n```\n完"
+    obj, err = case_json.load_cases(text)
+    assert err is None and obj == [{"用例标题": "甲"}]
+    obj2, err2 = case_json.load_cases("[{\"用例标题\": \"甲\"")
+    assert obj2 is None and err2 is not None
+
+
+def test_graph_stops_after_write_json_failures():
+    assert graph._post_tools({"write_failures": 2, "iteration": 1}, 8) == END
+    assert graph._post_tools({"write_failures": 1, "iteration": 1}, 8) == "model"
+
+
+def test_graph_tools_node_counts_json_failure(monkeypatch):
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    class DummyTool:
+        def invoke(self, _state):
+            return {"messages": [ToolMessage(
+                content="[write_cases 失败] cases_json 不是合法 JSON：Expecting ':'",
+                tool_call_id="1", name="write_cases")]}
+
+    monkeypatch.setattr(graph, "_tool_node", DummyTool())
+    state = {"messages": [AIMessage(content="", tool_calls=[
+        {"id": "1", "name": "write_cases", "args": {}}])], "write_failures": 1}
+    out = graph._tools_node(state)
+    assert out["write_failures"] == 2
+    assert out["end_reason"] == "write_json_failed"

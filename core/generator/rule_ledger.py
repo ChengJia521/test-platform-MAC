@@ -320,19 +320,40 @@ def forced_rules(project: str) -> list[dict]:
     return [r for r in load_rules(project) if r.get("force_tp")]
 
 
+def contract_mode() -> str:
+    """A/B 模式：off 关；full 强契约；其余默认 on。"""
+    import os
+    v = os.environ.get("TESTPLATFORM_CONTRACT_AB", "1").strip().lower()
+    if v in ("0", "off", "false", "no"):
+        return "off"
+    return "full" if v == "full" else "on"
+
+
 def contract_enabled() -> bool:
     """A/B 开关：默认开（进 prompt），显式 0/off/false 才关。"""
-    import os
-    return os.environ.get("TESTPLATFORM_CONTRACT_AB", "1").strip().lower() not in ("0", "off", "false", "no")
+    return contract_mode() != "off"
 
 
-def contract_block(project: str) -> str:
+def contract_block(project: str, full: bool = False) -> str:
     """生成契约：PRD 有明确要求的规则逐条进 TP，模型必须覆盖或标待确认。"""
     rs = forced_rules(project)
     if not rs:
         return ""
     lines = ["## 规则契约（PRD 明确要求的规则，逐条至少 1 条用例直接断言结果；"
              "缺账号/缺信息则在备注写【待确认】：原因）"]
+    if full:
+        lines += [
+            "生成粒度：按功能单元整组生成（同一功能的正文、边界、异常、权限分支成组产出）。",
+            "覆盖口径：每条原子规则至少 1 条用例；同单元用例分别覆盖正文流程、边界值、"
+            "异常分支、权限分支。",
+            "断言口径：必须写到可观察值（字段内容、提示文案、状态、行数、按钮状态）；"
+            "禁止「操作成功」「显示正常」等空心句式。",
+            "正例1：" + (str(rs[0].get("name") or "") if rs else "")
+            + " —— 步骤触发该规则，预期写明字段/状态/提示的具体值。",
+            "正例2：" + (str(rs[1].get("name") if len(rs) > 1 else rs[0].get("name")) or "")
+            + " —— 边界输入后预期写出保存成功与超限时的两种可观察结果。",
+            "反例（不可接受）：「点击提交后操作成功」；未写哪个字段、什么状态、什么文案。",
+        ]
     for i, r in enumerate(rs, 1):
         lines.append(f"- TP-R{i:02d} {r.get('name')}（{r.get('source')}）")
     lines.append("覆盖规则时在备注写 TP-Rxx（可多个）；自检按规则名点缺口。")

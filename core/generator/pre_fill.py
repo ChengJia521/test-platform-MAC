@@ -17,7 +17,7 @@ import re
 from core.generator import env_profile as _ep
 from core.generator import pre_fmt as _fmt
 
-__all__ = ["elements", "fill", "summary", "fill_for_meta"]
+__all__ = ["elements", "fill", "reconcile", "summary", "fill_for_meta"]
 
 
 def fill_for_meta(cases: list[dict], meta: dict | None) -> dict:
@@ -91,10 +91,52 @@ def _role_value(case: dict, project: str, requirement: str, default: str) -> str
     return "需具备「" + "」「".join(allowed) + "」任一权限的账号登录" + suffix
 
 
+_DENY_EXPECT = re.compile(r"无权|无权限|越权|拒绝|拦截|不可|不能|无法|403|失败|不显示|隐藏|置灰")
+
+
+def reconcile(cases: list[dict], project: str, requirement: str = "") -> int:
+    """统一正例前置角色：权限矩阵只允许某角色时，把旧稿里冲突的角色替换掉。"""
+    if not requirement:
+        return 0
+    from core.generator import validity_guards as _vg
+    fixed = 0
+    for c in cases or []:
+        if not isinstance(c, dict):
+            continue
+        text = " ".join(str(c.get(k) or "") for k in "用例标题 前置条件 测试步骤 预期结果".split())
+        if _PERM_NEED.search(text) or _DENY_EXPECT.search(str(c.get("预期结果") or "")):
+            continue
+        plan = _vg.role_plan(c, requirement, project)
+        allowed = [str(r) for r in (plan.get("allowed") or []) if r]
+        if not allowed:
+            continue
+        present = [r for r in (plan.get("found") or []) + (plan.get("extracted") or []) if r]
+        target = next((r for r in present if r in allowed), allowed[0])
+        wrong = sorted({r for r in present if r not in allowed}, key=len, reverse=True)
+        if not wrong:
+            continue
+        changed = False
+        for field in ("用例标题", "前置条件", "测试步骤", "预期结果"):
+            val = str(c.get(field) or "")
+            new = val
+            for r in wrong:
+                new = new.replace(r, target)
+            if new != val:
+                c[field] = new
+                changed = True
+        if changed:
+            fixed += 1
+    return fixed
+
+
 def fill(cases: list[dict], project: str, requirement: str = "") -> dict:
-    """就地补缺项并按权限矩阵给出角色级需求；返回 {补全条数, 明细}。"""
+    """就地补缺项、统一角色并按权限矩阵给出角色级需求；返回统计。"""
     want = elements(project)
     stat = {"补全条数": 0, "角色修正条数": 0, "明细": []}
+    fixed_n = reconcile(cases, project, requirement)
+    stat["角色修正条数"] += fixed_n
+    if fixed_n:
+        stat["明细"].append(f"角色统一 {fixed_n} 条")
     if not want:
         return stat
     for c in cases or []:

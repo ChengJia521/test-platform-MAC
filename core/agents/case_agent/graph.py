@@ -243,11 +243,14 @@ def _tools_node(state: CaseState) -> dict:
             calls[c.get("id")] = (c.get("name", "?"), c.get("args", {}))
     entries = []
     ok = False
+    bad_json = 0
     for m in new_msgs:
         name, args = calls.get(getattr(m, "tool_call_id", ""), ("?", {}))
         text = str(getattr(m, "content", ""))
         entries.append(f"[{name}] args={_short(_dump(args))} -> {_short(text)}")
         log.info("tool_call %s args=%s result=%s", name, args, _short(text))
+        if name == "write_cases" and text.startswith("[write_cases 失败]"):
+            bad_json += 1
         # 落库自查单独留一行：轮次为什么压不下来、到底卡在哪条阻断，
         # 只看被截断的工具返回看不出来（要能直接对上「哪一轮、哪条规则」）。
         if name == "write_cases" and "自查" in text:
@@ -257,6 +260,12 @@ def _tools_node(state: CaseState) -> dict:
             if pending_all_ok(text):
                 ok = True
     updates: dict = {"messages": new_msgs, "log": entries}
+    if bad_json:
+        fails = int(state.get("write_failures") or 0) + bad_json
+        updates["write_failures"] = fails
+        if fails >= 2:
+            updates["end_reason"] = "write_json_failed"
+            entries.append("[write_cases 连续失败] 停止重试，保留已落盘草稿收尾")
     if ok and updates.get("draft_cases"):
         updates["written_ok"] = True
     # 工具只能回文本，落库后的用例从这里取回写进 state。
@@ -338,6 +347,8 @@ def _post_tools(state: CaseState, max_iterations: int) -> str:
     会转兜底，到顶要写时已在上一次放行。
     """
     if state.get("written_ok"):
+        return END
+    if int(state.get("write_failures") or 0) >= 2:
         return END
     if int(state.get("iteration", 0)) < max_iterations:
         return "model"

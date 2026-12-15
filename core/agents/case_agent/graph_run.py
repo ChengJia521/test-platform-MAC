@@ -118,14 +118,15 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
     if kb_block:
         lesson = (lesson + "\n\n" + kb_block).strip() if lesson else kb_block
     from core.generator import rule_ledger as _rl
-    contract_on = _rl.contract_enabled()
-    rc = _rl.contract_block(project) if contract_on else ""
+    cmode = _rl.contract_mode()
+    rc = _rl.contract_block(project, full=(cmode == "full")) if cmode != "off" else ""
     if rc:
         lesson = (lesson + "\n\n" + rc).strip() if lesson else rc
     log_lines = [f"[打回反哺] {_li.summary(lesson)}"] if lesson else []
     if rc:
-        log_lines.append(f"[规则契约] 必测规则 {len(_rl.forced_rules(project))} 条已注入")
-    elif not contract_on:
+        log_lines.append(f"[规则契约] 模式={cmode} 必测规则 "
+                         f"{len(_rl.forced_rules(project))} 条已注入")
+    elif cmode == "off":
         log_lines.append("[规则契约] 开关关闭，未注入")
     log_lines.append(kb_log)
     # 页面事实注入（方案 1）：环境侦察数据存在才注入，零侦察提示词逐字不变。
@@ -177,6 +178,7 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
         "log": log_lines,
         "timings": [],
         "end_reason": "",
+        "write_failures": 0,
     }
     config = {"recursion_limit": max_iterations * 2 + 8}
     # 兜底轮（轮次用尽后"只许写"）要分两段：tools→force→model，固定多给几圈
@@ -186,7 +188,8 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
         # log 在 CaseState 上是 operator.add，每个 chunk 只带本轮新增，
         # 所以要自己累积成完整日志，否则只能拿到最后一轮。
         out = {"draft_cases": [], "log": [], "timings": [],
-               "iteration": 0, "end_reason": "", "force_used": False}
+               "iteration": 0, "end_reason": "", "force_used": False,
+               "write_failures": 0}
         # 开局注入行（打回反哺/页面事实/环境档案/用例库/需求对齐）挂在 state 上，
         # 不会出现在任何 stream chunk 里——此前这批行在页面与 CLI 日志上**从不显示**，
         # 「注入了什么」只剩模型行为一个间接证据。先原样吐出，注入可观测。
@@ -197,7 +200,8 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
             for val in chunk.values():
                 if not isinstance(val, dict):
                     continue
-                for key in ("draft_cases", "iteration", "end_reason", "force_used"):
+                for key in ("draft_cases", "iteration", "end_reason", "force_used",
+                            "write_failures"):
                     if key in val:
                         out[key] = val[key]
                 out["timings"].extend(val.get("timings") or [])
