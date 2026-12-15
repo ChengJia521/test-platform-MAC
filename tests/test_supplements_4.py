@@ -29,6 +29,41 @@ def test_pre_fill_reconcile_skips_negative_permission_case():
     assert "平台运营" in c["前置条件"]
 
 
+_ROLE_MATRIX = ("| 操作/角色 | 企业用户 | 平台运营 |\n|---|---|---|\n"
+                "| 查询 | √ | — |\n")
+
+
+def test_reconcile_preserves_role_object_nouns():
+    c = {"用例标题": "平台运营角色列表查询",
+         "前置条件": "企业用户账号已登录",
+         "测试步骤": "平台运营账号登录后点击查询",
+         "预期结果": "展示平台运营角色列表"}
+    assert pre_fill.reconcile([c], "p", _ROLE_MATRIX) == 1
+    assert c["用例标题"] == "平台运营角色列表查询"
+    assert c["预期结果"] == "展示平台运营角色列表"
+
+
+def test_reconcile_preserves_account_object_nouns():
+    c = {"用例标题": "企业用户账号列表查询",
+         "前置条件": "企业用户账号已登录",
+         "测试步骤": "点击查询",
+         "预期结果": "展示企业用户账号列表与平台运营管理列表"}
+    pre_fill.reconcile([c], "p", _ROLE_MATRIX)
+    assert c["用例标题"] == "企业用户账号列表查询"
+    assert "企业用户账号列表" in c["预期结果"]
+    assert "平台运营管理列表" in c["预期结果"]
+
+
+def test_reconcile_still_fixes_explicit_actor():
+    c = {"用例标题": "查询授权",
+         "前置条件": "平台运营账号已登录",
+         "测试步骤": "使用平台运营身份执行查询",
+         "预期结果": "展示列表"}
+    assert pre_fill.reconcile([c], "p", _ROLE_MATRIX) == 1
+    assert "企业用户" in c["前置条件"] and "平台运营" not in c["前置条件"]
+    assert "使用企业用户身份执行查询" in c["测试步骤"]
+
+
 def test_reconcile_preserves_business_object_role_names():
     req = ("| 操作/角色 | 企业用户 | 平台运营 |\n|---|---|---|\n"
            "| 查询企业用户列表 | — | √ |\n")

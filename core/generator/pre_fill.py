@@ -97,9 +97,32 @@ _PERM_DENY = re.compile(
     r"无权限|无权访问|无权操作|没有权限|无操作权限|无该模块|无此权限|无访问权限|"
     r"越权|未授权|权限不足|403|禁止访问|不允许访问")
 # 角色词的操作者语境（账号/登录/身份…）与业务对象语境（列表/管理/详情…）。
-# 两者同窗口时按操作者处理：「平台运营账号已登录」是操作者，「企业用户列表」是对象。
 _ACTOR_CTX = re.compile(r"账号|登录|身份|角色|权限|操作人|执行人|操作者")
 _OBJECT_CTX = re.compile(r"列表|管理|详情|信息|数据|中心|模块|菜单|页面|配置|设置|档案|记录")
+# 角色词之后的观察窗：名词短语到动词为止（动词来自 act_kind，不新增词表）。
+_FWD_SPAN = 12
+
+
+def _role_side(val: str, start: int) -> str:
+    """角色词在当前位置是操作者（"actor"）还是业务对象（"object"），判不出返回 ""。
+
+    判据是名词短语的**中心词**，不是「窗口里出现了哪个词」：
+    「平台运营角色列表」中心词是「列表」（对象），「平台运营账号已登录」中心词是
+    「账号」（操作者）。旧实现见「角色」就按操作者处理，于是前者被整段替换。
+    """
+    from core.generator.act_kind import NAV_ACTS, READ_ACTS, WRITE_ACTS
+
+    run = val[start:start + _FWD_SPAN]
+    verbs = sorted(set(READ_ACTS + WRITE_ACTS + NAV_ACTS), key=len, reverse=True)
+    cut = min((run.find(v) for v in verbs if v in run), default=len(run))
+    m = re.match(r"[\u4e00-\u9fa5]+", run[:cut])
+    run = m.group(0) if m else ""
+    best, side = -1, ""
+    for rx, s in ((_ACTOR_CTX, "actor"), (_OBJECT_CTX, "object")):
+        for hit in rx.finditer(run):
+            if hit.start() > best:
+                best, side = hit.start(), s
+    return side
 
 
 def _replace_actor(val: str, wrong: str, target: str, actor_field: bool) -> str:
@@ -117,8 +140,14 @@ def _replace_actor(val: str, wrong: str, target: str, actor_field: bool) -> str:
             return "".join(out)
         out.append(val[i:j])
         win = val[max(0, j - 8):j + len(wrong) + 8]
-        actor = bool(_ACTOR_CTX.search(win))
-        keep = not actor and (bool(_OBJECT_CTX.search(win)) or not actor_field)
+        side = _role_side(val, j + len(wrong))
+        if side == "object":
+            keep = True
+        elif side == "actor":
+            keep = False
+        else:
+            actor = bool(_ACTOR_CTX.search(win))
+            keep = not actor and (bool(_OBJECT_CTX.search(win)) or not actor_field)
         out.append(wrong if keep else target)
         i = j + len(wrong)
 
