@@ -164,6 +164,11 @@ def create(project: str, kind: str, requirement: str,
     return jid
 
 def _work(jid: str, requirement: str, project: str, kind: str) -> None:
+    from core.agents.case_agent.tools_context import begin_job, end_job
+    try:
+        job = begin_job(project)
+    except RuntimeError as e:
+        _finish(jid, status="error", error=str(e)); return
     try:
         from core.agents.case_agent import graph
         from core.agents.case_agent import spec
@@ -317,6 +322,7 @@ def _work(jid: str, requirement: str, project: str, kind: str) -> None:
                 coverage=_coverage_line(out.get("cases") or [], requirement, project))
     except Exception as e:  # noqa: BLE001
         _finish(jid, status="error", error=f"{type(e).__name__}: {e}")
+    finally: end_job(job)
 
 def _running_same(project: str, kind: str) -> list[str]:
     from web.job_store import _JOBS
