@@ -201,54 +201,81 @@ def perf_cases(text: str, specs: list[dict], module: str,
 
 
 # ---------------------------------------------------------------- 权限/依赖
-# 这些按钮不是「受限操作项」：点它们不产生业务数据，列进权限矩阵只会多出噪声。
-# 「点它不产生业务数据」的按钮不算受限操作项；判据复用 act_kind，
-# 不另立中文词表（共享层词表只许减不许增）。
+# 这些按钮不是「受限操作项」：点它们不产生业务数据；判据复用 act_kind，不另立词表。
 _NON_OP = is_read
+_NAV_CTX = re.compile(r"导航|入口|进入|跳转|页面|菜单")
+_STATE_PRE = ("已", "未", "被")
 
+def _action_buttons(body: str) -> list[str]:
+    lines = str(body or "").splitlines()
+    keep = lambda n: any(n in ln and (not _NAV_CTX.search(ln) or re.search(r"点击|操作|按钮|受限", ln)) for ln in lines)
+    return list(dict.fromkeys(n for n in buttons(body) if keep(n)))
 
-def _restricted_ops(body: str, act: str) -> list[str]:
-    """本段列出的受限操作项（去重保序）；正文没列按钮时退回本段主操作。"""
-    ops = [b for b in buttons(body) if not _NON_OP(b)]
-    return list(dict.fromkeys(ops)) or [act]
+def _matrix_ops(body: str) -> list[str] | None:
+    from core.generator import validity_guards as _vg
+    _, rows = _vg.matrix_rows(body)
+    if not rows: return None
+    by: dict[str, list[str]] = {}
+    for op, _role, cell in rows:
+        by.setdefault(op, []).append(str(cell or "").strip())
+    return [op for op, cs in by.items() if any(
+        c in _vg._DENY_CELL or c.startswith("无") for c in cs)]
 
+def _step(act: str, body: str) -> str:
+    if act in _action_buttons(body):
+        return f"点击【{act}】。"
+    return f"尝试执行{act}操作。" if len(act) > 10 else f"尝试执行「{act}」操作。"
+
+def _pending(kind: str, module: str, menu: str, steps: list[str]) -> list[dict]:
+    return [_case(f"【异常】{kind}-操作待确认（PRD 未写明具体操作）", module, menu,
+                  steps + ["尝试执行「待确认」操作。"],
+                  ["系统拒绝或阻止该操作（具体文案以实测为准）。", "本次操作未产生任何数据变更。"],
+                  "P1", note="PRD 写了该专项信号但未写明具体操作，操作名称待确认",
+                  pre="1. 已登录并进入对应功能页。\n2. 已准备对应账号与前置数据。")]
 
 def permission_cases(text: str, specs: list[dict], module: str,
                      menu: str, plan: dict | None = None) -> list[dict]:
-    """PRD 明确写权限/角色要求 → 补无权限、越权被拒场景一条。"""
     body = str(text or "")
-    if not any(s in body for s in _PERM_HINT):
-        return []
-    plan = plan or {}
-    act = str(plan.get("action") or action_plan(body).get("action") or "")
-    if not act:
-        return []
+    if not any(s in body for s in _PERM_HINT): return []
+    ops = _matrix_ops(body)
+    if ops is None:
+        act = str((plan or {}).get("action") or action_plan(body).get("action") or "")
+        ops = list(dict.fromkeys(b for b in _action_buttons(body) if not _NON_OP(b)))
+        ops = ops or ([act] if act and act in body else [])
+    if not ops: return _pending("权限", module, menu, ["使用无该操作权限的账号登录系统。"])
+    pre = "1. 已登录并进入对应功能页。\n2. 已准备无该操作权限的账号。"
     return [_case(f"【异常】权限-无「{op}」权限时禁止执行", module, menu,
-                  ["使用无该操作权限的账号登录系统。", f"点击【{op}】。"],
+                  ["使用无该操作权限的账号登录系统。", _step(op, body)],
                   [f"「{op}」被拒绝并提示无权限（具体文案以实测为准）。",
-                   "本次操作未产生任何数据变更。"],
-                  "P1", note="权限矩阵以 PRD 为准；受限角色与提示文案以实测为准",
-                  pre="1. 已登录并进入对应功能页。\n2. 已准备无该操作权限的账号。")
-            for op in _restricted_ops(body, act)]
+                   "本次操作未产生任何数据变更。"], "P1",
+                  note="权限矩阵以 PRD 为准；受限角色与提示文案以实测为准", pre=pre)
+            for op in ops]
 
+def _dep_act(body: str, plan: dict) -> str:
+    from core.generator.act_kind import WRITE_ACTS
+    segs = [s for s in re.split(r"[\n。；;]", body) if any(h in s for h in _DEP_HINT)]
+    for text in segs + [body]:
+        btn = next((b for b in _action_buttons(text) if not is_read(b)), "")
+        hits = [(m.start(), w) for w in WRITE_ACTS for m in re.finditer(re.escape(w), text)
+                if not (m.start() and text[m.start() - 1] in _STATE_PRE)]
+        if btn or hits:
+            return btn or min(hits)[1]
+    act = str(plan.get("action") or action_plan(body).get("action") or "")
+    return act if act and act in body else ""
 
 def dependency_cases(text: str, specs: list[dict], module: str,
                      menu: str, plan: dict | None = None) -> list[dict]:
-    """PRD 明确写前置依赖 → 补依赖未满足时的阻断场景一条。"""
     body = str(text or "")
-    if not any(s in body for s in _DEP_HINT):
-        return []
-    plan = plan or {}
-    act = str(plan.get("action") or action_plan(body).get("action") or "")
-    if not act:
-        return []
+    if not any(s in body for s in _DEP_HINT): return []
+    steps = ["在依赖的前置数据或前序流程尚未完成时进入功能页。"]
+    act = _dep_act(body, plan or {})
+    if not act: return _pending("依赖", module, menu, steps)
+    pre = "1. 已登录并进入对应功能页。\n2. 前序流程尚未完成。"
     return [_case("【异常】依赖-前置条件未满足时不可执行", module, menu,
-                  ["在依赖的前置数据或前序流程尚未完成时进入功能页。",
-                   f"点击【{act}】。"],
-                  ["系统阻止该操作并提示需先完成前置条件（具体文案以实测为准）。",
-                   "未生成或变更任何数据。"],
-                  "P1", note="依赖关系取自 PRD；提示文案与阻断方式以实测为准",
-                  pre="1. 已登录并进入对应功能页。\n2. 前置数据或前序流程尚未完成。")]
+                  steps + [_step(act, body)],
+                  [f"系统阻止「{act}」操作并提示需先完成前置条件（具体文案以实测为准）。",
+                   "未生成或变更任何数据。"], "P1",
+                  note="依赖关系取自 PRD；提示文案与阻断方式以实测为准", pre=pre)]
 
 
 # ---------------------------------------------------------------- 汇总入口

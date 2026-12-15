@@ -139,7 +139,8 @@ def test_permission_case_uses_prd_action():
     rows, _ = special_matrix.supplement(req, cases)
     perm = [r for r in rows if "权限-" in r["用例标题"]]
     assert perm, "权限场景没补出来"
-    assert "点击【新增】" in perm[0]["测试步骤"]
+    assert "新增" in perm[0]["用例标题"]
+    assert "点击【新增】" not in perm[0]["测试步骤"]
     assert "【查询】" not in perm[0]["测试步骤"]
 
 
@@ -150,8 +151,62 @@ def test_dependency_case_uses_prd_action():
     rows, _ = special_matrix.supplement(req, cases)
     dep = [r for r in rows if "依赖-" in r["用例标题"]]
     assert dep, "依赖场景没补出来"
-    assert "点击【提交】" in dep[0]["测试步骤"]
+    assert "提交" in dep[0]["测试步骤"]
+    assert "点击【提交】" not in dep[0]["测试步骤"]
     assert "【查询】" not in dep[0]["测试步骤"]
+
+
+_MATRIX_428 = (
+    "权限矩阵\n"
+    "| 操作/角色 | 冷链企业用户 | 平台运营人员 | 平台管理者 |\n"
+    "|---|---|---|---|\n"
+    "| 授权列表/页签数量查询 | √ | √（另有运营侧管理页） | √ |\n"
+    "| 新增授权 | √ | — | — |\n"
+    "| 修改授权 | √ | — | — |\n"
+    "| 重新授权/批量重新授权 | √ | — | — |\n"
+    "| 解除授权/批量解除 | √ | — | — |\n"
+    "| 授权导入 | √ | — | — |\n")
+
+
+def test_permission_matrix_generates_each_restricted_operation():
+    rows = special_matrix.permission_cases(_MATRIX_428, [], "运踪授权", "运踪授权")
+    titles = " | ".join(r["用例标题"] for r in rows)
+    assert len(rows) == 5, titles
+    for op in ("新增授权", "修改授权", "重新授权", "解除授权", "授权导入"):
+        assert op in titles, titles
+    assert "查询" not in titles
+    assert all("点击【查询】" not in r["测试步骤"] for r in rows)
+
+
+def test_permission_matrix_does_not_treat_navigation_as_button():
+    body = ("权限要求：仅管理员可操作。\n"
+            "触发方式（入口）：用户端导航\"运踪授权\"进入页面。\n"
+            "受限操作：【新增】【修改】。\n")
+    rows = special_matrix.permission_cases(body, [], "运踪授权", "运踪授权")
+    titles = " | ".join(r["用例标题"] for r in rows)
+    assert "运踪授权" not in titles
+    assert "新增" in titles and "修改" in titles
+    assert all("点击【运踪授权】" not in r["测试步骤"] for r in rows)
+
+
+def test_permission_case_without_action_evidence_does_not_click_query():
+    rows = special_matrix.permission_cases("权限要求：仅管理员可操作", [], "M", "M")
+    assert all("点击【查询】" not in r["测试步骤"] for r in rows)
+    assert all("【查询】" not in r["测试步骤"] for r in rows)
+    assert all("待确认" in (r["用例标题"] + r["备注"]) for r in rows)
+
+
+def test_dependency_case_uses_relevant_operation():
+    body = ("权限要求：授权的查询、新增、修改、重新授权、解除、导入操作按角色授权。\n"
+            "前置条件：用户已绑定社会主体；新增、导入、修改及重新授权均须具有"
+            "本主体当前有效车辆绑定来源。\n"
+            "触发方式（入口）：用户端导航\"运踪授权\"进入页面。\n")
+    rows = special_matrix.dependency_cases(body, [], "运踪授权", "运踪授权")
+    assert rows
+    text = rows[0]["测试步骤"] + " " + rows[0]["预期结果"]
+    assert "新增" in text
+    assert "运踪授权" not in rows[0]["测试步骤"]
+    assert "点击【查询】" not in rows[0]["测试步骤"]
 
 
 def test_permission_cases_cover_each_restricted_operation():
