@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 
 __all__ = ["scene_key", "drop_chain_duplicates", "summary", "review_duplicates",
+           "scene_sim", "semantic_dup",
            "set_covered"]
 
 _PREFIX = re.compile(r"^【(正向|异常|边界)】")
@@ -191,6 +192,50 @@ def _objects(case, base: frozenset[str] = frozenset()) -> set[str]:
                 if _CJK.search(q) and q not in _STRONG and len(q) >= 2:
                     found.add(_norm(q))
     return {f for f in found if f}
+
+
+_SCENE_PUNCT = re.compile(r"[\s\u3000【】\[\]()（）:：，,。.、；;！!？?\"'“”‘’]")
+
+
+def _scene_text(text: str) -> str:
+    """标题/步骤归一：去掉【正向】类前缀与标点空白，转小写。"""
+    t = _PREFIX.sub("", str(text or "")).strip().lower()
+    return _SCENE_PUNCT.sub("", t)
+
+
+def _bigrams(text: str) -> set[str]:
+    t = _scene_text(text)
+    return {t[i:i + 2] for i in range(len(t) - 1)}
+
+
+def _jaccard(a: set[str], b: set[str]) -> float:
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def scene_sim(a: dict, b: dict) -> tuple[float, float]:
+    """返回 (标题相似度, 步骤相似度)，字符二元组 Jaccard，通用不认业务词。"""
+    return (_jaccard(_bigrams(a.get("用例标题", "")),
+                     _bigrams(b.get("用例标题", ""))),
+            _jaccard(_bigrams(a.get("测试步骤", "")),
+                     _bigrams(b.get("测试步骤", ""))))
+
+
+def _kind(case: dict) -> str:
+    m = re.search(r"【([^】]{1,6})】", str(case.get("用例标题") or ""))
+    return m.group(1) if m else ""
+
+
+def semantic_dup(a: dict, b: dict) -> bool:
+    """跨批判重：标题高度相似，或标题近似且步骤高度相似，或步骤逐字重复。
+
+    标题前缀正/负极性不同时，只认「标题+步骤同时相似」，避免把步骤模板
+    相同但结论相反的正反例（成功 vs 拒绝）误判成重复。
+    """
+    title, step = scene_sim(a, b)
+    ka, kb = _kind(a), _kind(b)
+    if ka and kb and ka != kb:
+        return title >= 0.25 and step >= 0.75
+    return (title >= 0.5 or (title >= 0.25 and step >= 0.75) or step >= 0.9)
 
 
 def objects_of(case: dict) -> frozenset[str]:

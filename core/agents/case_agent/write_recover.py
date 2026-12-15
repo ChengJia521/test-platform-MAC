@@ -131,6 +131,11 @@ def ensure_outline(project: str, scope_keys: list[str] | None) -> list[str]:
         if keys and len(keys) < 2 and len(body) >= 2:
             ids = _ids(list(body))
         ids = [f"TP-{i:02d}" for i in range(1, len([i for i in ids if i]) + 1)]
+        try:
+            from core.generator import rule_ledger as _rl
+            ids += _rl.contract_ids(project)
+        except Exception:  # noqa: BLE001 无规则清单不影响大纲
+            pass
         if ids:
             note_outline(ids)
     except Exception:  # noqa: BLE001  算不出大纲不该挡落库
@@ -150,9 +155,10 @@ def dup_pairs(cases: list[dict]) -> list[tuple[str, str]]:
 
     只报不删：重复与否要看评审上下文，删错比多一条更贵。
     """
-    from core.generator.chain_dup import scene_key
+    from core.generator.chain_dup import semantic_dup, scene_key
     seen: dict[str, str] = {}
     keys: list[tuple[str, tuple, set]] = []
+    prev_cases: list[tuple[str, dict]] = []
     out: list[tuple[str, str]] = []
     for c in cases or []:
         if not isinstance(c, dict):
@@ -161,12 +167,20 @@ def dup_pairs(cases: list[dict]) -> list[tuple[str, str]]:
         k = _title_key(c)
         if k and k in seen:
             out.append((seen[k], cid))
+            prev_cases.append((cid, c))
             continue
         if k:
             seen[k] = cid
+        hit = next((pid for pid, pc in prev_cases
+                    if semantic_dup(pc, c)), None)
+        if hit:
+            out.append((hit, cid))
+            prev_cases.append((cid, c))
+            continue
         try:
             sk = scene_key(c)
         except Exception:  # noqa: BLE001  取不到场景就不比
+            prev_cases.append((cid, c))
             continue
         objs = set(sk[2] or ())
         for prev_id, prev_obj in keys:
@@ -175,6 +189,7 @@ def dup_pairs(cases: list[dict]) -> list[tuple[str, str]]:
                 break
         else:
             keys.append((cid, objs))
+        prev_cases.append((cid, c))
     return out
 
 
@@ -209,7 +224,8 @@ def drift_row(cases: list[dict]) -> tuple[str, str]:
     return ("两轮漂移率",
             f"{d['compared']} 条同号可比：标题漂移 {d['title_drift']} 条"
             f"（{d['drift_rate']:.0%}）、场景指纹漂移 {d['fp_drift']} 条"
-            f"（{d['fp_rate']:.0%}）；只报不删")
+            f"（{d['fp_rate']:.0%}）；场景 ID 稳定命中 {d.get('stable_id_matched', 0)} 条；"
+            "只报不删")
 
 
 def outline_text(meta: dict) -> str:

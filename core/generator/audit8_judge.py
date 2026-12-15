@@ -16,7 +16,7 @@ import re
 
 from core.generator.audit8_dims import _grade, cid, lines_of
 
-__all__ = ["DIMS", "degenerate", "_VAGUE"]
+__all__ = ["DIMS", "degenerate", "hollow", "hollow_lines", "_VAGUE"]
 
 # ── B 预期可判定 ───────────────────────────────────────────────────────
 # 两档：只有泛化主语+模糊结论（「页面正常展示」）0 分；有具体观察点只夹一个
@@ -89,6 +89,29 @@ _H_ENTITY = re.compile(
     r"|(?:下载|上传|模板|文件)入口|无报错提示|提交成功|提示成功")
 
 
+_HOLLOW = re.compile(
+    r"(?:提示|显示|展示|回显)[A-Za-z](?![A-Za-z])"
+    r"|(?:提示|显示|展示|回显)示(?=[，。；;「」【】]|$)"
+    r"|(?<![不未])(?:显示|展示|提示|回显)\s*(?:为|成)?\s*$")
+
+
+def hollow(line: str) -> bool:
+    """预期句是否为空心残句/无值「显示」（如「页面提示b」「页面提示示…」「字段显示」）。"""
+    core = re.sub(r"^[\d、.）)\s]+", "", str(line or "")).strip()
+    return bool(core) and bool(_HOLLOW.search(core))
+
+
+def hollow_lines(cases) -> list[str]:
+    """空心预期明细：[用例号：「原句」]。"""
+    out: list[str] = []
+    for c in cases or []:
+        for line in lines_of(c.get("预期结果", "")):
+            if hollow(line):
+                core = re.sub(r"^[\d、.）)\s]+", "", line).strip()
+                out.append(f"{cid(c)}：「{core[:48]}」")
+    return out
+
+
 def degenerate(line: str) -> bool:
     """预期句是否「整句没有可观测落点」——只有泛化主语 + 模糊结论。"""
     core = re.sub(r"^[\d、.）)\s]+", "", str(line or "")).strip()
@@ -106,6 +129,9 @@ def _b(cases):
             # 引号里是产品原文/取值枚举（「正常」「已启用」），不是评价词：
             # 只在引号外的正文里找模糊词，否则「状态标签显示「正常」」会被判不可判定。
             plain = _QUOTED.sub("", core)
+            if hollow(line):
+                bad.append(f"{cid(c)}：「{core[:36]}」空心残句/无值显示")
+                continue
             hit, degen = _VAGUE.search(plain), degenerate(line)
             if not hit:
                 continue

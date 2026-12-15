@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 GOLD = os.path.join("data", "eval", "gold", "gold_cases.json")
 BASE = os.path.join("data", "eval", "gold", "baseline.json")
+NEG = os.path.join("data", "eval", "gold", "audit_negative.json")
 BATCH = 6
 
 
@@ -89,6 +90,31 @@ def model_verdicts(items: list[dict], model: str) -> dict[str, tuple[str, str]]:
     return out
 
 
+def audit_negative_check() -> tuple[bool, list[str]]:
+    """审计器负样本：final2 r1 的 A0/I0、重复≈6 对、空心≥3 必须被检出。"""
+    if not os.path.exists(NEG):
+        return True, [f"无审计负样本（{NEG} 不存在）"]
+    from core.agents.case_agent import write_recover
+    from core.generator import audit8_judge, dimensions
+    with open(NEG, encoding="utf-8") as f:
+        spec = json.load(f)
+    cases = spec.get("cases") or []
+    exp = spec.get("expect") or {}
+    dims = [(c, dimensions.infer_dims(c)) for c in cases]
+    miss = sorted({d for c, ds in dims for d in ds if d in ("A", "I")})
+    pairs = write_recover.dup_pairs(cases)
+    hollow = audit8_judge.hollow_lines(cases)
+    b_score = audit8_judge.DIMS["B"](cases)[0]
+    msgs = [f"负样本 A/I 命中：{miss or '0'}",
+            f"负样本重复：{len(pairs)} 对 {pairs[:8]}",
+            f"负样本空心：{len(hollow)} 条"]
+    ok = (not miss
+          and len(pairs) >= int(exp.get("dup_min", 6))
+          and len(hollow) >= int(exp.get("hollow_min", 3))
+          and b_score == 0)
+    return ok, msgs
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="", help="同时跑模型尺（给模型名，如 glm:glm-4.7）")
@@ -122,6 +148,13 @@ def main() -> int:
         m_n = sum(1 for g in n_ids if res[g].get("model") == "N")
         print(f"模型尺（{args.model}）：Y 标通过 {m_y}/{len(y_ids)}；"
               f"N 标判住 {m_n}/{len(n_ids)}")
+
+    neg_ok, neg_msgs = audit_negative_check()
+    for m in neg_msgs:
+        print(("✅ " if neg_ok else "❌ ") + m)
+    if not neg_ok:
+        print("❌ 审计器负样本未被检出（防假绿失败）")
+        return 1
 
     if args.record:
         os.makedirs(os.path.dirname(BASE), exist_ok=True)
