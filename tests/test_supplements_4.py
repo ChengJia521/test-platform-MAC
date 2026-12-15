@@ -639,3 +639,37 @@ def test_unrestricted_matrix_has_no_pending_permission_case():
 def test_unparseable_permission_requirement_can_stay_pending():
     rows = special_matrix.permission_cases("权限要求：仅管理员可操作", [], "M", "M")
     assert len(rows) == 1 and "待确认" in rows[0]["用例标题"]
+
+
+def test_same_operation_different_conditions_survive_supplement():
+    req = ("## 4.2.2 前置条件与触发方式\n"
+           "前置条件：新增须先绑定车辆；新增须先完成实名认证。\n")
+    cases = [{"模块": "授权", "页面菜单": "授权", "用例标题": "【正向】新增",
+              "前置条件": "", "测试步骤": "", "预期结果": ""}]
+    rows, _ = special_matrix.supplement(req, cases)
+    deps = [r for r in rows if "依赖-" in r["用例标题"]]
+    assert len(deps) == 2, [r["用例标题"] for r in deps]
+    assert any("绑定车辆" in r["前置条件"] for r in deps)
+    assert any("实名认证" in r["前置条件"] for r in deps)
+
+
+def test_same_operation_same_condition_is_deduplicated():
+    req = ("## 4.2.2 前置条件与触发方式\n"
+           "前置条件：新增须先绑定车辆；新增须先绑定车辆。\n")
+    cases = [{"模块": "授权", "页面菜单": "授权", "用例标题": "【正向】新增",
+              "前置条件": "", "测试步骤": "", "预期结果": ""}]
+    rows, _ = special_matrix.supplement(req, cases)
+    deps = [r for r in rows if "依赖-" in r["用例标题"]]
+    assert len(deps) == 1, [r["用例标题"] for r in deps]
+
+
+def test_dependency_condition_is_visible_in_title_or_note():
+    req = ("## 4.2.2 前置条件与触发方式\n"
+           "前置条件：新增须先绑定车辆；新增须先完成实名认证。\n")
+    rows, _ = special_matrix.supplement(req, [])
+    deps = [r for r in rows if "依赖-" in r["用例标题"]]
+    assert len(deps) == 2
+    for cond in ("绑定车辆", "实名认证"):
+        row = next(r for r in deps if cond in r["前置条件"])
+        visible = row["用例标题"] + " " + row["备注"]
+        assert cond in visible, visible

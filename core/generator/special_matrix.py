@@ -311,6 +311,14 @@ def _fields_from_cases(cases: list[dict], module: str) -> list[dict]:
     return [{"name": n} for n in out]
 
 
+def _dedupe_key(module: str, case: dict) -> str:
+    from core.generator import field_matrix as _fm
+    key = _fm._key(module, case.get("用例标题"))
+    if "依赖-" in str(case.get("用例标题") or ""):
+        key += "|" + str(case.get("备注") or "").strip()
+    return key
+
+
 def supplement(requirement: str, cases: list[dict],
                strict_modules: bool = False) -> tuple[list[dict], dict]:
     """在已有用例上补专项用例：按章节匹配模块，标题去重（与 field_matrix 同口径）。
@@ -330,8 +338,7 @@ def supplement(requirement: str, cases: list[dict],
         if str(c.get("模块") or "").strip()).most_common()]
     # 去重键必须带模块：「查询结果为空时展示空态」在每个模块都是独立用例，
     # 按标题全局去重会让除第一个模块以外的 7 个模块一条都补不出来（实测空态 1 条）。
-    titles = {_fm._key(c.get("模块"), c.get("用例标题"))
-              for c in cases}
+    titles = {_dedupe_key(c.get("模块"), c) for c in cases}
     menus = {str(c.get("模块") or "").strip(): str(c.get("页面菜单") or "").strip()
              for c in cases}
     added: list[dict] = []
@@ -365,7 +372,7 @@ def supplement(requirement: str, cases: list[dict],
         if rows:
             hits["sections"] += 1
         for c in rows:
-            key = _fm._key(module, c["用例标题"])
+            key = _dedupe_key(module, c)
             if key in titles:
                 continue
             titles.add(key)
