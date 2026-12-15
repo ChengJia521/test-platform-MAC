@@ -403,6 +403,15 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
    允许一个任务；兜底上下文和大纲/章节范围挂到 JobContext，新线程从当前任务种子读取，
    不要再新增进程级全局变量。
 
+### 2026-12-15 PRD ground-truth 审计返工口径（改这些位置要看）
+
+1. **角色硬门入口**：`validity_guards.matrix_rows/role_plan/known_roles` 解析 PRD 权限矩阵；`pre_fill.fill` 按 `role_plan(allowed)` 与档案账号做包含匹配，缺角色写待补行；`exec_blocked.mark` 对缺角色标执行受阻并降 P1，角色别名按包含匹配（`_missing_roles`）。
+2. **自检回写**：`scripts/refresh_selfcheck.py` 会执行写盘装配并把用例改动落回 xlsx；重算 final2 需用完整 PRD 需求文本（kb 每章是含 `text` 的 dict）。
+3. **审计防假绿**：`dimensions.infer_dims` 只读标题+步骤；`chain_dup.semantic_dup` 做跨标题语义判重；`audit8_judge.hollow_lines` 报空心残句；负样本 `data/eval/gold/audit_negative.json` 接 `gold_regression.py`。
+4. **规则清单与契约**：`data/eval/gen_upgrade/atomic_rules/*.json` 为冻结原子规则（36 条）；`rule_ledger.link_atomic` 四档强弱；`graph_run` 注入规则契约；`test_outline` 把 force_tp 规则补进 TP；`case_validity` V17 管虚构控件硬校验。
+5. **稳定场景指纹**：`case_dedup.scene_id` 由归一标题+步骤对象集合生成；漂移只报不删。
+6. **收口标准**：以「独立 ground-truth 审计通过」为准——PRD 原文逐条对照，自检页必须如实暴露维度缺口、规则缺口、重复、空心与执行受阻；不得只看门禁变绿或刷分。
+
 ### 修补栈冻结（2026-12-14 五阶段收口后，别再平行造第二套）
 
 | 关注点 | 唯一入口 | 禁止 |

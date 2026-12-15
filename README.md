@@ -244,6 +244,15 @@ python scripts/platform_cli.py validate data/projects/我的项目/config/precon
 各子系统对项目的敏感词（车牌/字段名/文案别名）已全部外置——接入新系统只改
 config/ 与侦察表，不改代码。
 
+### 2026-12-15 PRD ground-truth 审计返工（权限硬门/防假绿/规则强覆盖）
+
+- **权限先按矩阵定角色**：生成时由 PRD 4.2.8 权限矩阵推导「操作×角色」；`pre_fill` 不再把档案里唯一账号盲贴给所有用例，缺角色账号写「待补「角色」账号」，`exec_blocked` 在预期前加执行受阻并降 P1，只读查询有匹配账号时不误伤（角色别名按包含匹配）。
+- **审计器不再假绿**：维度终检只看标题+步骤的场景动作（去掉「授权/角色」泛词）；`chain_dup.semantic_dup` 跨标题判重；`audit8_judge` 报空心残句/无值显示；final2 r1 冻结为负样本金标（`data/eval/gold/audit_negative.json`）接进 `gold_regression.py`。
+- **规则级强覆盖**：`data/eval/gen_upgrade/atomic_rules/_eval_gen_upgrade.json` 冻结 36 条原子规则（26 条强制进 TP），`rule_ledger.link_atomic` 出强/弱/未覆盖/不可页面验证四档，自检页按规则名点缺口；`case_validity` 加 V17 虚构控件硬校验。
+- **两轮漂移只报不删**：`case_dedup.scene_id` 稳定场景指纹，自检页报标题漂移、场景指纹漂移与场景 ID 稳定命中。
+- 验收归档 `data/eval/gen_upgrade/final3/r1|r2/` 与 `final3/recalc/final2_r1|r2.xlsx`；最终判定仍为 reject（如实暴露 A/D/I/S 缺维、规则强覆盖 1/36、空心与重复），详见 `docs/reviews/gen_upgrade_20261215_PRD审计返工报告.md`。
+- 收口定义更新：**以独立 ground-truth 审计通过为准**（PRD 原文逐条对照 + 自检页负样本/规则缺口如实暴露），不是只看自检门变绿。
+
 ### 模型链（`config/models.json`）四个开关，通俗版
 
 | 键 | 一句话 | 现在设成什么、为什么 |
