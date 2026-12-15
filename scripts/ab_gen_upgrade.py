@@ -72,6 +72,13 @@ def _groups(cfg: dict) -> dict:
     d0 = json.loads(json.dumps(a, ensure_ascii=False))
     d0["_env"] = {"TESTPLATFORM_TP_EXPAND": "1"}
     g["D0_tp_expand"] = d0
+    # contract_ab：只差「规则契约块」进/不进首轮 prompt，模型链等全部同 A。
+    co = json.loads(json.dumps(a, ensure_ascii=False))
+    co["_env"] = {"TESTPLATFORM_CONTRACT_AB": "0"}
+    g["A_contract_off"] = co
+    cn = json.loads(json.dumps(a, ensure_ascii=False))
+    cn["_env"] = {"TESTPLATFORM_CONTRACT_AB": "1"}
+    g["B_contract_on"] = cn
     return g
 
 
@@ -142,7 +149,18 @@ def _rule_coverage(cases: list[dict], rule_text: str) -> dict:
     return {"rules": len(keys), "hit": len(hit), "missing": [k for k in keys if k not in hit][:8]}
 
 
-def _measure(xlsx: str, project: str, rule_chapter: str = "") -> dict:
+def _scope_req(project: str, chapters: str) -> tuple[str, list[str]]:
+    keys = [x.strip() for x in re.split(r"[、,，\s]+", str(chapters or "")) if x.strip()]
+    if not keys:
+        return "", []
+    from core import kb_store
+    ch = kb_store.load_kb("prd_baseline_chapters", project) or {}
+    keys = [k for k in keys if k in ch]
+    return "\n".join(str((ch.get(k) or {}).get("text") or "") for k in keys), keys
+
+
+def _measure(xlsx: str, project: str, rule_chapter: str = "",
+             chapters: str = "") -> dict:
     """按 xlsx 直算条数与覆盖：与 ab2_report 同口径，json 与报告不再各算一遍。"""
     cells = _cells(xlsx) if xlsx else []
     # 模块 sheet 与「全链路用例」分列：混进总数会让组间差异看着像「少产用例」，
@@ -151,9 +169,30 @@ def _measure(xlsx: str, project: str, rule_chapter: str = "") -> dict:
     chain = [r for r in cells if str(r.get("用例编号") or "").startswith("CH-")]
     expect = " ".join(r.get("预期结果", "") for r in mod)
     rule_text = _chapter_text(project, rule_chapter) if rule_chapter else ""
-    return {"cases": len(mod), "chain_cases": len(chain), "cases_all": len(cells),
-            "empty_expect_sentences": len(_EMPTY_EXPECT.findall(expect)),
-            **_rule_coverage(mod, rule_text)}
+    out = {"cases": len(mod), "chain_cases": len(chain), "cases_all": len(cells),
+           "empty_expect_sentences": len(_EMPTY_EXPECT.findall(expect)),
+           **_rule_coverage(mod, rule_text)}
+    req, keys = _scope_req(project, chapters)
+    try:
+        from core.generator import (audit8, audit8_judge, dimensions,
+                                    rule_ledger, write_recover)
+        res = rule_ledger.link_atomic(rule_ledger.load_rules(project), mod)
+        out["atomic_strong"] = res["counts"]["strong"]
+        out["atomic_total"] = res["total"]
+        out["atomic_counts"] = res["counts"]
+        out["duplicate_pairs"] = len(write_recover.dup_pairs(mod))
+        out["hollow"] = len(audit8_judge.hollow_lines(mod))
+        if req:
+            dim_cov = dimensions.coverage_counts(mod)
+            dim_req = dimensions.requirement_dims(req)
+            out["dims"] = {d: dim_cov.get(d, 0) for d in dim_req}
+            out["dims_missing"] = [d for d in dim_req if dim_cov.get(d, 0) == 0]
+            a8 = audit8.audit(mod, req, project)
+            out["audit8_score"] = a8.get("score")
+            out["audit8_verdict"] = a8.get("verdict")
+    except Exception as e:  # noqa: BLE001  对比指标失败不挡批次归档
+        out["metrics_error"] = f"{type(e).__name__}: {e}"
+    return out
 
 
 def recompute(out: str, project: str, rule_chapter: str = "") -> int:
@@ -200,7 +239,7 @@ def _run(name: str, cfg: dict, out: str, args) -> dict:
     latest = max(made, key=os.path.getmtime) if made else ""
     res = {"group": name, "wall_seconds": round(t1 - t0, 1),
            **_measure(latest,
-                      args.project, args.rule_chapter),
+                      args.project, args.rule_chapter, args.chapters),
            "file": os.path.basename(latest),
            **_usage(t0, t1)}
     if latest:                         # 归档产物：退出后 projects 目录会被下一组覆盖
@@ -248,13 +287,16 @@ def main() -> int:
         rows.append(_run(name, gcfg, out, args))
         print(f"[ab] {name} -> {rows[-1]['wall_seconds']}s "
               f"{rows[-1]['cases']} 条 空心{rows[-1]['empty_expect_sentences']}", flush=True)
-    lines = ["| 组 | 墙钟(s) | 调用数 | 输出token | 用例 | 空心预期 | 规则命中 | >150s |",
-             "|---|---|---|---|---|---|---|---|"]
+    lines = ["| 组 | 墙钟(s) | 调用数 | 输出token | 用例 | 空心句 | 规则命中 | 强覆盖 | 重复 | 维度缺口 | 审计 |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         lines.append(f"| {r['group']} | {r['wall_seconds']} | {r['calls']} | "
                      f"{r['completion_tokens']} | {r['cases']} | "
                      f"{r['empty_expect_sentences']} | {r['hit']}/{r['rules']} | "
-                     f"{r['calls_over_150s']} |")
+                     f"{r.get('atomic_strong', '-')}/{r.get('atomic_total', '-')} | "
+                     f"{r.get('duplicate_pairs', '-')} | "
+                     f"{','.join(r.get('dims_missing') or []) or '无'} | "
+                     f"{r.get('audit8_score', '-')} |")
     text = "\n".join(lines) + "\n"
     with open(os.path.join(out, "report.md"), "w", encoding="utf-8") as f:
         f.write(text)

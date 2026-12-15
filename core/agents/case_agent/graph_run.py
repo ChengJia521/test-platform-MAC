@@ -118,7 +118,7 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
     if kb_block:
         lesson = (lesson + "\n\n" + kb_block).strip() if lesson else kb_block
     from core.generator import rule_ledger as _rl
-    rc = _rl.contract_block(project)
+    rc = _rl.contract_block(project) if _rl.contract_enabled() else ""
     if rc:
         lesson = (lesson + "\n\n" + rc).strip() if lesson else rc
     log_lines = [f"[打回反哺] {_li.summary(lesson)}"] if lesson else []

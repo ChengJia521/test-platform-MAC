@@ -320,6 +320,12 @@ def forced_rules(project: str) -> list[dict]:
     return [r for r in load_rules(project) if r.get("force_tp")]
 
 
+def contract_enabled() -> bool:
+    """A/B 开关：默认开（进 prompt），显式 0/off/false 才关。"""
+    import os
+    return os.environ.get("TESTPLATFORM_CONTRACT_AB", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
 def contract_block(project: str) -> str:
     """生成契约：PRD 有明确要求的规则逐条进 TP，模型必须覆盖或标待确认。"""
     rs = forced_rules(project)

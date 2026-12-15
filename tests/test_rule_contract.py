@@ -112,3 +112,12 @@ def test_pre_fill_writes_role_level_only():
         v = pre_fill._role_value(c, "p", req, "")
     assert "企业用户" in v and "新增授权" in v
     assert "待补" not in v and "受阻" not in v and "admin" not in v
+
+
+def test_contract_ab_switch(monkeypatch):
+    from core.generator import rule_ledger
+
+    monkeypatch.setenv("TESTPLATFORM_CONTRACT_AB", "0")
+    assert rule_ledger.contract_enabled() is False
+    monkeypatch.setenv("TESTPLATFORM_CONTRACT_AB", "1")
+    assert rule_ledger.contract_enabled() is True
