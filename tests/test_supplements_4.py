@@ -762,3 +762,86 @@ def test_other_module_operation_name_is_not_rewritten():
     titles = [r["用例标题"] for r in perms]
     assert "【异常】权限-无「授权导入」权限时禁止执行" in titles, titles
     assert "【异常】权限-无「导入」权限时禁止执行" in titles, titles
+
+
+_MATRIX_REAUTH = (
+    "权限矩阵\n"
+    "| 操作/角色 | 企业用户 | 管理员 |\n"
+    "|---|---|---|\n"
+    "| 重新授权/批量重新授权 | √ | — |\n")
+
+
+def test_long_non_click_positive_permission_is_counted():
+    positive = {"用例标题": "【正向】有权限时重新授权成功",
+                "测试步骤": "尝试执行重新授权/批量重新授权操作。",
+                "预期结果": "重新授权成功。"}
+    negative = {"用例标题": "【异常】权限-无「重新授权/批量重新授权」权限时禁止执行",
+                "测试步骤": "尝试执行重新授权/批量重新授权操作。",
+                "预期结果": "重新授权/批量重新授权被拒绝。"}
+    ops = special_matrix.permission_ops([positive, negative])
+    assert ops["重新授权/批量重新授权"] == {"正", "反"}
+    _, text = special_matrix.scenario_row([positive, negative], _MATRIX_REAUTH)
+    assert "权限维度未完整" not in text and "无缺口" in text, text
+
+
+def test_short_button_with_canonical_operation_evidence_is_counted():
+    positive = {"用例标题": "【正向】新增授权成功",
+                "前置条件": "需具备「企业用户」权限的账号登录（执行「新增授权」）",
+                "测试步骤": "点击【新增】",
+                "预期结果": "创建成功。"}
+    negative = {"用例标题": "【异常】权限-无「新增授权」权限时禁止执行",
+                "测试步骤": "尝试执行「新增授权」操作。",
+                "预期结果": "新增授权被拒绝。"}
+    assert special_matrix.permission_ops([positive]) == {"新增授权": {"正"}}
+    _, text = special_matrix.scenario_row([positive, negative], _MATRIX_QUERY_NEW)
+    assert "权限维度未完整" not in text, text
+
+
+def test_title_canonical_operation_can_prove_positive():
+    positive = {"用例标题": "【正向】有权限时新增授权成功",
+                "前置条件": "需具备「企业用户」权限的账号登录",
+                "测试步骤": "点击【新增】",
+                "预期结果": "创建成功。"}
+    negative = {"用例标题": "【异常】权限-无「新增授权」权限时禁止执行",
+                "测试步骤": "尝试执行「新增授权」操作。",
+                "预期结果": "新增授权被拒绝。"}
+    assert special_matrix.permission_ops([positive]) == {"新增授权": {"正"}}
+    _, text = special_matrix.scenario_row([positive, negative], _MATRIX_QUERY_NEW)
+    assert "权限维度未完整" not in text, text
+
+
+def test_similar_operation_is_not_merged():
+    similar = {"用例标题": "【正向】有权限时新增模板成功",
+               "前置条件": "需具备「企业用户」权限的账号登录",
+               "测试步骤": "点击【新增模板】",
+               "预期结果": "新增模板成功。"}
+    assert "新增授权" not in special_matrix.permission_ops([similar])
+    _, text = special_matrix.scenario_row([similar], _MATRIX_QUERY_NEW)
+    assert "权限维度未完整：新增授权" in text, text
+
+
+def test_pending_case_is_still_not_coverage():
+    case = {"用例标题": "【异常】权限-操作待确认（PRD 未写明具体操作）",
+            "步骤": "尝试执行新增授权操作。",
+            "测试步骤": "尝试执行新增授权操作。",
+            "预期结果": "新增授权被拒绝。"}
+    assert special_matrix.permission_ops([case]) == {}
+    assert special_matrix.scenario_counts([case])["权限"] == 0
+
+
+def test_real_cold_chain_long_operation_has_no_false_gap():
+    root = __import__("pathlib").Path(__file__).resolve().parents[1]
+    data = json.loads((root / "data/kb/prd_baseline_chapters/冷链物流综合平台.json")
+                      .read_text(encoding="utf-8"))
+    req = "# 运踪授权\n\n## 4.2.8 （8）权限矩阵\n" + data["4.2.8"]["text"]
+    positive = {"用例标题": "【正向】有权限时重新授权成功",
+                "测试步骤": "尝试执行重新授权/批量重新授权操作。",
+                "预期结果": "重新授权成功。"}
+    negative = {"用例标题": "【异常】权限-无「重新授权/批量重新授权」权限时禁止执行",
+                "测试步骤": "尝试执行重新授权/批量重新授权操作。",
+                "预期结果": "重新授权/批量重新授权被拒绝。"}
+    assert special_matrix.permission_ops([positive, negative])[
+        "重新授权/批量重新授权"] == {"正", "反"}
+    _, text = special_matrix.scenario_row([positive, negative], req)
+    missing = text.split("权限维度未完整：", 1)[-1]
+    assert "重新授权/批量重新授权" not in missing, text

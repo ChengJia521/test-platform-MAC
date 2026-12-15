@@ -21,9 +21,12 @@ _PERM_TITLE = re.compile(r"权限|越权|无权")
 _PERM_ALLOW = re.compile(
     r"有权限|有该操作权限|有「[^」]{1,20}」权限|具备[^，。；\n]{0,16}权限|"
     r"权限生效|角色可用|允许[^，。；\n]{0,10}操作")
-_OP_CLICK = re.compile(r"点击【([^】]{1,20})】")
-_OP_DENY = re.compile(r"无「([^」]{1,20})」权限")
-_OP_EXEC = re.compile(r"(?:尝试)?执行「([^」]{1,20})」(?:操作)?")
+_OP_CLICK = re.compile(r"点击【([^】]+)】")
+_OP_DENY = re.compile(r"无「([^」]+)」权限")
+_OP_EXEC = re.compile(
+    r"(?:尝试)?执行「([^」]+)」(?:操作)?|"
+    r"(?:尝试)?执行([^，。；\n「」]+?)操作")
+_TITLE_ALLOW_OP = re.compile(r"有权限时([^，。；\s]+?)(?:成功|失败|正常|可用|完成)")
 _OP_SPLIT = re.compile(r"[/／、,，]")
 _PENDING = re.compile(r"待确认")
 
@@ -38,11 +41,13 @@ def permission_basis(case: dict) -> str:
     if _is_pending(case):
         return ""
     title = str(case.get("用例标题") or "")
+    precondition = str(case.get("前置条件") or "")
     steps = str(case.get("测试步骤") or "")
     hit = _PERM_DENY_EXPECT.search(str(case.get("预期结果") or ""))
     if not hit:
         return ""
-    if not (_PERM_TITLE.search(title) or _PERM_STEP_CTX.search(steps)):
+    if not (_PERM_TITLE.search(title)
+            or _PERM_STEP_CTX.search(precondition + " " + steps)):
         return ""
     return f"预期拒绝断言「{hit.group(0)}」+ 标题/步骤权限语境"
 
@@ -59,28 +64,103 @@ def _permission_positive(case: dict) -> bool:
     return bool(exp.strip()) and not _PERM_DENY_EXPECT.search(exp)
 
 
-def permission_ops(cases: list[dict]) -> dict[str, set[str]]:
+def _matrix_ops(requirement: str) -> list[str] | None:
+    from core.generator.validity_guards import matrix_rows
+    _, rows = matrix_rows(requirement)
+    if not rows:
+        return None
+    ops: list[str] = []
+    for op, _role, _cell in rows:
+        key = str(op).strip()
+        if key and key not in ops:
+            ops.append(key)
+    return ops
+
+
+def _exec_ops(text: str) -> set[str]:
+    out: set[str] = set()
+    for quoted, bare in _OP_EXEC.findall(text):
+        op = (quoted or bare).strip()
+        if op:
+            out.add(op)
+    return out
+
+
+def _canonical_hits(text: str, canonical_ops: list[str]) -> set[str]:
+    hits = {op for op in canonical_ops if op and op in text}
+    # 「新增」与「新增授权」同时出现时只认更完整的规范操作名，避免宽子串合并。
+    return {op for op in hits
+            if not any(op != other and op in other for other in hits)}
+
+
+def _canonicalize(ops: set[str], canonical_ops: list[str] | None) -> set[str]:
+    if canonical_ops is None:
+        return ops
+    out: set[str] = set()
+    for op in ops:
+        matched = [canon for canon in canonical_ops if _op_matches(canon, op)]
+        if len(matched) == 1:
+            out.add(matched[0])
+    return out
+
+
+def _case_ops(case: dict, canonical_ops: list[str] | None) -> set[str]:
+    fields = {k: str(case.get(k) or "") for k in
+              "用例标题 前置条件 测试步骤 预期结果".split()}
+    text = " ".join(fields.values())
+    deny_ops = set(_OP_DENY.findall(text))
+    exec_ops = _exec_ops(text)
+    clicks = set(_OP_CLICK.findall(text))
+    title = fields["用例标题"]
+    title_hits = set(_TITLE_ALLOW_OP.findall(title))
+    canon_hits = (_canonical_hits(title + " " + fields["前置条件"], canonical_ops)
+                  if canonical_ops is not None else set())
+    # 明确的「无权限/执行X」证据优先于按钮短名；规范矩阵命中再优先于短按钮。
+    if deny_ops:
+        raw = deny_ops
+    elif exec_ops:
+        raw = exec_ops
+    elif canon_hits:
+        raw = canon_hits
+    elif title_hits:
+        raw = title_hits
+    elif clicks:
+        raw = clicks
+    else:
+        raw = set()
+    return _canonicalize(raw, canonical_ops)
+
+
+def permission_ops(cases: list[dict],
+                   canonical_ops: list[str] | None = None) -> dict[str, set[str]]:
     """操作项 → 已覆盖的维度（反=拒绝断言 / 正=正常可用）。
 
     正反两面都有，该操作的权限维度才算完整；只补了拒绝场景时，正向可用仍缺。
     """
+    if isinstance(canonical_ops, str):
+        canonical_ops = _matrix_ops(canonical_ops)
     out: dict[str, set[str]] = {}
     for c in cases or []:
-        text = " ".join(str(c.get(k) or "") for k in
-                        "用例标题 测试步骤 预期结果".split())
-        ops = (set(_OP_DENY.findall(text)) or set(_OP_CLICK.findall(text))
-               or set(_OP_EXEC.findall(text)))
-        if not ops:
-            continue
         if permission_basis(c):
             side = "反"
         elif _permission_positive(c):
             side = "正"
         else:
             continue
+        ops = _case_ops(c, canonical_ops)
+        if not ops:
+            continue
         for op in ops:
             out.setdefault(op, set()).add(side)
     return out
+
+
+def _missing_side(sides: set[str]) -> str:
+    if sides == {"反"}:
+        return "正向"
+    if sides == {"正"}:
+        return "反向"
+    return "正向或反向"
 
 
 def scenario_counts(cases: list[dict]) -> dict[str, int]:
@@ -138,7 +218,7 @@ def scenario_row(cases: list[dict], requirement: str) -> tuple[str, str]:
             f"{k}{pend[k]}条" for k in need if pend.get(k)))
     if miss:
         text += "；缺口：" + "、".join(f"{k}场景 0 条" for k in miss)
-    cov = permission_ops(cases)
+    cov = permission_ops(cases, _matrix_ops(requirement))
     if req_ops is not None:
         if no_restricted:
             text += "；权限矩阵无受限操作"
@@ -152,17 +232,17 @@ def scenario_row(cases: list[dict], requirement: str) -> tuple[str, str]:
                     if _op_matches(op, cov_op):
                         sides |= cov_sides
                 if len(sides) < 2:
-                    incomplete.append(op)
+                    incomplete.append(f"{op}（缺{_missing_side(sides)}）")
             if incomplete:
-                text += ("；权限维度未完整：" + "、".join(incomplete)
-                         + "（缺正向或反向）")
+                text += "；权限维度未完整：" + "、".join(incomplete)
             elif not miss:
                 text += "；无缺口"
     elif not miss:
         # 权限维度按操作项看正反两面：只有拒绝场景时正向可用仍是缺口。
-        half = ([op for op, sides in cov.items() if len(sides) < 2]
+        half = ([f"{op}（缺{_missing_side(sides)}）"
+                 for op, sides in cov.items() if len(sides) < 2]
                 if "权限" in need else [])
-        text += ("；权限维度未完整：" + "、".join(half[:3]) + "（缺正向或反向）"
+        text += ("；权限维度未完整：" + "、".join(half[:3])
                  if half else "；无缺口")
     return ("权限/依赖/幂等场景覆盖", text)
 
