@@ -90,3 +90,14 @@ def test_pending_role_line_is_seen_as_missing_role():
          "优先级": "P0", "备注": ""}
     miss = eb._missing_roles(c, "_eval_gen_upgrade", "", [{"role": "平台运营"}])
     assert "冷链企业用户" in miss
+
+
+def test_readonly_query_with_operator_alias_is_not_blocked():
+    from core.generator import exec_blocked as eb
+    req = "| 操作/角色 | 冷链企业用户 | 平台运营人员 | 平台管理者 |\n|---|---|---|---|\n| 授权列表/页签数量查询 | √ | √ | √ |\n"
+    c = {"用例编号": "UI-024", "用例标题": "查询列表",
+         "前置条件": "1. 账号与角色：使用具备「平台运营」权限的账号登录",
+         "测试步骤": "1、进入授权列表/页签数量查询", "预期结果": "1、列表正常展示",
+         "优先级": "P1", "备注": ""}
+    miss = eb._missing_roles(c, "_eval_gen_upgrade", req, [{"role": "平台运营"}])
+    assert miss == []

@@ -63,8 +63,12 @@ def _missing_roles(case: dict, project: str, requirement: str,
                 v = str(a.get(k) or "").strip()
                 if v:
                     avail.add(v)
+    def _same(x: str, y: str) -> bool:
+        return x == y or x in y or y in x
+
     def _has(r: str) -> bool:
-        return any(r == a or r in a or a in r for a in avail)
+        return any(_same(r, a) for a in avail)
+
     allowed = list(plan.get("allowed") or [])
     if allowed:
         actor_text = str(case.get("前置条件") or "") + " " + str(case.get("测试步骤") or "")
@@ -73,12 +77,12 @@ def _missing_roles(case: dict, project: str, requirement: str,
             actor_found = [r for r in known if r and r in actor_text]
         except Exception:  # noqa: BLE001 角色清单缺失时退回已抽角色
             actor_found = list(found)
-        chosen = [r for r in actor_found if r in allowed]
-        if chosen:
-            return [r for r in chosen if not _has(r)]
+        # 用例已明确写出的操作角色，只要落在「允许角色」里（含别名包含）即视为匹配
+        hit_allowed = [r for r in actor_found if any(_same(r, a) for a in allowed)]
+        if hit_allowed:
+            return [r for r in hit_allowed if not _has(r)]
         if actor_found:
-            miss = [r for r in actor_found if not _has(r)]
-            return miss or [r for r in allowed if not _has(r)]
+            return allowed if not any(_has(r) for r in allowed) else []
         return allowed if not any(_has(r) for r in allowed) else []
     return [r for r in list(found) + list(extracted) if not _has(r)]
 
