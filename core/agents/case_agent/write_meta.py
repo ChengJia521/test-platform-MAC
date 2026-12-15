@@ -80,6 +80,12 @@ def prepare(cases: list[dict], meta: dict | None) -> dict:
     except Exception:  # noqa: BLE001  补全是增强，失败不该挡写盘
         pass
     try:
+        from core.generator import exec_blocked as _eb
+        _eb.mark(cases, str(out.get("project") or ""),
+                 str(out.get("requirement") or ""))
+    except Exception:  # noqa: BLE001  受阻标记是增强，失败不该挡写盘
+        pass
+    try:
         _req_map(cases, out)
     except Exception:  # noqa: BLE001  溯源映射是增强，失败不该挡写盘
         pass

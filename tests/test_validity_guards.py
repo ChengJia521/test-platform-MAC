@@ -81,3 +81,16 @@ def test_exec_blocked_with_role_account_untouched(monkeypatch):
     c = _case("1. 使用角色甲账号登录。", "1、点击「查询订单」按钮。",
               "1、列表加载完成并展示订单。", title="【正向】查询")
     assert eb.mark([c], "P", _REQ) == 0
+
+
+def test_role_plan_alias_and_write_role_conflict():
+    from core.generator import validity_guards
+    req = "| 操作/角色 | 冷链企业用户 | 平台运营人员 |\n|---|---|---|\n| 新增授权 | √ | — |\n| 修改授权 | √ | — |\n"
+    c = {"用例标题": "新增授权并提交", "前置条件": "使用具备「平台运营人员」权限的账号登录",
+         "测试步骤": "点击新增授权并提交", "预期结果": "页面提示创建成功"}
+    assert "V15" in validity_guards.check(c, req, "p")["hard"]
+    c2 = {"用例标题": "编辑授权身份字段", "前置条件": "使用具备「冷链企业用户」权限的账号登录",
+          "测试步骤": "点击编辑授权", "预期结果": "身份字段只读，不可修改"}
+    plan = validity_guards.role_plan(c2, req, "p")
+    assert "修改授权" in plan["ops"] and plan["allowed"] == ["冷链企业用户"]
+    assert any("编辑" in t for o in plan["ops"] for t in validity_guards._op_tokens(o))

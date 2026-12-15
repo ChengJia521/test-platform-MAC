@@ -49,8 +49,9 @@ def _missing_roles(case: dict, project: str, requirement: str,
         from core.generator import validity_guards as _vg
         known = _vg.known_roles(requirement or "", project)
         found, extracted = _vg._roles_in(case, known)
+        plan = _vg.role_plan(case, requirement or "", project)
     except Exception:  # noqa: BLE001 角色清单解析失败时按无角色冲突处理
-        found, extracted = [], []
+        found, extracted, plan = [], [], {}
     avail = set()
     for a in accounts or []:
         if isinstance(a, dict):
@@ -60,6 +61,21 @@ def _missing_roles(case: dict, project: str, requirement: str,
                     avail.add(v)
     def _has(r: str) -> bool:
         return any(r == a or r in a or a in r for a in avail)
+    allowed = list(plan.get("allowed") or [])
+    if allowed:
+        actor_text = str(case.get("前置条件") or "") + " " + str(case.get("测试步骤") or "")
+        try:
+            known = _vg.known_roles(requirement or "", project)
+            actor_found = [r for r in known if r and r in actor_text]
+        except Exception:  # noqa: BLE001 角色清单缺失时退回已抽角色
+            actor_found = list(found)
+        chosen = [r for r in actor_found if r in allowed]
+        if chosen:
+            return [r for r in chosen if not _has(r)]
+        if actor_found:
+            miss = [r for r in actor_found if not _has(r)]
+            return miss or [r for r in allowed if not _has(r)]
+        return allowed if not any(_has(r) for r in allowed) else []
     return [r for r in list(found) + list(extracted) if not _has(r)]
 
 
@@ -86,6 +102,10 @@ def mark(cases: list[dict], project: str = "", requirement: str = "") -> int:
         old = str(case.get("备注") or "").strip()
         if note not in old:
             case["备注"] = (old + "；" + note) if old else note
+            changed = True
+        exp = str(case.get("预期结果") or "").strip()
+        if exp and not exp.startswith("【执行受阻"):
+            case["预期结果"] = "【执行受阻：缺角色账号，需补账号后执行】" + exp
             changed = True
         n += 1 if changed else 0
     return n

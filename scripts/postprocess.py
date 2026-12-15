@@ -160,7 +160,7 @@ def _stage_wording(path: str, project: str, req: str, model: str | None) -> str:
         # 公共块收走的是重复的环境/账号/入口描述，但审计 D 是逐行读前置判四要素，
         # 收干净了 D 就恒 0/2（第五轮实测 have=0/27）。补回要素行，只补这四项。
         from core.generator import pre_fill
-        pre_fill.fill(cases, project)
+        pre_fill.fill(cases, project, req)
     if not fixed and not cnt["changed"] and not cnt.get("common"):
         return "无自造文案，无快照绝对计数"
     write_delivery(path, wb, cases, loc, idx)

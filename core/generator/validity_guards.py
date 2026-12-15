@@ -13,30 +13,34 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["check", "warnings", "known_roles", "matrix_rows"]
+__all__ = ["check", "warnings", "known_roles", "matrix_rows", "role_plan"]
 
 _DENY_CELL = {"×", "x", "X", "✗", "✘", "否", "无", "—", "-", "–", "/"}
 _DENY_EXPECT = re.compile(
-    r"无权|权限不足|拦截|拒绝|禁止|不可|不能|不显示|隐藏|不展示|提示|403|"
+    r"无权|权限不足|拦截|拒绝|禁止|不可|不能|不显示|隐藏|不展示|403|"
     r"无法|失败|置灰|不可用|无权限")
 _STEP_ROLE = [
     re.compile(r"角色\s*[:：]\s*([\u4e00-\u9fa5A-Za-z0-9_]{2,12})"),
     re.compile(r"(?:使用|以|用|切换为?)\s*「?([\u4e00-\u9fa5A-Za-z0-9_]{2,12})」?"
                r"\s*(?:账号|角色|身份)"),
     re.compile(r"([\u4e00-\u9fa5A-Za-z0-9_]{2,12})\s*(?:账号|身份)登录"),
+    re.compile(r"具备\s*「([^」]{2,12})」\s*权限"),
+    re.compile(r"以\s*「?([\u4e00-\u9fa5A-Za-z0-9_]{2,12})」?\s*(?:身份|角色)"),
+    re.compile(r"待补\s*「([^」]{2,12})」\s*角色账号"),
 ]
 _GENERIC_ROLES = set("""
 无权限 越权 未授权 受限 普通 系统 当前 本人 登录
 管理员 用户 测试账号 普通用户 受限账号 无权限账号 该
 """.split())
-_GENERIC_PARTS = "无权限 越权 未授权 受限 普通 账号 登录 本人 当前".split()
+_GENERIC_PARTS = "无权限 越权 未授权 受限 普通 账号 登录 本人 当前 具备 待补 权限 执行 受阻 需补".split()
 _TEXT_KEYS = "用例标题 前置条件 测试步骤 预期结果".split()
 _ROLE_KEYS = "前置条件 测试步骤 预期结果".split()
 _HDR_OPS = "操作 权限 功能".split()
 _HDR_ROLE_FIELDS = "描述 诉求 说明 权限 来源".split()
+_NON_INPUT = "列表 页签".split()
 _CLICK = re.compile(r"(?:点击|单击)\s*「([^」]{1,20})」")
 _FIELD = re.compile(
-    r"(?:在|向)\s*「([^」]{1,20})」\s*(?:中|内|里)?\s*(?:输入|填写|选择|勾选|上传)"
+    r"(?:在|向)\s*「([^」]{1,20})」\s*(?:中|内|里)?\s*(?:输入框|文本框|下拉框|多选框|勾选框)?\s*.{0,6}?(?:输入|填写|选择|勾选|上传)"
     r"|(?:输入|填写|选择|勾选|上传)\s*「([^」]{1,20})」")
 
 
@@ -143,7 +147,17 @@ def _roles_in(case: dict, known: list[str]) -> tuple[list[str], list[str]]:
     return found, extracted
 
 
-def _control_notes(case: dict, project: str) -> tuple[list[str], list[str]]:
+def _enum_names(requirement: str) -> set[str]:
+    names: set[str] = set()
+    for m in re.finditer(r"\|\s*([^|\s]{2,16})\s*\|[^|\n]*枚举", str(requirement or "")):
+        names.add(m.group(1).strip())
+    for m in re.finditer(r"(?:字段名)?[：:]?\s*([^\s，。；:：]{2,12})\s*[（(][^）)]*枚举", str(requirement or "")):
+        names.add(m.group(1).strip())
+    return names
+
+
+def _control_notes(case: dict, project: str,
+                   requirement: str = "") -> tuple[list[str], list[str]]:
     """返回 (硬冲突, 提示)。"""
     hard: list[str] = []
     warns: list[str] = []
@@ -185,9 +199,74 @@ def _control_notes(case: dict, project: str) -> tuple[list[str], list[str]]:
             continue
         if is_btn is True and is_field is not True:
             hard.append("V16")
-        elif known is False and have_facts:
+            continue
+        if "输入" in steps and known is False and any(x in name for x in _NON_INPUT):
+            hard.append("V16")             # 列表/页签结构被编成输入框（虚构控件）
+            continue
+        if "超长" in steps and any(e in name for e in _enum_names(requirement)):
+            hard.append("V16")             # 枚举下拉字段不能按文本输入超长
+            continue
+        if known is False and have_facts:
             warns.append(f"V16 控件「{name}」未在页面事实中登记")
     return hard, warns
+
+
+def _op_tokens(op: str) -> list[str]:
+    """操作名拆成可命中的词：保留完整短语，并给「XX授权」补一个动词词根。"""
+    opn = re.sub(r"[（(][^）)]*[）)]", "", str(op or "")).strip()
+    out: list[str] = []
+    for t in re.split(r"[、/／,，]", opn):
+        t = t.strip()
+        if len(t) < 2:
+            continue
+        if t not in out:
+            out.append(t)
+        if t.endswith("授权") and len(t) >= 4:
+            base = t[:-2]
+            if base.startswith("批量"):
+                base = base[2:]
+            if len(base) == 2 and base not in ("重新",) and base not in out:
+                out.append(base)
+            if base == "修改" and "编辑" not in out:
+                out.append("编辑")  # 同义动词，避免「编辑授权」漏出权限矩阵
+        if "导入" in t and "导入" not in out:
+            out.append("导入")
+    return out
+
+
+def _actor_text(case: dict) -> str:
+    return " ".join(str(case.get(k) or "") for k in _TEXT_KEYS)
+
+
+def role_plan(case: dict, requirement: str = "", project: str = "") -> dict:
+    """按权限矩阵给这条用例定操作、允许角色与当前角色。"""
+    if not requirement:
+        return {"ops": [], "allowed": [], "found": [], "extracted": []}
+    roles, rows = matrix_rows(requirement)
+    text = _actor_text(case)
+    allowed: list[str] = []
+    ops: list[str] = []
+    by_op: dict[str, list[tuple[str, str]]] = {}
+    order: list[str] = []
+    for op, role, cell in rows:
+        if op not in by_op:
+            by_op[op] = []
+            order.append(op)
+        by_op[op].append((role, cell))
+    for op in order:
+        if not any(t in text for t in _op_tokens(op)):
+            continue
+        ok = {r for r, cell in by_op[op]
+              if cell.strip() not in _DENY_CELL and not cell.strip().startswith("无")}
+        if not ok:
+            continue
+        ops.append(op)
+        allowed = list(ok) if not allowed else [r for r in allowed if r in ok]
+    allowed = [r for r in roles if r in allowed]
+    known = known_roles(requirement, project)
+    found, extracted = _roles_in(case, known)
+    return {"ops": ops, "allowed": allowed, "found": found,
+            "extracted": extracted, "rows": rows}
 
 
 def check(case: dict, requirement: str = "", project: str = "") -> dict:
@@ -205,16 +284,20 @@ def check(case: dict, requirement: str = "", project: str = "") -> dict:
                 continue
             if cell.strip() not in _DENY_CELL and not cell.strip().startswith("无"):
                 continue
-            opn = re.sub(r"[（(][^）)]*[）)]", "", op).strip()
-            tokens = [t.strip() for t in re.split(r"[、/／,，]", opn) if len(t.strip()) >= 2]
-            if any(t in body for t in tokens):
+            if any(t in body for t in _op_tokens(op)):
                 hard.append("V15")
                 break
+        plan = role_plan(case, req, project)
+        actor_found = [r for r in plan.get("found") or []
+                       if r in _actor_text(case) or r in found]
+        if plan.get("ops") and plan.get("allowed") and actor_found:
+            if any(r not in plan["allowed"] for r in actor_found):
+                hard.append("V15")
     warns: list[str] = []
     if known and not found:
         for r in extracted:
             warns.append(f"V15 角色「{r}」未见权限矩阵/环境档案")
-    h2, w2 = _control_notes(case, project)
+    h2, w2 = _control_notes(case, project, req)
     return {"hard": sorted(set(hard + h2)), "warnings": warns + w2}
 
 

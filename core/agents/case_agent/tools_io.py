@@ -313,7 +313,7 @@ def _archive(cases: list[dict], project: str, kind: str) -> dict:
     # （2026-12-14 评审 B 的可见症状）。
     try:
         from core.generator import pre_fill as _pf
-        _pf.fill(cases, project)   # 缺哪项补哪项（账号/数据/环境/入口），档案没写的不编
+        _pf.fill(cases, project, str(_ctx_box().get("requirement") or ""))   # 缺哪项补哪项（账号/数据/环境/入口），档案没写的不编
     except Exception:  # noqa: BLE001  补全是增强，失败不该挡落库
         pass
     try:

@@ -26,7 +26,8 @@ def fill_for_meta(cases: list[dict], meta: dict | None) -> dict:
     落库时补了 11 条，交付稿里仍缺 26 条，审计 D 恒 0/2（2026-12-14）。
     """
     proj = str((meta or {}).get("project") or "").strip()
-    return fill(cases, proj) if proj else {"补全条数": 0, "明细": []}
+    req = str((meta or {}).get("requirement") or "").strip()
+    return fill(cases, proj, req) if proj else {"补全条数": 0, "明细": []}
 
 # 要素 → 补进去那行的正文。都来自档案，取不到就不补。
 def elements(project: str) -> dict[str, str]:
@@ -63,27 +64,77 @@ def elements(project: str) -> dict[str, str]:
     return out
 
 
-def fill(cases: list[dict], project: str) -> dict:
-    """就地补缺项；返回 {补全条数, 明细}。已写过的要素不动。"""
+def _role_value(case: dict, project: str, requirement: str, default: str) -> str:
+    """按权限矩阵给用例配角色账号；缺该角色账号如实标待补/执行受阻。"""
+    if not requirement:
+        return default
+    from core.generator import validity_guards as _vg
+    plan = _vg.role_plan(case, requirement, project)
+    allowed = plan.get("allowed") or []
+    if not allowed:
+        return default
+    prof = _ep.load(project) or {}
+    acc_roles = [str(a.get("role") or "").strip()
+                 for a in (prof.get("accounts") or []) if isinstance(a, dict)]
+    acc_roles = [r for r in acc_roles if r]
+    role = next((r for r in allowed if r in acc_roles), allowed[0])
+    if role in acc_roles:
+        return "使用具备「" + role + "」权限的账号登录"
+    return "待补「" + role + "」角色账号（执行受阻，需补账号后执行）"
+
+
+def fill(cases: list[dict], project: str, requirement: str = "") -> dict:
+    """就地补缺项并按权限矩阵校正角色账号；返回 {补全条数, 明细}。"""
     want = elements(project)
-    stat = {"补全条数": 0, "明细": []}
+    stat = {"补全条数": 0, "角色修正条数": 0, "明细": []}
     if not want:
         return stat
     for c in cases or []:
         if not isinstance(c, dict):
             continue
         pre = str(c.get("前置条件") or "")
-        add = [f"{k}：{v}" for k, v in want.items() if not _has(pre, k)]
-        if not add:
-            continue
-        base = (pre if pre.strip() else "").rstrip() + ("\n" if pre.strip() else "")
-        n = len([x for x in pre.splitlines() if x.strip()])
-        c["前置条件"] = base + "\n".join(
-            f"{n + i + 1}. {t}" for i, t in enumerate(add))
-        stat["补全条数"] += 1
-        stat["明细"].append(f"{c.get('用例编号') or c.get('用例标题') or '?'}"
-                            f"：补 {'、'.join(k for k, _ in [(k, v) for k, v in want.items() if not _has(pre, k)])}")
+        add = []
+        role_fixed = False
+        for k, v in want.items():
+            val = _role_value(c, project, requirement, v) if (
+                k == "账号与角色" and requirement) else v
+            if _has(pre, k):
+                if k == "账号与角色" and val != v:
+                    fixed = _set_account_line(pre, val)
+                    if fixed != pre:
+                        pre = fixed
+                        role_fixed = True
+                continue
+            add.append(f"{k}：{val}")
+        if add:
+            base = (pre if pre.strip() else "").rstrip() + (
+                "\n" if pre.strip() else "")
+            n = len([x for x in pre.splitlines() if x.strip()])
+            pre = base + "\n".join(
+                f"{n + i + 1}. {t}" for i, t in enumerate(add))
+        if add or role_fixed:
+            c["前置条件"] = pre
+            stat["补全条数"] += 1 if add else 0
+            stat["角色修正条数"] += 1 if role_fixed else 0
+            stat["明细"].append(
+                f"{c.get('用例编号') or c.get('用例标题') or '?'}："
+                + ("补 " + "、".join(t.split("：", 1)[0] for t in add) if add else "")
+                + (" 角色修正" if role_fixed else ""))
     return stat
+
+
+def _set_account_line(pre: str, val: str) -> str:
+    """替换既有「账号与角色」行，保留原有编号前缀。"""
+    import re
+    pat = re.compile(r"^(?P<num>\s*\d+[.、]\s*)?账号与角色\s*[:：].*$")
+    out = []
+    for line in str(pre or "").splitlines():
+        m = pat.match(line)
+        if m:
+            out.append(f"{m.group('num') or ''}账号与角色：{val}")
+        else:
+            out.append(line)
+    return "\n".join(out)
 
 
 def _has(pre: str, key: str) -> bool:

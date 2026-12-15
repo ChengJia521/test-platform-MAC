@@ -48,6 +48,25 @@ def _groups(wb) -> dict[str, list[dict]]:
     return out
 
 
+def _sync_cases(wb, groups, cases) -> None:
+    """prepare 改过的前置/预期/备注写回原行，避免只重拍派生页却丢了用例修正。"""
+    it = iter(cases)
+    for name in groups:
+        if name not in wb.sheetnames:
+            continue
+        ws = wb[name]
+        for r in range(2, ws.max_row + 1):
+            if not ws.cell(r, 1).value:
+                continue
+            c = next(it, None)
+            if c is None:
+                break
+            for j in range(1, ws.max_column + 1):
+                h = str(ws.cell(1, j).value or "").strip()
+                if h and h in c:
+                    ws.cell(r, j, c.get(h))
+
+
 def _prev(ws, label: str) -> str:
     for r in range(2, ws.max_row + 1):
         if str(ws.cell(r, 1).value or "").strip() == label:
@@ -157,6 +176,7 @@ def refresh_derived(path: str, project: str = "", requirement: str = "",
     meta = _meta_from(wb, project, requirement, len(pending), scope_keys)
     from core.agents.case_agent.write_meta import prepare as _prepare
     meta = _prepare(cases, meta)   # 先补全再统计，页面数字与文件内容才一致
+    _sync_cases(wb, groups, cases)
     # 结构映射页要的是「模块 → 落盘编号」，只能从稿子现场还原（顺序即 sheet 顺序）
     meta["module_ids"] = {name: [str(c.get("用例编号") or "") for c in rows
                                 if c.get("用例编号")]
@@ -193,6 +213,7 @@ def refresh(path: str, project: str = "", requirement: str = "") -> int:
     cases = [c for g in groups.values() for c in g]
     from core.agents.case_agent.write_meta import prepare as _prepare
     meta = _prepare(cases, meta)   # 同上：补全→统计→存盘，一步不落
+    _sync_cases(wb, groups, cases)
     rows = sheets.selfcheck_block(groups, cases, meta, pending=[{}] * pending)
 
     idx = wb.sheetnames.index(SHEET)
