@@ -350,6 +350,10 @@ def test_enum_field_rejects_free_text_operation():
         "在「授权对象类型」输入框输入「社会主体」",
     ])
     assert "V16" in judge(c, _REQ_FIELDS)
+    c2 = _future_case(steps=[
+        "清空「授权类型」",
+    ])
+    assert "V16" in judge(c2, _REQ_FIELDS)
 
 
 def test_unknown_control_name_blocks_ready():

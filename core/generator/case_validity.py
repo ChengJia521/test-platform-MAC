@@ -290,14 +290,14 @@ def _prd_rules(case: dict, requirement: str) -> list[str]:
         if not vals:
             continue
         esc = re.escape(name)
-        if re.search(rf"(?:在|向)?[「\"“]?{esc}[」\"”]?\s*(?:输入框|文本框)?\s*(?:中|内|里)?\s*(?:输入|填写|键入|粘贴|录入)", steps) \
-                or re.search(rf"(?:输入|填写|键入|粘贴|录入)\s*[「\"“]?{esc}", steps):
+        if re.search(rf"(?:在|向)?[「\"“]?{esc}[」\"”]?\s*(?:输入框|文本框)?\s*(?:中|内|里)?\s*(?:输入|填写|键入|粘贴|录入|清空)", steps) \
+                or re.search(rf"(?:输入|填写|键入|粘贴|录入|清空)\s*[「\"“]?{esc}", steps):
             bad.append("V16")
         if positive:
             pat = re.compile(rf"[「\"“]?{esc}[」\"”]?\s*(?:为|选择为|设置为|显示为|展示为|：|:|=)\s*[「\"“]?([^」\"”\s，。；;、]+)")
             for v in pat.findall(full):
                 v = v.strip("「」\"“”'` ")
-                if v and v not in vals and not any(x in v for x in ("字段", "下拉", "输入", "选择", "选项", "如下", "正确")):
+                if v and v not in vals and not re.search(r"字段|下拉|输入|选择|选项|如下|正确", v):
                     bad.append("V16")
                     break
     dates, today = _dates(text), date.today()
