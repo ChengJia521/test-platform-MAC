@@ -52,13 +52,15 @@ def build(chapter_text: str, chapter_no: str = "") -> list[dict]:
     """切测试点。返回 [{id, kind, title, src, heading}]，顺序即 PRD 原文顺序。"""
     points: list[dict] = []
     heading = ""
+    rule_section = False
     lines = str(chapter_text or "").splitlines()
     for i, raw in enumerate(lines, start=1):
         line = raw.strip()
         if not line or _NOISE.match(line):
             continue
         if chapter_no and (line == chapter_no or line.startswith(chapter_no + " ")):
-            continue                    # 章节标题行本身不是测试点（正文已含）
+            rule_section = bool(re.search(r"验收|规则|异常|权限|业务规则|字段", line))
+            continue
         if line.startswith("|"):
             # 表格数据行（跳过表头与分隔行）按单元格拼成规则句抽 TP。
             if _TBL_SEP.match(line):
@@ -87,7 +89,10 @@ def build(chapter_text: str, chapter_no: str = "") -> list[dict]:
         kind = _kind_of(body, numbered)
         if _SECTION_RULE.match(line):
             kind = "交互规则"          # 工具栏/状态反馈/交互规则段落整段入大纲
-        if kind == "说明" and not numbered:
+        in_rule = rule_section or bool(re.search(r"验收|规则|异常|权限|业务规则|字段", heading))
+        if in_rule and kind == "说明":
+            kind = "交互规则"          # 验收/规则/异常章节的自然段整段都是规则
+        if kind == "说明" and not numbered and not in_rule:
             continue                    # 没编号也不是规则句：不进大纲，避免噪音
         points.append({"id": f"TP-{len(points) + 1:02d}", "kind": kind,
                        "title": body[:60], "heading": heading,
@@ -107,6 +112,9 @@ def render(points: list[dict], limit: int = 80) -> str:
     if str(__import__("os").environ.get("TESTPLATFORM_TP_EXPAND") or "").strip() == "1":
         lines.append("硬要求：每个 TP 至少 1 条用例，备注以 TP-xx 开头；"
                      "多个 TP 合并成一条视为漏点。")
+    if any(p.get("kind") == "规则契约" for p in points):
+        lines.append("规则契约点（TP-Rxx）每条必须至少 1 条用例直接断言结果；"
+                     "做不到就在备注写【待确认】：原因。")
     for p in points[:limit]:
         lines.append(f"- {p['id']} [{p['kind']}] {p['title']}（{p['src']}）")
     if len(points) > limit:

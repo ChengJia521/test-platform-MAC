@@ -75,6 +75,14 @@ def scene_fingerprint(case: dict) -> tuple[str, frozenset[str]]:
     return (norm_title(str(case.get("用例标题") or "")), objects_of(case))
 
 
+def scene_id(case: dict) -> str:
+    """稳定场景 ID：由归一标题+步骤对象集合确定，跨轮同场景同 ID（不随编号变）。"""
+    import hashlib
+    nt, objs = scene_fingerprint(case)
+    raw = nt + "|" + "|".join(sorted(objs))
+    return "SC-" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10]
+
+
 def drift(base: list[dict], new: list[dict]) -> dict:
     """按「用例编号」对齐两轮：标题是否漂、场景指纹是否漂。没有编号无法对齐，不猜。
 
@@ -87,9 +95,12 @@ def drift(base: list[dict], new: list[dict]) -> dict:
     title_bad = [n for b, n in pairs
                  if norm_title(str(b.get("用例标题") or "")) != norm_title(str(n.get("用例标题") or ""))]
     fp_bad = [n for b, n in pairs if scene_fingerprint(b) != scene_fingerprint(n)]
+    base_ids = {scene_id(c) for c in base or [] if isinstance(c, dict)}
+    new_ids = {scene_id(c) for c in new or [] if isinstance(c, dict)}
     return {"compared": len(pairs), "title_drift": len(title_bad), "fp_drift": len(fp_bad),
             "drift_rate": (len(title_bad) / len(pairs)) if pairs else 0.0,
             "fp_rate": (len(fp_bad) / len(pairs)) if pairs else 0.0,
+            "stable_id_matched": len(base_ids & new_ids),
             "title_ids": [str(n.get("用例编号") or "") for n in title_bad][:8]}
 
 

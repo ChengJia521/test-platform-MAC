@@ -188,3 +188,153 @@ def link_matrix(points: list[dict], cases: list[dict], soft: float = 0.10,
     tp_cases = {tp: {"cases": by_tp.get(tp, [])} for tp in by_tp}
     return {"links": links, "counts": counts, "by_case": by_case,
             "by_tp": by_tp, "tps": tp_cases}
+
+
+def rules_path(project: str = "") -> str:
+    """原子规则清单：优先环境变量，其次 kb/评估归档区。"""
+    import json
+    import os
+    from core.project_config import safe_name
+    env = os.environ.get("TESTPLATFORM_ATOMIC_RULES")
+    if env and os.path.isfile(env):
+        return env
+    name = safe_name(project or "")
+    for base in (os.path.join("data", "kb", "atomic_rules"),
+                 os.path.join("data", "eval", "gen_upgrade", "atomic_rules")):
+        p = os.path.join(base, name + ".json")
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+def load_rules(project: str = "") -> list[dict]:
+    import json
+    p = rules_path(project)
+    if not p:
+        return []
+    try:
+        obj = json.load(open(p, encoding="utf-8"))
+    except Exception:  # noqa: BLE001 规则清单坏文件按无规则处理
+        return []
+    return list(obj.get("rules") or []) if isinstance(obj, dict) else []
+
+
+def _rule_hit(rule: dict, case: dict) -> tuple[str, str]:
+    """判一条规则对一条用例：只认「步骤触发 + 预期直接断言」，不认关键词堆砌。"""
+    from core.generator import audit8_judge as _aj
+    steps = str(case.get("测试步骤") or "")
+    expected = str(case.get("预期结果") or "")
+    blocked = expected.lstrip().startswith("【执行受阻")
+    if blocked:
+        return "weak", "执行受阻，未验证"
+    anchors = [a for a in (rule.get("anchors") or []) if a]
+    trigger = any(a in steps for a in anchors)
+    if not trigger:
+        if any(a in expected for a in anchors) or any(a in str(case.get("用例标题") or "") for a in anchors):
+            return "weak", "仅提及未在步骤触发"
+        return "", ""
+    if _aj.hollow(expected) or len(expected.strip()) < 12:
+        return "weak", "预期为空心/过短"
+    if any(m not in expected for m in (rule.get("must_all") or [])):
+        return "weak", "缺少必要断言"
+    must_any = rule.get("must_any") or []
+    if must_any and not any(m in expected for m in must_any):
+        return "weak", "预期未直接断言规则结果"
+    return "strong", "步骤触发+预期直接断言"
+
+
+def link_atomic(rules: list[dict], cases: list[dict]) -> dict:
+    """用例↔原子规则多对多：strong/weak/uncovered/no_page 四档。"""
+    links = []
+    by_case: dict[str, list[str]] = {}
+    for rule in rules:
+        rid = str(rule.get("id") or "")
+        if rule.get("page_verifiable") is False:
+            links.append({"rule_id": rid, "rule": rule.get("name") or "",
+                          "source": rule.get("source") or "",
+                          "status": "no_page", "cases": []})
+            continue
+        edges = []
+        for i, c in enumerate(cases):
+            cid = str(c.get("用例编号") or c.get("id") or i + 1)
+            st, why = _rule_hit(rule, c)
+            if not st:
+                continue
+            edges.append({"case": cid, "title": str(c.get("用例标题") or "")[:40],
+                          "strength": st, "reason": why,
+                          "assertion": str(c.get("预期结果") or "")[:200]})
+            if st == "strong":
+                by_case.setdefault(cid, [])
+                if rid not in by_case[cid]:
+                    by_case[cid].append(rid)
+        status = "uncovered"
+        if any(e["strength"] == "strong" for e in edges):
+            status = "strong"
+        elif edges:
+            status = "weak"
+        links.append({"rule_id": rid, "rule": rule.get("name") or "",
+                      "source": rule.get("source") or "",
+                      "status": status, "cases": edges})
+    counts = {k: 0 for k in ("strong", "weak", "uncovered", "no_page")}
+    for x in links:
+        counts[x["status"]] = counts.get(x["status"], 0) + 1
+    gaps = [x for x in links if x["status"] in ("uncovered", "weak")]
+    return {"links": links, "counts": counts, "by_case": by_case,
+            "gaps": gaps, "total": len(links)}
+
+
+def atomic_rows(project: str, cases: list[dict], requirement: str = "") -> list[tuple[str, str]]:
+    rules = load_rules(project)
+    if not rules:
+        return []
+    res = link_atomic(rules, cases)
+    c = res["counts"]
+    gaps = [f"{x['rule']}（{x['rule_id']}）" for x in res["gaps"]]
+    strong_names = [x["rule"] for x in res["links"] if x["status"] == "strong"]
+    rows = [("规则级强覆盖（原子规则）",
+             f"强覆盖 {c['strong']}/{res['total']} 条原子规则；弱 {c['weak']}、未覆盖 {c['uncovered']}、"
+             f"不可页面验证 {c['no_page']}；已强覆盖：{'、'.join(strong_names) or '无'}"),
+            ("规则级缺口（按规则名）",
+             (f"{len(gaps)} 条：{'、'.join(gaps)}" if gaps else "无（全部规则强覆盖或不可页面验证）"))]
+    for x in res["gaps"]:
+        if x["status"] == "uncovered":
+            rows.append((f"缺口 {x['rule_id']} {x['rule']}",
+                         f"{x.get('source') or ''} 无用例直接断言；建议补 1 条或标【待确认】"))
+    return rows
+
+
+def rows_for_project(project: str, cases: list[dict], requirement: str,
+                     scope_keys=None) -> list[tuple[str, str]]:
+    """规则台账优先：有原子规则清单就按规则名点缺口，否则退回需求点台账。"""
+    arows = atomic_rows(project, cases, requirement)
+    if arows:
+        return arows
+    from core.generator import traceability as _tr
+    from core.generator.chapter_scope import scoped_requirement as _scoped
+    req = (_scoped(project, scope_keys or []) if scope_keys else "") or requirement
+    pts = _tr.extract_points(req, tag_chapters=True)
+    if not pts:
+        return []
+    res = _tr.check(pts, cases, soft=0.15, project=project)
+    return _tr.rows_for(pts, cases, res)
+
+
+def forced_rules(project: str) -> list[dict]:
+    return [r for r in load_rules(project) if r.get("force_tp")]
+
+
+def contract_block(project: str) -> str:
+    """生成契约：PRD 有明确要求的规则逐条进 TP，模型必须覆盖或标待确认。"""
+    rs = forced_rules(project)
+    if not rs:
+        return ""
+    lines = ["## 规则契约（PRD 明确要求的规则，逐条至少 1 条用例直接断言结果；"
+             "缺账号/缺信息则在备注写【待确认】：原因）"]
+    for i, r in enumerate(rs, 1):
+        lines.append(f"- TP-R{i:02d} {r.get('name')}（{r.get('source')}）")
+    lines.append("覆盖规则时在备注写 TP-Rxx（可多个）；自检按规则名点缺口。")
+    return "\n".join(lines)
+
+
+def contract_ids(project: str) -> list[str]:
+    return [f"TP-R{i:02d}" for i, _ in enumerate(forced_rules(project), 1)]

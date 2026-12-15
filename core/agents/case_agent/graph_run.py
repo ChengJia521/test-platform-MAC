@@ -117,7 +117,13 @@ def run_impl(requirement: str, max_iterations: int = DEFAULT_MAX_ITERATIONS,
     kb_block, kb_log = _li.kb_recall(requirement, project)
     if kb_block:
         lesson = (lesson + "\n\n" + kb_block).strip() if lesson else kb_block
+    from core.generator import rule_ledger as _rl
+    rc = _rl.contract_block(project)
+    if rc:
+        lesson = (lesson + "\n\n" + rc).strip() if lesson else rc
     log_lines = [f"[打回反哺] {_li.summary(lesson)}"] if lesson else []
+    if rc:
+        log_lines.append(f"[规则契约] 必测规则 {len(_rl.forced_rules(project))} 条已注入")
     log_lines.append(kb_log)
     # 页面事实注入（方案 1）：环境侦察数据存在才注入，零侦察提示词逐字不变。
     from core.generator import page_facts_ctx as _pf

@@ -269,17 +269,11 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
     req = str(meta.get("requirement") or "")
     if req:
         try:
-            from core.generator import traceability as _tr
-            from core.generator.chapter_scope import scoped_requirement as _scoped
+            from core.generator import rule_ledger as _rl
             _proj = str(meta.get("project") or "")
-            # 分母必须与 coverage_gap 同口径：传了 scope_keys 就只按勾选章节抽点，
-            # 否则台账按全量抽点、缺口统计按勾选章节，同页两个分母互相打架。
-            _keys = meta.get("scope_keys") or []
-            _pts = _tr.extract_points((_scoped(_proj, _keys) if _keys else "") or req,
-                                      tag_chapters=True)
-            if _pts:
-                _r = _tr.check(_pts, cases, soft=0.15, project=_proj)
-                rows.extend(_tr.rows_for(_pts, cases, _r))
+            # 分母口径与 coverage_gap 一致；有原子规则清单时按规则名点缺口。
+            rows.extend(_rl.rows_for_project(_proj, cases, req,
+                                             meta.get("scope_keys") or []))
         except Exception as e:  # noqa: BLE001  统计失败不该让写盘失败
             rows.append(("需求点覆盖（账本）", f"未统计（{type(e).__name__}: {e}）"))
         try:

@@ -205,7 +205,8 @@ RULES = {
     "V13": "预期写死环境数据条数（前置条数与预期绝对条数不一致）",
     "V14": "权限盲区（无权限账号前置却预期可正常打开/执行）",
     "V15": "角色权限与需求权限矩阵冲突（矩阵禁用的角色执行该操作且预期放行）",
-    "V16": "控件类型不匹配（对按钮执行输入/选择操作）",
+    "V16": "控件类型不匹配（对按钮/枚举/虚构控件执行输入操作）",
+    "V17": "步骤含双分支（若…否则）但预期只有一个笼统结论，条件数不一致",
 }
 
 
@@ -289,6 +290,11 @@ def judge(case: dict, requirement: str = "", project: str = "") -> list[str]:
             if m.size >= 18:
                 bad.append("V9")
                 break
+    steps = str(case.get("测试步骤") or "")
+    if "若" in steps and "否则" in steps:
+        expt = "\n".join(expects)
+        if not re.search(r"分别|对应|否则", expt) and len([e for e in expects if e.strip()]) < 2:
+            bad.append("V17")
     try:
         from core.generator import validity_guards as _vg
         bad.extend(_vg.check(case, requirement, project).get("hard") or [])
