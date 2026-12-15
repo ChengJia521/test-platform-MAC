@@ -132,6 +132,19 @@ def test_scenario_counts_recognizes_restricted_account():
     assert special_matrix.scenario_counts([case])["权限"] == 1
 
 
+def test_prepare_scopes_supplement_to_scope_keys():
+    req = ("# 运踪授权\n\n## 4.2.8 （8）权限矩阵\n仅管理员可操作\n\n"
+           "## 5.1 （1）前置依赖\n须先绑定车辆\n")
+    cases = [{"模块": "运踪授权", "页面菜单": "运踪授权",
+              "用例标题": "【正向】新增", "前置条件": "", "测试步骤": "",
+              "预期结果": ""}]
+    write_meta.prepare(cases, {"project": "", "requirement": req,
+                               "scope_keys": ["4.2.8"]})
+    titles = [c["用例标题"] for c in cases]
+    assert any("权限-" in t for t in titles), titles
+    assert not any("依赖-" in t for t in titles), titles
+
+
 def test_write_meta_prepare_adds_scenarios_only_with_scope():
     req = ("# 运踪授权\n\n## 4.2.8 （8）权限矩阵\n仅管理员可操作\n\n"
            "## 4.2.2 （2）前置条件与触发方式\n须先绑定车辆\n")
@@ -143,7 +156,14 @@ def test_write_meta_prepare_adds_scenarios_only_with_scope():
                                "scope_keys": ["4.2.8"]})
     titles = [c["用例标题"] for c in cases]
     assert any("权限-" in t for t in titles)
-    assert any("依赖-" in t for t in titles)
+    # 只勾 4.2.8：4.2.2 的依赖场景不得被补入（缺陷 5 的口径）。
+    assert not any("依赖-" in t for t in titles)
+    both = [dict(c) for c in base]
+    write_meta.prepare(both, {"project": "", "requirement": req,
+                              "scope_keys": ["4.2.8", "4.2.2"]})
+    both_titles = [c["用例标题"] for c in both]
+    assert any("权限-" in t for t in both_titles)
+    assert any("依赖-" in t for t in both_titles)
     full = [dict(c) for c in base]
     write_meta.prepare(full, {"project": "", "requirement": req})
     assert not any("权限-" in c["用例标题"] for c in full)

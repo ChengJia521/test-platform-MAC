@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 
 from core.agents.case_agent.tools_context import ctx_box
@@ -58,6 +59,28 @@ def assemble(meta: dict | None) -> dict:
     return out
 
 
+# 章节标题前缀里的章节号（「4.2.8 （8）权限矩阵」→ 4.2.8）。
+_CHAPTER = re.compile(r"^\s*(?:【\s*)?(\d+(?:\.\d+)+)")
+
+
+def _scoped(requirement: str, keys: list[str]) -> str:
+    """按本次勾选章节裁剪需求，只留范围内章节（含子章节）贡献专项场景。
+
+    不裁剪时 scope_keys 形同虚设：只勾 4.2.8 也会把 5.1 的依赖场景补进来
+    （2026-12-15 复现）。章节号从章节标题前缀里取，取不到标题的段落直接丢，
+    不再用关键词把范围外章节重新带回。
+    """
+    from core.generator import sections as _sec
+
+    out: list[str] = []
+    for title, body in _sec.split(requirement):
+        m = _CHAPTER.match(title)
+        num = m.group(1) if m else next((k for k in keys if k in title), "")
+        if num and any(num == k or num.startswith(str(k) + ".") for k in keys):
+            out.append(f"{title}\n{body}")
+    return "\n\n".join(out)
+
+
 def prepare(cases: list[dict], meta: dict | None) -> dict:
     """写盘前一步到位：装配 meta + 补前置要素。返回同一个 meta 对象。"""
     out = assemble(meta)
@@ -79,8 +102,9 @@ def prepare(cases: list[dict], meta: dict | None) -> dict:
         # 自检场景行才能同时反映 PRD 要求与实际条数（全量基线不补，避免跨章虚增）。
         from core.generator import special_matrix as _sm
         _req = str(out.get("requirement") or "")
-        if out.get("scope_keys") and _req.strip():
-            _extra, _ = _sm.supplement(_req, cases)
+        _keys = [str(k) for k in (out.get("scope_keys") or []) if str(k).strip()]
+        if _keys and _req.strip():
+            _extra, _ = _sm.supplement(_scoped(_req, _keys), cases)
             if _extra:
                 cases.extend(_extra)
     except Exception:  # noqa: BLE001  专项补全是增强，失败不该挡写盘
