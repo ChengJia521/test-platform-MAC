@@ -218,6 +218,24 @@ def test_permission_cases_cover_each_restricted_operation():
         assert op in titles, titles
 
 
+def test_permission_ops_exclude_navigation_buttons():
+    body = "权限要求：仅管理员可操作。受限操作：【取消】【关闭】【返回】【新增】。"
+    rows = special_matrix.permission_cases(body, [], "M", "M")
+    titles = " | ".join(r["用例标题"] for r in rows)
+    for op in ("取消", "关闭", "返回"):
+        assert op not in titles, titles
+    assert "新增" in titles, titles
+
+
+def test_permission_ops_keep_write_buttons():
+    body = "权限要求：仅管理员可操作。受限操作：【新增】【修改】【解除】【导入】。"
+    rows = special_matrix.permission_cases(body, [], "M", "M")
+    titles = " | ".join(r["用例标题"] for r in rows)
+    assert len(rows) == 4, titles
+    for op in ("新增", "修改", "解除", "导入"):
+        assert op in titles, titles
+
+
 def test_permission_count_rejects_false_positive():
     """只在前置条件写「受限账号」的正向用例不算权限覆盖（2026-12-15 假绿）。"""
     case = {"用例标题": "【正向】被授权Tab仅展示有效数据且操作列受限",

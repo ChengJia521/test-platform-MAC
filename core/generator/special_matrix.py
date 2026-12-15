@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import re
 
-from core.generator.act_kind import accepted, is_read, is_write
+from core.generator.act_kind import accepted, is_nav, is_read, is_write
 from core.generator.action_plan import action_plan, buttons
 
 # 写操作信号：出现这些动作词才认为这段 PRD 有「落库」路径。
@@ -202,7 +202,7 @@ def perf_cases(text: str, specs: list[dict], module: str,
 
 # ---------------------------------------------------------------- 权限/依赖
 # 这些按钮不是「受限操作项」：点它们不产生业务数据；判据复用 act_kind，不另立词表。
-_NON_OP = is_read
+_NON_OP = lambda a: is_read(a) or is_nav(a)
 _NAV_CTX = re.compile(r"导航|入口|进入|跳转|页面|菜单")
 _STATE_PRE = ("已", "未", "被")
 
@@ -255,7 +255,7 @@ def _dep_act(body: str, plan: dict) -> str:
     from core.generator.act_kind import WRITE_ACTS
     segs = [s for s in re.split(r"[\n。；;]", body) if any(h in s for h in _DEP_HINT)]
     for text in segs + [body]:
-        btn = next((b for b in _action_buttons(text) if not is_read(b)), "")
+        btn = next((b for b in _action_buttons(text) if not _NON_OP(b)), "")
         hits = [(m.start(), w) for w in WRITE_ACTS for m in re.finditer(re.escape(w), text)
                 if not (m.start() and text[m.start() - 1] in _STATE_PRE)]
         if btn or hits:
