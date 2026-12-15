@@ -219,9 +219,39 @@ def load_rules(project: str = "") -> list[dict]:
     return list(obj.get("rules") or []) if isinstance(obj, dict) else []
 
 
+_ECHO_META = re.compile(r"(验证关键词|必须包含|写明可观察|可观察结果|预期写明|且预期|成立：|关键词)")
+_OBSERVABLE = re.compile(
+    r"(显示|展示|提示|弹出|跳转|生成|创建|保存|返回|状态(?:为|变为|置为)|变为|置为|更新为|拒绝|拦截|禁止|不可|不能|不允许|"
+    r"仅(?:显示|允许|可|支持)|只(?:显示|允许|可|支持)|为空|格式|位|开头|结尾|长度|匹配|正则|组成|顺序|流水|编号|记录|发送|更新|删除|解除|"
+    r"失效|生效|可用|可见|不可见|可点击|不可点击|禁用|校验|报错|成功|失败|数量|条数|字段|文案|列表|按钮|页面|新增|移除|清空|保留|不变|置灰|是否)")
+_FORMAT_HINT = re.compile(r"[A-Z]{2,}|格式|位|长度|编号|随机|流水|正则")
+_FORMAT_ASSERT = re.compile(r"(格式|位|开头|结尾|长度|匹配|正则|组成|结构|顺序|随机|流水|编号|不短于|不少于|不超过|至少|≤|≥|<=|>=)")
+
+
+def observable_expected(expected: str, rule: dict | None = None) -> tuple[bool, str]:
+    """预期结果必须是可观察断言，不能只是把规则关键词/must_any 复述一遍。"""
+    from core.generator import audit8_judge as _aj
+    if _aj.hollow(expected) or len(expected.strip()) < 12:
+        return False, "预期为空心/过短"
+    if not rule:
+        return (True, "ok") if _OBSERVABLE.search(expected) else (False, "预期未写出可观察结果")
+    terms = [str(x) for x in (rule.get("anchors") or []) + (rule.get("must_all") or []) + (rule.get("must_any") or []) if x]
+    stripped = expected
+    for t in terms:
+        stripped = stripped.replace(t, "")
+    stripped = _ECHO_META.sub("", stripped)
+    stripped = re.sub(r"R\d+|BR-\d+|TP-\d+|[\s\W_]+", "", stripped)
+    stripped = re.sub(r"(必须|需要|应该|包含|出现|字样|关键词|验证|检查|确认|预期|结果|写明|可观察|成立|且|并|和|与|或|的|了|是|为|有|在|对|按|等)", "", stripped)
+    if len(stripped) < 4:
+        return False, "预期仅复述规则关键词，无可观察断言"
+    if _FORMAT_HINT.search(" ".join([str(rule.get("name") or ""), str(rule.get("source") or "")] + terms)) and not _FORMAT_ASSERT.search(stripped):
+        return False, "预期未断言规则要求的格式/结构"
+    if not _OBSERVABLE.search(stripped): return False, "预期未写出可观察结果"
+    return True, "ok"
+
+
 def _rule_hit(rule: dict, case: dict) -> tuple[str, str]:
     """判一条规则对一条用例：只认「步骤触发 + 预期直接断言」，不认关键词堆砌。"""
-    from core.generator import audit8_judge as _aj
     steps = str(case.get("测试步骤") or "")
     expected = str(case.get("预期结果") or "")
     anchors = [a for a in (rule.get("anchors") or []) if a]
@@ -230,13 +260,11 @@ def _rule_hit(rule: dict, case: dict) -> tuple[str, str]:
         if any(a in expected for a in anchors) or any(a in str(case.get("用例标题") or "") for a in anchors):
             return "weak", "仅提及未在步骤触发"
         return "", ""
-    if _aj.hollow(expected) or len(expected.strip()) < 12:
-        return "weak", "预期为空心/过短"
-    if any(m not in expected for m in (rule.get("must_all") or [])):
-        return "weak", "缺少必要断言"
+    if any(m not in expected for m in (rule.get("must_all") or [])): return "weak", "缺少必要断言"
     must_any = rule.get("must_any") or []
-    if must_any and not any(m in expected for m in must_any):
-        return "weak", "预期未直接断言规则结果"
+    if must_any and not any(m in expected for m in must_any): return "weak", "预期未直接断言规则结果"
+    ok, why = observable_expected(expected, rule)
+    if not ok: return "weak", why
     return "strong", "步骤触发+预期直接断言"
 
 
@@ -335,7 +363,15 @@ def contract_enabled() -> bool:
 
 
 def contract_block(project: str, full: bool = False) -> str:
-    """生成契约：PRD 有明确要求的规则逐条进 TP，模型必须覆盖或标待确认。"""
+    """生成契约：已冻结人工评审测试点时走测试点契约，否则回退旧规则契约。"""
+    try:
+        from core.generator import review_gate
+        if review_gate.has_frozen(project):
+            block = review_gate.contract_block(project, full=full)
+            if block:
+                return block
+    except Exception:  # noqa: BLE001  评审契约不可用不拖垮旧链路
+        pass
     rs = forced_rules(project)
     if not rs:
         return ""
