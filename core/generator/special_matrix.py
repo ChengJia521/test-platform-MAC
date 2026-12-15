@@ -31,9 +31,8 @@ _PERM_HINT = "权限|越权|未授权|无权|角色".split("|")
 _DEP_HINT = "依赖|前序|必须先|需先|前置流程|前置条件".split("|")
 _IDEM_HINT = "幂等|重复提交|重复点击|防重|只写入一次|不重复".split("|")
 
-__all__ = ["build", "security_cases", "idempotent_cases",
-           "empty_state_cases", "perf_cases", "permission_cases",
-           "dependency_cases", "requirement_scenarios", "scenario_counts",
+__all__ = ["build", "security_cases", "idempotent_cases", "empty_state_cases", "perf_cases",
+           "permission_cases", "dependency_cases", "requirement_scenarios", "scenario_counts",
            "scenario_row", "supplement", "supplement_dual"]
 
 
@@ -42,17 +41,11 @@ def _case(title: str, module: str, menu: str, steps: list[str],
           act: str = "查询", res: str = "结果") -> dict:
     """与 field_matrix/matrix_ext 同构的用例骨架（列与格式必须一致）。"""
     return {
-        "用例标题": title,
-        "前置条件": pre or (f"1. 已登录并进入「{module}」页。"
-                            if module else "1. 已登录。"),
+        "用例标题": title, "前置条件": pre or (f"1. 已登录并进入「{module}」页。" if module else "1. 已登录。"),
         "测试步骤": "\n".join(f"{i}、{s}" for i, s in enumerate(steps, 1)),
         "预期结果": "\n".join(f"{i}、{e}" for i, e in enumerate(expects, 1)),
-        "优先级": prio,
-        "备注": note,
-        "页面菜单": menu or module,
-        "模块": module,
-        "测试结果": "",
-        "截图": "",
+        "优先级": prio, "备注": note, "页面菜单": menu or module, "模块": module,
+        "测试结果": "", "截图": "",
     }
 
 
@@ -85,8 +78,7 @@ def security_cases(text: str, specs: list[dict], module: str,
     那些是 PRD 明确写了才有的口径，没写就由 A/S 维度追问。
     """
     body = str(text or "")
-    if not any(m in body for m in _WRITE_MARKS):
-        return []
+    if not any(m in body for m in _WRITE_MARKS): return []
     fields = _text_fields(specs)
     if not fields:
         return []
@@ -109,8 +101,7 @@ def idempotent_cases(text: str, specs: list[dict], module: str,
                      menu: str, plan: dict | None = None) -> list[dict]:
     """有写操作 → 补「连续两次提交只落一条」一条。"""
     body = str(text or "")
-    if not any(m in body for m in _WRITE_MARKS):
-        return []
+    if not any(m in body for m in _WRITE_MARKS): return []
     plan = plan or {}
     act = str(plan.get("action") or "查询")
     res = str(plan.get("result") or "结果")
@@ -139,8 +130,7 @@ def empty_state_cases(text: str, specs: list[dict], module: str,
     与 matrix_ext 的「全部条件为空」不同：那条测默认结果集，这条测 0 命中。
     """
     body = str(text or "")
-    if not any(m in body for m in _LIST_MARKS):
-        return []
+    if not any(m in body for m in _LIST_MARKS): return []
     plan = plan or {}
     act = str(plan.get("action") or "查询")
     res = str(plan.get("result") or "结果")
@@ -161,8 +151,7 @@ def perf_cases(text: str, specs: list[dict], module: str,
     """PRD 写明指标 → 搬运原文成一条性能用例；没写指标返回空（交给维度追问）。"""
     body = str(text or "")
     hit = _PERF_VALUE.search(body)
-    if not hit:
-        return []
+    if not hit: return []
     plan = plan or {}
     act = str(plan.get("action") or "查询")
     res = str(plan.get("result") or "结果")
@@ -209,51 +198,32 @@ def _pending(kind: str, module: str, menu: str, steps: list[str]) -> list[dict]:
                   "P1", note="PRD 写了该专项信号但未写明具体操作，操作名称待确认",
                   pre="1. 已登录并进入对应功能页。\n2. 已准备对应账号与前置数据。")]
 
-def _canonical_permission_op(op: str, canonical: list[str] | None) -> tuple[str, bool]:
-    """正文操作归并到本次需求矩阵的规范操作名；多个候选时不猜。"""
-    if not canonical or op in canonical:
-        return op, False
+def _canonical_permission_op(op, canonical):
+    if not canonical or op in canonical: return op, False
     hits = [c for c in canonical if c and (op in c or c in op)]
-    if len(hits) == 1:
-        return hits[0], False
-    return op, len(hits) > 1
-
+    return (hits[0], False) if len(hits) == 1 else (op, len(hits) > 1)
 
 def permission_cases(text: str, specs: list[dict], module: str,
-                     menu: str, plan: dict | None = None,
-                     canonical_ops: list[str] | None = None) -> list[dict]:
+                     menu: str, plan: dict | None = None, canonical_ops=None) -> list[dict]:
     body = str(text or "")
     if not any(s in body for s in _PERM_HINT): return []
     ops = _matrix_ops(body)
-    if ops is not None:
-        if not ops: return []
-    else:
+    if ops == []: return []
+    if ops is None:
         act = str((plan or {}).get("action") or action_plan(body).get("action") or "")
         ops = list(dict.fromkeys(b for b in _action_buttons(body) if not _NON_OP(b)))
         ops = ops or ([act] if act and act in body else [])
     if not ops: return _pending("权限", module, menu, ["使用无该操作权限的账号登录系统。"])
-    ambiguous: set[str] = set()
-    if canonical_ops:
-        merged: list[str] = []
-        for op in ops:
-            normalized, amb = _canonical_permission_op(op, canonical_ops)
-            if amb:
-                ambiguous.add(normalized)
-            if normalized not in merged:
-                merged.append(normalized)
-        ops = merged
+    mapped = {op: _canonical_permission_op(op, canonical_ops) for op in ops} if canonical_ops else {}
+    ambiguous = {op for op, (_, amb) in mapped.items() if amb}
+    ops = list(dict.fromkeys(new for new, _ in mapped.values())) if mapped else ops
     pre = "1. 已登录并进入对应功能页。\n2. 已准备无该操作权限的账号。"
-    out = []
-    for op in ops:
-        note = "权限矩阵以 PRD 为准；受限角色与提示文案以实测为准"
-        if op in ambiguous:
-            note += "；正文操作名在权限矩阵中命中多个操作，存在歧义，保留原名"
-        out.append(_case(f"【异常】权限-无「{op}」权限时禁止执行", module, menu,
-                         ["使用无该操作权限的账号登录系统。", _step(op, body)],
-                         [f"「{op}」被拒绝并提示无权限（具体文案以实测为准）。",
-                          "本次操作未产生任何数据变更。"], "P1",
-                         note=note, pre=pre))
-    return out
+    return [_case(f"【异常】权限-无「{op}」权限时禁止执行", module, menu,
+                  ["使用无该操作权限的账号登录系统。", _step(op, body)],
+                  [f"「{op}」被拒绝并提示无权限（具体文案以实测为准）。",
+                   "本次操作未产生任何数据变更。"], "P1",
+                  note="权限矩阵以 PRD 为准；受限角色与提示文案以实测为准" + ("；操作名在矩阵中命中多个操作，存在歧义，保留原名" if op in ambiguous else ""), pre=pre)
+            for op in ops]
 
 _DEP_SPLIT = re.compile(r"[、,，/]|以及|及|和|与|或")
 _DEP_MODAL = re.compile(r"均须|均需|都必须|必须|须先|须|需要|需先|需|方可|才能|依赖|前置流程")
@@ -268,8 +238,7 @@ def _dep_ops(text: str) -> list[str]:
     items = [x for x in items if x and len(x) <= 12 and not _NON_OP(x)]
     if items and any(is_write(x) for x in items) and (m or len(items) >= 2):
         return list(dict.fromkeys(items))
-    hits = sorted((m.start(), w) for w in WRITE_ACTS for m in re.finditer(re.escape(w), text)
-                  if not (m.start() and text[m.start() - 1] in _STATE_PRE))
+    hits = sorted((m.start(), w) for w in WRITE_ACTS for m in re.finditer(re.escape(w), text) if not (m.start() and text[m.start() - 1] in _STATE_PRE))
     return list(dict.fromkeys(w for _, w in hits if not _NON_OP(w)))
 
 def _dep_pairs(body: str) -> list[tuple[str, list[str]]]:
@@ -277,8 +246,7 @@ def _dep_pairs(body: str) -> list[tuple[str, list[str]]]:
     out = []
     for ln in lines:
         for clause in re.split(r"[；;。]", ln):
-            clause = clause.strip()
-            ops = _dep_ops(clause) if clause else []
+            clause = clause.strip(); ops = _dep_ops(clause) if clause else []
             if ops: out.append((clause.rstrip("；;。"), ops))
     return out
 
@@ -304,8 +272,7 @@ def dependency_cases(text: str, specs: list[dict], module: str,
 
 # ---------------------------------------------------------------- 汇总入口
 def build(text: str, specs: list[dict], module: str = "",
-          menu: str = "", plan: dict | None = None,
-          canonical_ops: list[str] | None = None) -> list[dict]:
+          menu: str = "", plan: dict | None = None, canonical_ops=None) -> list[dict]:
     """一段需求 → 六类专项用例（每类没信号就返回空列表）。"""
     body = str(text or "")
     plan = plan or {}
@@ -338,14 +305,6 @@ def _fields_from_cases(cases: list[dict], module: str) -> list[dict]:
     return [{"name": n} for n in out]
 
 
-def _dedupe_key(module: str, case: dict) -> str:
-    from core.generator import field_matrix as _fm
-    key = _fm._key(module, case.get("用例标题"))
-    if "依赖-" in str(case.get("用例标题") or ""):
-        key += "|" + str(case.get("备注") or "").strip()
-    return key
-
-
 def supplement(requirement: str, cases: list[dict],
                strict_modules: bool = False) -> tuple[list[dict], dict]:
     """在已有用例上补专项用例：按章节匹配模块，标题去重（与 field_matrix 同口径）。
@@ -360,12 +319,16 @@ def supplement(requirement: str, cases: list[dict],
     from core.generator import field_matrix as _fm
     from core.generator import sections as _sec
 
+    def _key(c):
+        t = str(c.get("用例标题") or "")
+        return _fm._key(c.get("模块"), t) + ("|" + str(c.get("备注") or "").strip() if "依赖-" in t else "")
+
     names = [n for n, _ in Counter(
         str(c.get("模块") or "").strip() for c in cases
         if str(c.get("模块") or "").strip()).most_common()]
     # 去重键必须带模块：「查询结果为空时展示空态」在每个模块都是独立用例，
     # 按标题全局去重会让除第一个模块以外的 7 个模块一条都补不出来（实测空态 1 条）。
-    titles = {_dedupe_key(c.get("模块"), c) for c in cases}
+    titles = {_key(c) for c in cases}
     menus = {str(c.get("模块") or "").strip(): str(c.get("页面菜单") or "").strip()
              for c in cases}
     added: list[dict] = []
@@ -386,12 +349,9 @@ def supplement(requirement: str, cases: list[dict],
                       or _fm._by_body(body, names)
                       or (names[0] if names else "专项测试"))
         resolved.append((title, body, module))
-    canonical: dict[str, list[str]] = {}
+    canonical = {}
     for title, body, module in resolved:
-        for op in _matrix_ops(body) or []:
-            ops = canonical.setdefault(module, [])
-            if op not in ops:
-                ops.append(op)
+        canonical[module] = list(dict.fromkeys((canonical.get(module) or []) + (_matrix_ops(body) or [])))
     for title, body, module in resolved:
         # 动作从本段原文推导后传下去：补出来的权限/依赖/幂等用例必须点这一
         # 段真正存在的按钮，不能默认【查询】（2026-11-03 真机评估同类问题）。
@@ -406,12 +366,10 @@ def supplement(requirement: str, cases: list[dict],
                   if str(s.get("name") or "") not in seen]
         rows = build(f"{title}\n{body}", specs, module, menu, plan,
                      canonical_ops=canonical.get(module))
-        if rows:
-            hits["sections"] += 1
+        if rows: hits["sections"] += 1
         for c in rows:
-            key = _dedupe_key(module, c)
-            if key in titles:
-                continue
+            key = _key(c)
+            if key in titles: continue
             titles.add(key)
             added.append(c)
     hits["added"] = len(added)
