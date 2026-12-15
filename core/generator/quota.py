@@ -46,62 +46,175 @@ def per_unit(project: str = "") -> int:
     return DEFAULT_PER_UNIT
 
 
-def _rank(case: dict) -> int:
-    """块内优先级：正向（主流程）> 其它 > 纯边界；同档保持原文顺序（稳定排序）。"""
+def _required(case: dict) -> bool:
+    val = case.get("required_coverage")
+    if isinstance(val, str):
+        return val.strip().lower() not in ("", "0", "false", "none", "no")
+    return bool(val)
+
+
+def _bucket(case: dict) -> str:
     title = str(case.get("用例标题") or "")
+    if "权限-" in title or "越权" in title or "无权限" in title:
+        return "permission"
+    if "依赖-" in title or "依赖" in title:
+        return "dependency"
+    if "【边界】" in title:
+        return "boundary"
+    if "【异常】" in title:
+        return "exception"
     if "【正向】" in title:
+        return "positive"
+    return "other"
+
+
+def _prio(case: dict) -> int:
+    bucket = _bucket(case)
+    if bucket == "permission":
         return 0
-    return 2 if "【边界】" in title else 1
+    if bucket == "dependency":
+        return 1
+    if bucket == "exception":
+        return 2
+    if bucket == "boundary":
+        return 3
+    if bucket == "positive":
+        return 4
+    return 5
+
+
+def _pick(candidates: list[dict], limit: int) -> list[dict]:
+    """按模块轮转挑候选，避免某一模块或某一类场景被整体剃掉。"""
+    if limit <= 0 or not candidates:
+        return []
+    queues: dict[str, list[dict]] = {}
+    for case in candidates:
+        queues.setdefault(str(case.get("模块") or ""), []).append(case)
+    for queue in queues.values():
+        queue.sort(key=_prio)
+    picked: list[dict] = []
+    order = list(queues.values())
+    while len(picked) < limit and any(order):
+        moved = False
+        for queue in order:
+            if len(picked) >= limit:
+                break
+            if queue:
+                picked.append(queue.pop(0))
+                moved = True
+        if not moved:
+            break
+    return picked
+
+
+def _empty_stats(cap: int, kept: list[dict] | None = None) -> dict:
+    kept = kept or []
+    required_kept = sum(1 for c in kept if _required(c))
+    exception_kept = sum(1 for c in kept
+                         if _bucket(c) in ("permission", "dependency", "exception"))
+    boundary_kept = sum(1 for c in kept if _bucket(c) == "boundary")
+    return {"dropped": 0, "cap": cap, "modules": 0, "lost": [],
+            "lost_detail": [], "dropped_reasons": {},
+            "dropped_required": [], "dropped_required_detail": [],
+            "required_kept": required_kept,
+            "exception_kept": exception_kept,
+            "boundary_kept": boundary_kept}
+
+
+def _drop_reason(case: dict) -> str:
+    if _required(case):
+        return "required_coverage 超出预算上限"
+    bucket = _bucket(case)
+    if bucket == "permission":
+        return "超出配额上限，权限场景未保留"
+    if bucket == "dependency":
+        return "超出配额上限，依赖场景未保留"
+    if bucket == "exception":
+        return "超出配额上限，异常场景未保留"
+    if bucket == "boundary":
+        return "超出配额上限，边界场景未保留"
+    return "超出配额上限，按优先级裁剪"
 
 
 def trim(cases: list[dict], cap: int | None = None,
          units: int = 1) -> tuple[list[dict], dict]:
     """把总条数压到 cap（默认 per_unit × units）以内，按模块比例分摊。
 
-    返回 (保留的用例, 明细)；明细含 cap / dropped / 模块数 / 被裁标题前几条。
+    显式标记 `required_coverage` 的 PRD 强制场景优先保留；异常、边界至少保留
+    20% 预算（有理据的候选不足时按实际数量留）；权限/依赖场景优先于普通正向，
+    被裁用例逐条记录原因。返回 (保留的用例, 明细)。
     """
     cases = list(cases or [])
     cap = per_unit() * max(1, int(units)) if cap is None else int(cap)
     if not cases or cap <= 0:
-        return cases, {"dropped": 0, "cap": cap, "modules": 0, "lost": []}
+        return cases, _empty_stats(cap)
     if len(cases) <= cap:
-        return cases, {"dropped": 0, "cap": cap, "modules": 0, "lost": []}
+        return cases, _empty_stats(cap, cases)
     groups: dict[str, list[dict]] = {}
     for c in cases:
         groups.setdefault(str(c.get("模块") or ""), []).append(c)
-    total = len(cases)
-    # 一、每个模块先保底 1 条（否则长尾模块被整段剃掉，覆盖率看着直接归零）。
-    allowance = {m: 1 for m in groups}
-    left = cap - len(groups)
-    if left < 0:                                   # 模块数就超预算：只留前 cap 个模块各 1 条
-        allowance = {m: (1 if i < cap else 0) for i, m in enumerate(groups)}
-        left = 0
-    # 二、余量按模块条数占比分（最大余数法，保证总和恰为 cap）。
-    if left > 0:
-        share = {m: left * len(g) / total for m, g in groups.items()}
-        for m, s in share.items():
-            allowance[m] += int(s)
-        rest = cap - sum(allowance.values())
-        for m, _s in sorted(share.items(), key=lambda kv: -(kv[1] % 1))[:max(0, rest)]:
-            allowance[m] += 1
-    kept, lost = [], []
-    for m, g in groups.items():
-        n = min(allowance.get(m, 0), len(g))
-        keep = sorted(g, key=_rank)[:n]
-        keep_ids = {id(c) for c in keep}
-        kept.extend(c for c in g if id(c) in keep_ids)
-        lost.extend(c for c in g if id(c) not in keep_ids)
+    required = [c for c in cases if _required(c)]
+    optional = [c for c in cases if not _required(c)]
+    kept = required[:cap]
+    chosen = {id(c) for c in kept}
+    left = cap - len(kept)
+
+    def take(candidates: list[dict], limit: int) -> None:
+        nonlocal left
+        if left <= 0 or limit <= 0:
+            return
+        picked = _pick([c for c in candidates if id(c) not in chosen],
+                       min(limit, left))
+        for c in picked:
+            chosen.add(id(c))
+            kept.append(c)
+        left -= len(picked)
+
+    # 异常/边界各保留至少 20% 预算；剩余再按权限/依赖/异常/边界/正向顺序填满。
+    floor = max(1, (cap + 4) // 5)
+    take([c for c in optional
+          if _bucket(c) in ("permission", "dependency", "exception")], floor)
+    take([c for c in optional if _bucket(c) == "boundary"], floor)
+    for bucket in ("permission", "dependency", "positive", "other",
+                   "exception", "boundary"):
+        take([c for c in optional if _bucket(c) == bucket], left)
+
+    kept = [c for c in cases if id(c) in chosen]
+    lost = [c for c in cases if id(c) not in chosen]
+    lost_detail = [{"title": str(c.get("用例标题") or ""),
+                    "module": str(c.get("模块") or ""),
+                    "reason": _drop_reason(c)} for c in lost]
+    dropped_required = [c for c in lost if _required(c)]
     stats = {"dropped": len(lost), "cap": cap, "modules": len(groups),
-             "lost": [str(c.get("用例标题") or "") for c in lost[:6]]}
+             "lost": [str(c.get("用例标题") or "") for c in lost],
+             "lost_detail": lost_detail,
+             "dropped_reasons": {d["title"]: d["reason"] for d in lost_detail},
+             "dropped_required": [str(c.get("用例标题") or "")
+                                  for c in dropped_required],
+             "dropped_required_detail": [
+                 {"title": str(c.get("用例标题") or ""),
+                  "module": str(c.get("模块") or ""),
+                  "reason": _drop_reason(c)} for c in dropped_required],
+             "required_kept": sum(1 for c in kept if _required(c)),
+             "exception_kept": sum(1 for c in kept
+                                    if _bucket(c) in ("permission", "dependency", "exception")),
+             "boundary_kept": sum(1 for c in kept if _bucket(c) == "boundary")}
     return kept, stats
 
 
 def summary(stats: dict) -> str:
     if not stats.get("dropped"):
         return ""
-    return (f"本次上限 {stats['cap']} 条，裁掉 {stats['dropped']} 条"
-            f"（覆盖 {stats['modules']} 个模块，正向优先保留）："
+    text = (f"本次上限 {stats['cap']} 条，裁掉 {stats['dropped']} 条"
+            f"（覆盖 {stats['modules']} 个模块，保留 required_coverage/异常/边界）："
             + "、".join(stats.get("lost") or []))
+    dropped_required = stats.get("dropped_required_detail") or []
+    if dropped_required:
+        text += ("；其中 required_coverage 被裁 "
+                 + str(len(dropped_required)) + " 条："
+                 + "、".join(f"{d['title']}（{d['reason']}）"
+                             for d in dropped_required[:4]))
+    return text
 
 
 def demo() -> None:
