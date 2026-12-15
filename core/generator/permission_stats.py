@@ -141,18 +141,29 @@ def permission_ops(cases: list[dict],
         canonical_ops = _matrix_ops(canonical_ops)
     out: dict[str, set[str]] = {}
     for c in cases or []:
-        if permission_basis(c):
-            side = "反"
-        elif _permission_positive(c):
-            side = "正"
-        else:
+        evidence = _permission_evidence(c, canonical_ops)
+        if not evidence:
             continue
-        ops = _case_ops(c, canonical_ops)
-        if not ops:
-            continue
+        side, ops = evidence
         for op in ops:
             out.setdefault(op, set()).add(side)
     return out
+
+
+def _permission_evidence(case: dict,
+                         canonical_ops: list[str] | None = None
+                         ) -> tuple[str, set[str]] | None:
+    """单条用例的权限证据 (side, ops)，无有效证据返回 None。"""
+    if _is_pending(case):
+        return None
+    if permission_basis(case):
+        side = "反"
+    elif _permission_positive(case):
+        side = "正"
+    else:
+        return None
+    ops = _case_ops(case, canonical_ops)
+    return (side, ops) if ops else None
 
 
 def _missing_side(sides: set[str]) -> str:
@@ -163,7 +174,8 @@ def _missing_side(sides: set[str]) -> str:
     return "正向或反向"
 
 
-def scenario_counts(cases: list[dict]) -> dict[str, int]:
+def scenario_counts(cases: list[dict],
+                    canonical_ops: list[str] | None = None) -> dict[str, int]:
     out = {"权限": 0, "依赖": 0, "幂等": 0}
     for c in cases or []:
         if _is_pending(c):
@@ -171,7 +183,7 @@ def scenario_counts(cases: list[dict]) -> dict[str, int]:
         title = str(c.get("用例标题") or "")
         text = " ".join(str(c.get(k) or "") for k in
                         "用例标题 前置条件 测试步骤 预期结果".split())
-        if permission_basis(c):
+        if _permission_evidence(c, canonical_ops):
             out["权限"] += 1
         if "依赖" in title or re.search(r"依赖|前置条件未|前置流程未|前序未|未满足", text):
             out["依赖"] += 1
@@ -205,7 +217,8 @@ def scenario_row(cases: list[dict], requirement: str) -> tuple[str, str]:
     need = [k for k, v in requirement_scenarios(requirement).items() if v]
     if not need:
         return ("权限/依赖/幂等场景覆盖", "未触发（PRD 未声明权限/依赖/幂等要求）")
-    got = scenario_counts(cases)
+    canonical_ops = _matrix_ops(requirement)
+    got = scenario_counts(cases, canonical_ops)
     pend = pending_counts(cases)
     req_ops = required_permission_ops(requirement) if "权限" in need else None
     no_restricted = "权限" in need and req_ops == []
@@ -218,7 +231,7 @@ def scenario_row(cases: list[dict], requirement: str) -> tuple[str, str]:
             f"{k}{pend[k]}条" for k in need if pend.get(k)))
     if miss:
         text += "；缺口：" + "、".join(f"{k}场景 0 条" for k in miss)
-    cov = permission_ops(cases, _matrix_ops(requirement))
+    cov = permission_ops(cases, canonical_ops)
     if req_ops is not None:
         if no_restricted:
             text += "；权限矩阵无受限操作"

@@ -845,3 +845,71 @@ def test_real_cold_chain_long_operation_has_no_false_gap():
     _, text = special_matrix.scenario_row([positive, negative], req)
     missing = text.split("权限维度未完整：", 1)[-1]
     assert "重新授权/批量重新授权" not in missing, text
+
+
+def test_positive_only_permission_row_has_no_zero_coverage():
+    positive = {"用例标题": "【正向】有权限时新增授权成功",
+                "前置条件": "需具备「企业用户」权限的账号登录（执行「新增授权」）",
+                "测试步骤": "点击【新增】",
+                "预期结果": "创建成功"}
+    assert special_matrix.permission_ops([positive]) == {"新增授权": {"正"}}
+    assert special_matrix.scenario_counts([positive])["权限"] > 0
+    _, text = special_matrix.scenario_row([positive], _MATRIX_QUERY_NEW)
+    assert "有效覆盖 权限0条" not in text, text
+    assert "权限场景 0 条" not in text, text
+    assert "缺反向" in text, text
+
+
+def test_negative_only_permission_row_reports_missing_positive():
+    negative = {"用例标题": "【异常】权限-无「新增授权」权限时禁止执行",
+                "测试步骤": "尝试执行「新增授权」操作。",
+                "预期结果": "新增授权被拒绝。"}
+    assert special_matrix.permission_ops([negative]) == {"新增授权": {"反"}}
+    assert special_matrix.scenario_counts([negative])["权限"] > 0
+    _, text = special_matrix.scenario_row([negative], _MATRIX_QUERY_NEW)
+    assert "有效覆盖 权限0条" not in text, text
+    assert "权限场景 0 条" not in text, text
+    assert "缺正向" in text, text
+
+
+def test_both_sides_permission_row_has_no_gap():
+    positive = {"用例标题": "【正向】有权限时新增授权成功",
+                "前置条件": "需具备「企业用户」权限的账号登录（执行「新增授权」）",
+                "测试步骤": "点击【新增】",
+                "预期结果": "创建成功"}
+    negative = {"用例标题": "【异常】权限-无「新增授权」权限时禁止执行",
+                "测试步骤": "尝试执行「新增授权」操作。",
+                "预期结果": "新增授权被拒绝。"}
+    _, text = special_matrix.scenario_row([positive, negative], _MATRIX_QUERY_NEW)
+    assert "无缺口" in text, text
+    assert "权限维度未完整" not in text, text
+
+
+def test_no_matrix_positive_only_uses_same_counting():
+    positive = {"用例标题": "【正向】有权限时新增授权成功",
+                "前置条件": "需具备「企业用户」权限的账号登录（执行「新增授权」）",
+                "测试步骤": "点击【新增】",
+                "预期结果": "创建成功"}
+    req = "权限要求：仅管理员可操作"
+    assert special_matrix.scenario_counts([positive])["权限"] > 0
+    _, text = special_matrix.scenario_row([positive], req)
+    assert "有效覆盖 权限0条" not in text, text
+    assert "权限场景 0 条" not in text, text
+    assert "缺反向" in text, text
+
+
+def test_normal_case_still_not_counted():
+    normal = {"用例标题": "【正向】新增授权成功",
+              "前置条件": "",
+              "测试步骤": "1、点击【新增授权】。",
+              "预期结果": "1、新增成功。"}
+    assert special_matrix.permission_ops([normal]) == {}
+    assert special_matrix.scenario_counts([normal])["权限"] == 0
+
+
+def test_pending_case_still_not_counted():
+    pending = {"用例标题": "【异常】权限-操作待确认（PRD 未写明具体操作）",
+               "测试步骤": "尝试执行「新增授权」操作。",
+               "预期结果": "有权限时新增授权成功。"}
+    assert special_matrix.permission_ops([pending]) == {}
+    assert special_matrix.scenario_counts([pending])["权限"] == 0
