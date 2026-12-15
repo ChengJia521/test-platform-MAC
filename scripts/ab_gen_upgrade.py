@@ -208,6 +208,7 @@ def recompute(out: str, project: str, rule_chapter: str = "",
             continue
         with open(path, encoding="utf-8") as f:
             res = json.load(f)
+        res.pop("metrics_error", None)
         res.update(_measure(xlsx, project, rule_chapter, chapters))
         with open(path, "w", encoding="utf-8") as f:
             json.dump(res, f, ensure_ascii=False, indent=2)
