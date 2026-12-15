@@ -328,6 +328,13 @@ _MATRIX_QUERY_WRITE = (
     "| 解除授权 | √ | — |\n"
     "| 授权导入 | √ | — |\n")
 
+_MATRIX_QUERY_NEW = (
+    "权限矩阵\n"
+    "| 操作/角色 | 企业用户 | 管理员 |\n"
+    "|---|---|---|\n"
+    "| 查询 | √ | √ |\n"
+    "| 新增授权 | √ | — |\n")
+
 
 def test_scenario_row_compares_against_prd_operation_set():
     cases = [
@@ -372,6 +379,48 @@ def test_scenario_row_reports_each_missing_operation():
     missing = text.split("权限维度未完整：", 1)[1]
     for op in ("新增授权", "修改授权", "重新授权", "解除授权", "授权导入"):
         assert op in missing, text
+
+
+def test_unrestricted_operation_does_not_require_negative_case():
+    cases = [
+        {"用例标题": "【正向】有权限时查询成功",
+         "测试步骤": "1、点击【查询】。",
+         "预期结果": "1、展示查询结果。"},
+        {"用例标题": "【正向】有权限时新增授权成功",
+         "测试步骤": "1、点击【新增授权】。",
+         "预期结果": "1、新增成功。"},
+        {"用例标题": "【异常】权限-无「新增授权」权限时禁止执行",
+         "测试步骤": "1、无权限账号点击【新增授权】。",
+         "预期结果": "1、「新增授权」被拒绝并提示无权限。"},
+    ]
+    # 该矩阵仅新增授权为受限操作，查询全角色允许，不应要求查询越权覆盖。
+    _, text = special_matrix.scenario_row(cases, _MATRIX_QUERY_NEW)
+    assert "查询" not in text, text
+    assert "权限维度未完整" not in text, text
+    assert "无缺口" in text, text
+
+
+def test_matrix_without_restricted_ops_has_no_permission_gap():
+    req = ("权限矩阵\n| 操作/角色 | 企业用户 | 管理员 |\n|---|---|---|\n"
+           "| 查询 | √ | √ |\n| 导出 | √ | √ |\n")
+    _, text = special_matrix.scenario_row([], req)
+    assert "权限维度未完整" not in text, text
+    assert "缺口：" not in text, text
+    assert "无缺口" in text, text
+
+
+def test_restricted_operation_still_requires_both_sides():
+    positive = {"用例标题": "【正向】有权限时新增授权成功",
+                "测试步骤": "1、点击【新增授权】。",
+                "预期结果": "1、新增成功。"}
+    negative = {"用例标题": "【异常】权限-无「新增授权」权限时禁止执行",
+                "测试步骤": "1、无权限账号点击【新增授权】。",
+                "预期结果": "1、「新增授权」被拒绝并提示无权限。"}
+    _, one = special_matrix.scenario_row([positive], _MATRIX_QUERY_NEW)
+    assert "权限维度未完整：" in one and "新增授权" in one, one
+    _, both = special_matrix.scenario_row([positive, negative], _MATRIX_QUERY_NEW)
+    assert "权限维度未完整" not in both, both
+    assert "无缺口" in both, both
 
 
 def test_prepare_scopes_supplement_to_scope_keys():

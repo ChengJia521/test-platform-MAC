@@ -125,7 +125,10 @@ def scenario_row(cases: list[dict], requirement: str) -> tuple[str, str]:
         return ("权限/依赖/幂等场景覆盖", "未触发（PRD 未声明权限/依赖/幂等要求）")
     got = scenario_counts(cases)
     pend = pending_counts(cases)
-    miss = [k for k in need if not got.get(k)]
+    req_ops = required_permission_ops(requirement) if "权限" in need else None
+    no_restricted = "权限" in need and req_ops == []
+    miss = [k for k in need if not got.get(k)
+            and not (k == "权限" and no_restricted)]
     text = ("PRD 要求 " + "、".join(need) + "；有效覆盖 "
             + "、".join(f"{k}{got.get(k, 0)}条" for k in need))
     if any(pend.get(k) for k in need):
@@ -133,22 +136,26 @@ def scenario_row(cases: list[dict], requirement: str) -> tuple[str, str]:
             f"{k}{pend[k]}条" for k in need if pend.get(k)))
     if miss:
         text += "；缺口：" + "、".join(f"{k}场景 0 条" for k in miss)
-    req_ops = required_permission_ops(requirement) if "权限" in need else None
     cov = permission_ops(cases)
     if req_ops is not None:
-        incomplete = []
-        for op in req_ops:
-            sides: set[str] = set()
-            for cov_op, cov_sides in cov.items():
-                if _op_matches(op, cov_op):
-                    sides |= cov_sides
-            if len(sides) < 2:
-                incomplete.append(op)
-        if incomplete:
-            text += ("；权限维度未完整：" + "、".join(incomplete)
-                     + "（缺正向或反向）")
-        elif not miss:
-            text += "；无缺口"
+        if no_restricted:
+            text += "；权限矩阵无受限操作"
+            if not miss:
+                text += "；无缺口"
+        else:
+            incomplete = []
+            for op in req_ops:
+                sides: set[str] = set()
+                for cov_op, cov_sides in cov.items():
+                    if _op_matches(op, cov_op):
+                        sides |= cov_sides
+                if len(sides) < 2:
+                    incomplete.append(op)
+            if incomplete:
+                text += ("；权限维度未完整：" + "、".join(incomplete)
+                         + "（缺正向或反向）")
+            elif not miss:
+                text += "；无缺口"
     elif not miss:
         # 权限维度按操作项看正反两面：只有拒绝场景时正向可用仍是缺口。
         half = ([op for op, sides in cov.items() if len(sides) < 2]
@@ -159,22 +166,24 @@ def scenario_row(cases: list[dict], requirement: str) -> tuple[str, str]:
 
 
 def required_permission_ops(requirement: str) -> list[str] | None:
-    """PRD 权限矩阵要求的操作项（按出现顺序去重）；无矩阵返回 None。"""
-    from core.generator.validity_guards import matrix_rows
+    """PRD 权限矩阵中受限（存在角色被拒绝）的操作项；无矩阵返回 None。"""
+    from core.generator.validity_guards import _DENY_CELL, matrix_rows
 
     _, rows = matrix_rows(requirement)
     if not rows:
         return None
-    return list(dict.fromkeys(str(op).strip() for op, _role, _cell in rows
-                              if str(op).strip()))
+    by: dict[str, list[str]] = {}
+    for op, _role, cell in rows:
+        key = str(op).strip()
+        if key:
+            by.setdefault(key, []).append(str(cell or "").strip())
+    return [op for op, cells in by.items()
+            if any(c in _DENY_CELL or c.startswith("无") for c in cells)]
 
 
 def _op_matches(required: str, covered: str) -> bool:
     a, b = str(required).strip(), str(covered).strip()
     if not a or not b:
         return False
-    if a == b or a in b or b in a:
-        return True
-    return any(x and y and (x in y or y in x)
-               for x in (p.strip() for p in _OP_SPLIT.split(a))
-               for y in (p.strip() for p in _OP_SPLIT.split(b)))
+    alts = lambda s: {p.strip() for p in _OP_SPLIT.split(s) if p.strip()} | {s}
+    return bool(alts(a) & alts(b))
