@@ -237,7 +237,7 @@ def _dep_ops(text: str) -> list[str]:
     m = _DEP_MODAL.search(text)
     prefix = re.split(r"[：:]", text[:m.start()] if m else text)[-1]
     items = [re.sub(r"^(?:可|可以|支持|进行|执行)", "", x.strip()).strip() for x in _DEP_SPLIT.split(prefix) if x.strip()]
-    items = [x for x in items if x and len(x) <= 12 and not _NON_OP(x) and x not in ("操作", "功能", "页面", "系统", "用户")]
+    items = [x for x in items if x and len(x) <= 12 and not _NON_OP(x)]
     if items and any(is_write(x) for x in items) and (m or len(items) >= 2):
         return list(dict.fromkeys(items))
     hits = sorted((m.start(), w) for w in WRITE_ACTS for m in re.finditer(re.escape(w), text)

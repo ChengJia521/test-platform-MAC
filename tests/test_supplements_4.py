@@ -607,3 +607,11 @@ def test_dependency_cases_distinguish_conditions():
     edit_row = next(r for r in rows if "修改" in r["用例标题"])
     assert "绑定车辆" in new_row["前置条件"] and "实名认证" not in new_row["前置条件"]
     assert "实名认证" in edit_row["前置条件"] and "绑定车辆" not in edit_row["前置条件"]
+
+
+def test_dependency_ignores_already_completed_state_verb():
+    body = "前置条件：用户已绑定社会主体；新增、修改须绑定车辆。"
+    rows = special_matrix.dependency_cases(body, [], "M", "M")
+    titles = " | ".join(r["用例标题"] for r in rows)
+    assert "绑定" not in titles, titles
+    assert len(rows) == 2, titles
