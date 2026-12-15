@@ -260,8 +260,7 @@ config/ 与侦察表，不改代码。
 
 想自己复跑：`scripts/ab_gen_upgrade.py`（一组组跑，`--only A_now_stream,D_main_thinking_on,C_big_context,D0_tp_expand`）
 + `scripts/ab2_report.py`（两轮汇总成表）。**评估项目副本必须整目录含 `config/`**（否则补全 0/N），
-且跑前设 `TEST_PLATFORM_PROJECTS_DIR` 指向副本根；实测数据与结论见
-`docs/reviews/gen_upgrade_20261214_AB2_模型链.md`；五阶段收口全表与回滚点见 `docs/reviews/gen_upgrade_20261214_五阶段收口报告.md`。**改完保存即生效，不用重启、不用改代码。**
+且跑前设 `TEST_PLATFORM_PROJECTS_DIR` 指向副本根；实测数据与结论见 `README.md` 本节四开关表（旧 AB2 报告已删除）；五阶段收口全表与回滚点见 `docs/reviews/gen_upgrade_20261214_五阶段收口报告.md`，六步收口见 `docs/reviews/gen_upgrade_20261215_六步收口报告.md`。**改完保存即生效，不用重启、不用改代码。**
 
 ### 用例生成一致性/可追溯六步（2026-12-15 评审裁剪版）
 
@@ -274,7 +273,7 @@ config/ 与侦察表，不改代码。
 | 多对多追溯 | 用例↔测试点↔原子规则，分强/弱/未覆盖/不可页面验证，错挂与弱匹配不计强覆盖 | `core/generator/rule_ledger.py::link_matrix` |
 | JobContext | 显式任务上下文 + 项目级锁（同项目同时只跑一个任务） | `core/agents/case_agent/tools_context.py::JobContext/begin_job/end_job` |
 
-验收归档 `data/eval/gen_upgrade/final2/`；详细口径见 `docs/PROJECT_PROMPT.md`「2026-12-15 六步口径」。
+验收归档 `data/eval/gen_upgrade/final2/`；详细口径见 `docs/PROJECT_PROMPT.md`「2026-12-15 六步口径」，逐项达标情况见 `docs/reviews/gen_upgrade_20261215_六步收口报告.md`。
 
 ## 知识库也按项目分文件（`data/kb/`）
 

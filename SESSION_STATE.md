@@ -8,6 +8,13 @@
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
 > 📦 2026-11-15～12-03 的完结段全文已搬到 `docs/ARCHIVE-SESSION-STATE-20261203.md`（2026-12-03 压平：1048 → 312 行，零删改，只搬）；下面「近期已完结」是一行一条的索引。
 
+**2026-12-15 六步收口（外部架构评审裁剪版）**
+- 提交：`1c894e9`（步1 指纹/漂移+判重）、`7ccc1ba`（步2 权限/角色 V15/V16+执行受阻）、`73ddc87`（步1 维度终检）、`d8b2300`（步3 契约视图）、`f5a8862`（步4 台账多对多）、`a260cf4`（步5 JobContext+项目锁）、`6ccb2ba`（_work 锁句柄修复）、`0ef63f4`（README/PROJECT_PROMPT 六步口径）、本报告提交。
+- 验收归档 `data/eval/gen_upgrade/final2/r1|r2`：各 27 条模块+18/17 CH，空心 0，规则 8/9，审计 19/20，conditional，未覆盖 7/75、6/75，TP 86/25/61、86/24/62，前置补全 27/27，RAG 命中 1 条。
+- 未达标（如实记）：权限用例两轮 0 条（仅 r2 UI-020 标执行受阻）；两轮漂移率 UI 23/27（85.2%）、CH 17/17（100%），且归档 run 未设 `TESTPLATFORM_DRIFT_BASELINE` 页内写「未设基线」；契约视图未接交付稿；归档基线未覆盖 8/75 并非 15+。
+- 报告 `docs/reviews/gen_upgrade_20261215_六步收口报告.md`；旧 `gen_upgrade_20261214_AB2_模型链.md` 已删除。
+- 遗留：`SESSION_STATE.md` 行数超 150 约定待确认压平。
+
 **2026-12-14 生成升级五阶段收口（阶段1 `0e80d25`、阶段2 `336d86f`、阶段3 `a70c3b1`、阶段4 `7040cc9`、阶段5 `31dfda1`）。**
 - 阶段1/2：全局 SSE 流式解除长输出 504；写盘装配 `需求追溯映射` 页 + `rule_ledger` 自动核验；`project_config.project_dir` 统一四处项目根，`ensure_outline` 按批次 scope 并集重算 TP。
 - 阶段3：生成路径强制 KB 召回注入（零命中写明原因）；T-xx 产品答复补用例闭环（CLI/web，默认 dry-run，带 req_id 走漏斗）→ 3 个衔接点闭环。
@@ -51,7 +58,7 @@
 - 修：`write_recover.ensure_outline` 改全章重算（原「最后读到哪章算哪章」→ TP 6/1 漂移），
   单章 scope 回落全章；`tests/test_outline_determinism.py` 三条回归。A/B 四轮 TP 恒 27。
 - 遗留：C 组 TP 仍 27/10 漂（分批子进程各自登记 scope，需按批次合并）；下一轮再说。
-- 报告：`docs/reviews/gen_upgrade_20261214_AB2_模型链.md`；README 模型链四开关通俗段已同步。
+- 模型链四开关通俗段见 README；旧 AB2 报告已删除。
 
 
 
@@ -69,7 +76,7 @@
   生成质量问题，登记下轮。xlsx 10 列无 req_id，抽检为关键词+人工看步骤/预期（如实记）。
 - **附带**：`web/chain_hook.py` 全链路空返回（raw==0）重试一次，撞闸门不重试 +
   `test_chain_hook.py::test_empty_return_retried_once`；C 组 TP 批次合并本轮不做（登记）。
-- pytest 3019 passed / 2 skipped；通用性闸两域通；报告 v3 `docs/reviews/gen_upgrade_20261214_AB2_模型链.md`。
+- pytest 3019 passed / 2 skipped；通用性闸两域通；报告 v3 已删除（结论留在 README 模型链段）。
 
 ## 2026-12-14 AB2 模型链 A/B：报告 v2 更正 + D0 实验（本轮）
 
@@ -87,7 +94,7 @@
 - **CH r2 空**：同配置复跑 raw 28/kept 21 正常 ⇒ 偶发空返回/解析失败；`web/chain_hook.py` 跳过日志
   已带「原文 N 条 / 闸门留下 M 条」。遗留：CH 无重试（下一轮加）。
 - 归档：`data/eval/gen_upgrade/ab2/{r1,r2,rD0_r1,rD0_r2}`；表 `report.md` / `report_D0.md`；
-  报告 `docs/reviews/gen_upgrade_20261214_AB2_模型链.md`（v2）。pytest 3018 passed / 2 skipped。
+  报告 v2 已删除（结论留在 README 模型链段）。pytest 3018 passed / 2 skipped。
 
 ## 2026-12-14 第三轮评审返工（已完成，报告见 docs/reviews/gen_upgrade_20261214_评审返工说明_第三轮.md）
 - 改动：`write_recover.py`（拦批分拣/大纲兜底/自检行生成，从 tools_io、sheets_selfcheck 拆出）；
