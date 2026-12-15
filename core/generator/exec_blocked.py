@@ -104,8 +104,12 @@ def mark(cases: list[dict], project: str = "", requirement: str = "") -> int:
             case["备注"] = (old + "；" + note) if old else note
             changed = True
         exp = str(case.get("预期结果") or "").strip()
-        if exp and not exp.startswith("【执行受阻"):
-            case["预期结果"] = "【执行受阻：缺角色账号，需补账号后执行】" + exp
-            changed = True
+        if exp:
+            import re as _re
+            clean = _re.sub(r"(?:(?:\d+、)?【执行受阻[^】]*】\s*)+", "", exp)
+            want = "【执行受阻：缺角色账号，需补账号后执行】" + clean
+            if want != exp:
+                case["预期结果"] = want
+                changed = True
         n += 1 if changed else 0
     return n

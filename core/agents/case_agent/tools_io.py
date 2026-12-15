@@ -106,7 +106,7 @@ def get_context() -> dict:
     return dict(_ctx_box())
 
 
-_TP_REF = re.compile(r"TP-\d{1,3}")
+_TP_REF = re.compile(r"TP-(?:\d{1,3}|R\d{1,2})")
 
 
 def coverage_missing(cases: list[dict]) -> list[str]:

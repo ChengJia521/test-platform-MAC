@@ -65,3 +65,17 @@ def test_scene_id_stable_across_numbering():
     b = {"用例编号": "UI-9", "用例标题": "新建授权", "测试步骤": "在「车牌号」选择车辆并提交"}
     assert case_dedup.scene_id(a) == case_dedup.scene_id(b)
     assert case_dedup.drift([a], [b])["stable_id_matched"] == 1
+
+
+def test_blocked_prefix_survives_repair_without_duplication():
+    from core.agents.case_agent import repair
+    from core.generator import exec_blocked as eb
+    c = {"用例编号": "UI-001", "用例标题": "【异常】越权新增授权",
+         "前置条件": "1. 账号与角色：使用具备「平台运营」权限的账号登录",
+         "测试步骤": "1、越权点击新增授权", "预期结果": "1、页面弹出新增表单",
+         "优先级": "P0", "备注": ""}
+    req = "| 操作/角色 | 冷链企业用户 | 平台运营人员 |\\n|---|---|---|\\n| 新增授权 | √ | — |\\n"
+    eb.mark([c], "", req)
+    r = repair.repair([c])[0]
+    assert r["预期结果"].count("【执行受阻") == 1
+    assert r["预期结果"].startswith("【执行受阻")

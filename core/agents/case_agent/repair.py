@@ -66,14 +66,22 @@ def renumber(text: str) -> str:
     没有编号的多行也照样补号（R4 之外的兜底）：步骤/预期不带号本身就是 S3
     违规，补号是最小改动。单行加号同样处理——1 步 1 预期也是合法形态。
     """
+    raw = str(text or "").strip()
+    marker = ""
+    mm = re.match(r"^【执行受阻[^】]*】", raw)
+    if mm:
+        marker = mm.group(0)
+        raw = raw[mm.end():].lstrip()
+        if not raw:
+            return marker
     out: list[str] = []
-    for ln in _lines(split_inline(text)):
+    for ln in _lines(split_inline(raw)):
         m = _NUM_ANY.match(ln)
         body = (ln[m.end():] if m else ln).strip()
         if not body:
             continue
         out.append(f"{len(out) + 1}、{body}")
-    return "\n".join(out)
+    return marker + "\n".join(out)
 
 
 # 标题长度上限（规范 ≤40 字）。超了不是内容问题，是排版问题——评审在 xlsx 里
