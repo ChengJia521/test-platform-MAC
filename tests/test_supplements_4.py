@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 
+import openpyxl
 from langgraph.graph import END
 
 from core.agents.case_agent import case_json, graph
-from core.agents.case_agent import sheets_selfcheck, write_meta
-from core.generator import permission_stats, pre_fill, rule_ledger, special_matrix
+from core.agents.case_agent import sheets_selfcheck, spec_io, write_meta
+from core.generator import (chapter_scope, permission_stats, pre_fill, rule_ledger,
+                            special_matrix)
 
 
 def test_pre_fill_reconciles_conflicting_role():
@@ -913,3 +915,89 @@ def test_pending_case_still_not_counted():
                "预期结果": "有权限时新增授权成功。"}
     assert special_matrix.permission_ops([pending]) == {}
     assert special_matrix.scenario_counts([pending])["权限"] == 0
+
+
+def test_scoped_supports_platform_compose_format():
+    chapters = chapter_scope.load_chapters("_eval_gen_upgrade")
+    composed = chapter_scope.compose(["4.2.8"], chapters)
+    scoped = write_meta._scoped(composed, ["4.2.8"])
+    assert scoped.strip(), "真实 compose 格式被 _scoped 裁成空串"
+    assert "4.2.8" in scoped and "权限矩阵" in scoped
+    for fmt in ("【4.2.8 （8）权限矩阵（如涉及）】\n仅管理员可新增授权。\n",
+                "【4.2.8 权限矩阵】\n仅管理员可新增授权。\n",
+                "### 4.2.8 权限矩阵\n仅管理员可新增授权。\n",
+                "4.2.8 权限矩阵\n仅管理员可新增授权。\n",
+                "## 4.2.8 权限矩阵\n仅管理员可新增授权。\n"):
+        text = fmt + "\n【5.1 前置依赖】\n须先绑定车辆。\n"
+        out = write_meta._scoped(text, ["4.2.8"])
+        assert "仅管理员可新增授权" in out and "须先绑定车辆" not in out, (fmt, out)
+
+
+def _real_compose_cases():
+    chapters = chapter_scope.load_chapters("_eval_gen_upgrade")
+    composed = chapter_scope.compose(["4.2.2", "4.2.8"], chapters)
+    cases = [{"模块": "运踪授权", "页面菜单": "运踪授权",
+              "用例标题": "【正向】查询授权列表", "前置条件": "1. 已登录。",
+              "测试步骤": "1、点击【查询】。", "预期结果": "1、展示授权列表。"}]
+    return composed, cases
+
+
+def test_real_composed_requirement_adds_permission_and_dependency_cases():
+    composed, cases = _real_compose_cases()
+    write_meta.prepare(cases, {"project": "", "requirement": composed,
+                               "scope_keys": ["4.2.2", "4.2.8"]})
+    titles = [str(c.get("用例标题") or "") for c in cases]
+    perm = [t for t in titles if "权限-" in t]
+    deps = [t for t in titles if "依赖-" in t]
+    for op in ("新增授权", "修改授权", "重新授权", "解除授权", "授权导入"):
+        assert any(op in t for t in perm), f"缺权限场景 {op}: {perm}"
+    for op in ("新增", "导入", "修改", "重新授权"):
+        assert any(op in t for t in deps), f"缺依赖场景 {op}: {deps}"
+    assert not any("授权列表" in t or "页签数量" in t or "查询" in t for t in perm), perm
+    body = "\n".join(json.dumps(c, ensure_ascii=False) for c in cases)
+    assert "点击【运踪授权】" not in body
+
+
+def _wb_titles(path):
+    wb = openpyxl.load_workbook(path)
+    out = []
+    for ws in wb.worksheets:
+        headers = [str(c.value or "") for c in ws[1]]
+        if "用例标题" not in headers:
+            continue
+        idx = headers.index("用例标题") + 1
+        for r in range(2, ws.max_row + 1):
+            val = ws.cell(r, idx).value
+            if val:
+                out.append(str(val))
+    return out
+
+
+def test_final_workbook_contains_real_permission_cases(tmp_path):
+    composed, cases = _real_compose_cases()
+    path = str(tmp_path / "real-composed.xlsx")
+    spec_io.write_workbook(cases, path, "ui", meta={
+        "project": "", "requirement": composed,
+        "scope_keys": ["4.2.2", "4.2.8"]})
+    titles = _wb_titles(path)
+    perm = [t for t in titles if "权限-" in t]
+    for op in ("新增授权", "修改授权", "重新授权", "解除授权", "授权导入"):
+        assert any(op in t for t in perm), f"最终工作簿缺权限场景 {op}: {perm}"
+    for op in ("新增", "导入", "修改", "重新授权"):
+        assert any("依赖-" in t and op in t for t in titles), f"最终工作簿缺依赖场景 {op}: {titles}"
+
+
+def test_prepare_records_supplement_exception(monkeypatch, caplog):
+    import logging
+
+    from core.generator import special_matrix as _sm
+
+    def boom(*_a, **_kw):
+        raise RuntimeError("supplement exploded")
+
+    monkeypatch.setattr(_sm, "supplement", boom)
+    caplog.set_level(logging.WARNING, logger="case_agent_tools")
+    meta = write_meta.prepare([], {"project": "", "requirement": "## 4.2.8 权限矩阵",
+                                    "scope_keys": ["4.2.8"]})
+    assert any("supplement" in x or "special_matrix" in x for x in meta.get("prepare_errors", []))
+    assert any("supplement exploded" in r.getMessage() for r in caplog.records)

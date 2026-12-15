@@ -9,12 +9,15 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 
 from core.agents.case_agent.tools_context import ctx_box
 
 __all__ = ["assemble", "prepare", "context_meta", "save_delivery"]
+
+log = logging.getLogger("case_agent_tools")
 
 # 同一进程里同 (项目, 需求前缀) 只检索一次：5 个写盘点各查一遍会把检索开销翻 5 倍。
 _RAG_CACHE: dict[tuple[str, str], str] = {}
@@ -61,6 +64,7 @@ def assemble(meta: dict | None) -> dict:
 
 # 章节标题前缀里的章节号（「4.2.8 （8）权限矩阵」→ 4.2.8）。
 _CHAPTER = re.compile(r"^\s*(?:【\s*)?(\d+(?:\.\d+)+)")
+_HEAD_NUM = re.compile(r"(?<![\d.])(\d+(?:\.\d+)+)(?![\d.])")
 
 
 def _scoped(requirement: str, keys: list[str]) -> str:
@@ -72,12 +76,22 @@ def _scoped(requirement: str, keys: list[str]) -> str:
     """
     from core.generator import sections as _sec
 
+    raw = str(requirement or "")
+    found = _sec.marks(raw)
+    if not found:
+        return ""
+    deepest = max(d for _p, d, _t, _e in found)
+    cut = [m for m in found if m[1] == deepest]
+    if len(cut) < 2:
+        cut = found
     out: list[str] = []
-    for title, body in _sec.split(requirement):
-        m = _CHAPTER.match(title)
-        num = m.group(1) if m else next((k for k in keys if k in title), "")
-        if num and any(num == k or num.startswith(str(k) + ".") for k in keys):
-            out.append(f"{title}\n{body}")
+    for mark, (title, body) in zip(cut, _sec.split(raw)):
+        # 平台 compose / 编号标题的标题文本不含章节号，必须从原始标题行取。
+        header = raw[mark[0]:mark[3]].strip()
+        m = _HEAD_NUM.search(header) or _CHAPTER.match(title)
+        num = m.group(1) if m else ""
+        if num and any(num == str(k) or num.startswith(str(k) + ".") for k in keys):
+            out.append(f"{header}\n{body}")
     return "\n\n".join(out)
 
 
@@ -107,8 +121,10 @@ def prepare(cases: list[dict], meta: dict | None) -> dict:
             _extra, _ = _sm.supplement(_scoped(_req, _keys), cases)
             if _extra:
                 cases.extend(_extra)
-    except Exception:  # noqa: BLE001  专项补全是增强，失败不该挡写盘
-        pass
+    except Exception as e:  # noqa: BLE001  专项补全是增强，失败不该挡写盘
+        out.setdefault("prepare_errors", []).append(
+            f"special_matrix.supplement: {type(e).__name__}: {e}")
+        log.warning("专项补全失败：%s: %s", type(e).__name__, e)
     try:
         from core.generator.pre_fill import fill_for_meta
         fill_for_meta(cases, out)
