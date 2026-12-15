@@ -5,6 +5,11 @@
 >
 > 📎 **配套文档**（需要更完整上下文时再读）：`docs/PROJECT_PROMPT.md`（架构/铁律/目录）、`docs/HANDOFF_20261018.md`（上上轮决策与踩坑复盘）、`docs/collab/HANDOFF-20261117-PIPELINE.md`（2026-11-17 六条问题清单）。
 >
+**2026-12-16 确定性场景枚举 + 测试点人工评审门（提交 `4090f4c`、`d6cf2a5`、`ca9a41d`）**
+- 场景枚举 `core/generator/scenario_enum.py`+`scenario_parse.py`；评审门 `review_gate.py`+`review_build.py`+`review_trace.py`；模型逐点渲染 `review_render.py`；防回声 `rule_ledger.observable_expected`；CLI/页面 `/cases/review`、自检页追溯行。
+- 4.2 验收归档 `data/eval/gen_upgrade/enum_ab/`：133 场景（权限正 8/负 10、多选 3、永久 7、状态合法 5/非法 8、旅程 11 步+分支 13）、25 测试点（评审改 1 增 1）、两轮真实模型渲染 120/119 条、防回声强覆盖 30/31 /36、场景漂移 0%、未用元素 36/107 在页。
+- 门禁：全量 pytest 3179 passed / 2 skipped / 0 failed；gold_regression 未退化；verify_generality 双域通过。报告 `docs/reviews/enum_review_gate_report_20261216.md`。
+
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
 > 📦 2026-11-15～12-03 的完结段全文已搬到 `docs/ARCHIVE-SESSION-STATE-20261203.md`（2026-12-03 压平：1048 → 312 行，零删改，只搬）；下面「近期已完结」是一行一条的索引。
 
