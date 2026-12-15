@@ -116,7 +116,6 @@ def _points(cases: list[dict], requirement: str, project: str, t: dict,
                               for p in (res.get("no_page_points") or [])[:5]],
             "scoped": bool(scoped)}
 
-
 def _branch_key(branch: str) -> str:
     """分支的关键词：冒号前的标签（「个人车主：提示…」→ 个人车主）。"""
     text = str(branch or "").strip()
@@ -212,13 +211,14 @@ def _is_pending(c):
 def _blob(c):
     return " ".join(str(c.get(k) or "") for k in "用例标题 测试步骤 预期结果 备注 前置条件".split())
 def _table_ops(req):
-    out, head = [], False
+    out, head, perm = [], False, False
     for raw in req.splitlines():
         s = raw.strip()
         if not s.startswith("|"):
+            if s.startswith("#"): perm = bool(re.search(r"权限|矩阵", s))
             head = False; continue
         cs = [x.strip() for x in s.strip("|").split("|")]
-        if len(cs) > 1 and "操作" in cs[0] and re.search(r"角色|权限|人员|用户|主体", s):
+        if len(cs) > 1 and "操作" in cs[0] and (perm or re.search(r"角色|权限|人员|用户|主体", s)):
             head = True; continue
         if head and len(cs) > 1 and not re.fullmatch(r"[-: ]+", cs[0]) and any(
                 re.fullmatch(r"[—\-–×xX无]+", v.replace(" ", "")) for v in cs[1:]):
@@ -262,7 +262,7 @@ def _acc_extract(requirement):
             if "required" in cats: add("field", f"字段「{name}」必填", f.get("source", ""))
             if f.get("enum"): add("field", f"字段「{name}」仅允许枚举：{'/'.join(f['enum'])}", f.get("source", ""))
             if f.get("max_len") or f.get("min_len") or f.get("span"): add("field", f"字段「{name}」长度/范围规则", f.get("source", ""))
-    except Exception: pass
+    except Exception: pass  # noqa: BLE001 字段规格解析失败
     try:
         from core.generator import special_matrix as _sm
         ops = set(_table_ops(requirement))
@@ -270,7 +270,7 @@ def _acc_extract(requirement):
         for op in sorted(ops):
             src = next((ln.strip() for ln in requirement.splitlines() if op in ln), op)
             add("permission_matrix", f"权限矩阵受限操作「{op}」需正向与反向覆盖", src, op=op)
-    except Exception: pass
+    except Exception: pass  # noqa: BLE001 矩阵解析失败
     for i, x in enumerate(out, 1): x["id"] = "ACC-%02d" % i
     return out
 def _acc_gap(cases, requirement):
@@ -289,7 +289,7 @@ def _acc_gap(cases, requirement):
             try:
                 from core.generator import permission_stats as _ps
                 sides |= set((_ps.permission_ops(real, [op]) or {}).get(op) or set())
-            except Exception: pass
+            except Exception: pass  # noqa: BLE001 权限证据抽取失败
             x["required_sides"], x["covered_sides"] = ["正", "反"], [s for s in ("正", "反") if s in sides]
             x["missing_sides"] = [s for s in ("正", "反") if s not in sides]
             x["status"] = "missing" if x["missing_sides"] else "covered"

@@ -16,6 +16,7 @@ import web.formparse as formparse  # noqa: E402
 import web.case_env_views as case_env_views, web.forensics_views as forensics_views  # noqa: E402
 import web.recon_views as recon_views  # noqa: E402
 import web.align_views as align_views  # noqa: E402
+import web.review_views as review_views  # noqa: E402
 import web.txx_views as txx_views  # noqa: E402
 import web.runs_views as runs_views  # noqa: E402
 import core.store as store  # noqa: E402
@@ -200,6 +201,7 @@ class Handler(BaseHTTPRequestHandler):
             "/cases/questions/import": app.view_questions_import,  # 答复导入表单
             "/cases/txx": txx_views.view_txx_close,  # T-xx 答复文本补用例
             "/cases/align": align_views.view_align,  # 需求对齐（生成前确认）
+            "/cases/review": review_views.view_review,  # 测试点人工评审+追溯自检
             "/cases/bugs": app.bug_views.view_bugs,  # 缺陷转回归
             "/ui": app.view_ui,
             "/ui/exec": app.view_ui_exec,
@@ -276,6 +278,7 @@ class Handler(BaseHTTPRequestHandler):
             "/cases/questions/import": app.view_questions_import_save,
             "/cases/txx": txx_views.view_txx_close_save,
             "/cases/align": align_views.view_align_post,
+            "/cases/review": review_views.view_review_post,
             "/cases/bugs/merge": app.bug_views.view_bugs_merge,
             # 用例生成页的环境快照（可选增强）：与 /ui/recon 同一套底层，
             # 同步跑、失败立刻给原因——平台必须能在网页上自给自足，不靠外部代跑。
@@ -311,7 +314,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(result, "application/json; charset=utf-8")
             else:
                 self._send(result)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 评审页渲染失败回退错误页
             import traceback
             traceback.print_exc()
             self._send(f"<pre>error: {e}</pre>")

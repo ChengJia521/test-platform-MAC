@@ -1,11 +1,4 @@
-"""「说明与覆盖自检」sheet 的逐行内容（从 sheets.py 拆出，逻辑基本原样）。
-
-为什么单独成文件：sheets.py 已顶到 300 行约定线，而这一块只依赖 `cases + meta`、
-纯计算不碰 openpyxl，跟「待澄清清单」的编号回写没有耦合。拆开后加新条目
-（设计方法覆盖、环境核对…）不再挤占 sheets.py 的预算。
-
-对外的名字仍从 sheets 取（`sheets.selfcheck_rows` 有测试与调用方直接用）。
-"""
+"""「说明与覆盖自检」sheet 的逐行内容（从 sheets.py 拆出；只依赖 cases + meta）。"""
 
 from __future__ import annotations
 
@@ -162,6 +155,12 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
             rows.extend(_cg2.detail_lines(gap))
         except Exception as e:  # noqa: BLE001  缺口统计失败不该让自检页写不出来
             rows.append(("覆盖缺口", f"未统计（{type(e).__name__}: {e}）"))
+    # 物尽其用追溯：PRD 元素 ↔ 测试点 ↔ 用例，未用元素清单直接进自检页。
+    try:
+        from core.generator.review_trace import selfcheck_rows as _sc_rows
+        rows.extend(_sc_rows(str(meta.get("project") or ""), cases, meta.get("scope_keys")))
+    except Exception as e:  # noqa: BLE001  追溯失败不挡自检页
+        rows.append(("未用 PRD 元素", f"未统计（{type(e).__name__}: {e}）"))
     # 编号是模块内连号，F 维按 (模块, 编号) 判重；还原的用例要回填模块字段。
     for _name, _g in (groups or {}).items():
         for _c in _g or []:

@@ -58,7 +58,7 @@ NAV = [
     ("/library", "用例库", "▤"), ("/ui", "UI自动化", "◎"),
     ("/api", "接口测试", "◇"), ("/perf", "性能测试", "◈"),
     ("/runs", "历史运行", "◷"), ("/report", "测试报告", "▣"),
-    ("/forensics", "待澄清取证", "?"),
+    ("/cases/review", "测试点评审", "✓"), ("/forensics", "待澄清取证", "?"),
 ]
 
 NAV_ICONS = {href: icon for href, _, icon in NAV}

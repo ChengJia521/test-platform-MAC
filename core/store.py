@@ -178,7 +178,7 @@ def load_runs(project: str, kind: str) -> list[dict]:
         if fn.endswith(".json"):
             try:
                 r = json.load(open(os.path.join(d, fn), encoding="utf-8"))
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001 坏记录跳过继续扫描
                 continue
             r.setdefault("run_id", fn[:-5])   # 旧记录内容里没有，从文件名补
             out.append(r)

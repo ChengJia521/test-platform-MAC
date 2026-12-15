@@ -207,3 +207,14 @@ def test_history_tracking_scope_is_required():
     item = next(x for x in items if "历史追踪" in x["text"])
     assert "来源绑定失效后" in item["source"]
     assert g["acceptance"]["summary"]["missing"] >= 1
+
+
+def test_acceptance_extract_tolerates_helper_failure(monkeypatch):
+    from core.generator import field_spec, permission_stats
+    monkeypatch.setattr(field_spec, "extract", lambda _r: (_ for _ in ()).throw(RuntimeError("x")))
+    monkeypatch.setattr(permission_stats, "permission_ops", lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("y")))
+    req = ("## 验收标准\n1. 解除授权成功\n## 权限矩阵\n| 操作 | A | B |\n|---|---|---|\n"
+           "| 新增授权 | √ | — |")
+    cases = [_c("授权管理", "【正向】解除授权成功", "1、点击解除授权")]
+    g = cg.report(cases, req, "demo")
+    assert g["acceptance"]["summary"]["total"] >= 2
