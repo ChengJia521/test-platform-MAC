@@ -80,9 +80,10 @@ def _groups(cfg: dict) -> dict:
     cn["_env"] = {"TESTPLATFORM_CONTRACT_AB": "1"}
     g["B_contract_on"] = cn
     # B_full：只把契约切成强契约（整功能单元 + 逐规则断言 + 正反例）
-    bf = json.loads(json.dumps(a, ensure_ascii=False))
-    bf["unit_char_limit"] = 40000
-    bf["max_tokens"] = 32000
+    # 契约 A/B 必须单变量：B_full 相对 A_contract_off 只许差契约模式，
+    # 单元上限、max_tokens、模型与采样参数全部沿用 A（2026-12-15 修正：
+    # 原先同时改 unit_char_limit=40000/max_tokens=32000，结论无法归因到契约）。
+    bf = json.loads(json.dumps(co, ensure_ascii=False))
     bf["_env"] = {"TESTPLATFORM_CONTRACT_AB": "full"}
     g["B_full"] = bf
     return g
@@ -196,6 +197,13 @@ def _measure(xlsx: str, project: str, rule_chapter: str = "",
             a8 = audit8.audit(mod, req, project)
             out["audit8_score"] = a8.get("score")
             out["audit8_verdict"] = a8.get("verdict")
+            # 审计评分通过 ≠ 交付通过：A/D/I 等维为 0 时 audit8 仍可能 pass，
+            # 而交付判定会降为 conditional（final5/r1/B_full.json 实证）。
+            # 两个口径一起报，避免只看 audit8_verdict 就当成可交付。
+            from core.generator import delivery_verdict
+            dv = delivery_verdict.verdict(mod, req, project, scope_keys=keys)
+            out["delivery_verdict"] = dv.get("level")
+            out["delivery_reasons"] = (dv.get("reasons") or [])[:5]
     except Exception as e:  # noqa: BLE001  对比指标失败不挡批次归档
         out["metrics_error"] = f"{type(e).__name__}: {e}"
     return out
@@ -268,6 +276,29 @@ def _chapter_text(project: str, chapter: str) -> str:
     return str(node.get("text") or "")
 
 
+def _report(rows: list[dict]) -> str:
+    """渲染对比报告：审计评分与交付判定并列，避免只看到 pass 就当成可交付。"""
+    lines = ["| 组 | 墙钟(s) | 调用数 | 输出token | 用例 | 空心句 | 规则命中 | 强覆盖 | 重复 | 维度缺口 | 审计评分 | 交付判定 |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for r in rows:
+        lines.append(f"| {r['group']} | {r['wall_seconds']} | {r['calls']} | "
+                     f"{r['completion_tokens']} | {r['cases']} | "
+                     f"{r['empty_expect_sentences']} | {r['hit']}/{r['rules']} | "
+                     f"{r.get('atomic_strong', '-')}/{r.get('atomic_total', '-')} | "
+                     f"{r.get('duplicate_pairs', '-')} | "
+                     f"{','.join(r.get('dims_missing') or []) or '无'} | "
+                     f"{r.get('audit8_score', '-')} | "
+                     f"{r.get('delivery_verdict', '-')} |")
+    # 口径说明：审计评分通过（audit8_verdict=pass）不等于交付判定通过，
+    # 后者还看覆盖缺口、空步骤/空预期、维度 0 分等，两列必须一起读。
+    lines.append("")
+    for r in rows:
+        a8v, dv = r.get("audit8_verdict", "-"), r.get("delivery_verdict", "-")
+        mark = "（两口径不一致，以交付判定为准）" if a8v == "pass" and dv != "ready" else ""
+        lines.append(f"- {r['group']}：审计评分 {a8v} / 交付判定 {dv}{mark}")
+    return "\n".join(lines) + "\n"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="同章节三组模型 A/B")
     ap.add_argument("--project", required=True)
@@ -296,17 +327,7 @@ def main() -> int:
         rows.append(_run(name, gcfg, out, args))
         print(f"[ab] {name} -> {rows[-1]['wall_seconds']}s "
               f"{rows[-1]['cases']} 条 空心{rows[-1]['empty_expect_sentences']}", flush=True)
-    lines = ["| 组 | 墙钟(s) | 调用数 | 输出token | 用例 | 空心句 | 规则命中 | 强覆盖 | 重复 | 维度缺口 | 审计 |",
-             "|---|---|---|---|---|---|---|---|---|---|---|"]
-    for r in rows:
-        lines.append(f"| {r['group']} | {r['wall_seconds']} | {r['calls']} | "
-                     f"{r['completion_tokens']} | {r['cases']} | "
-                     f"{r['empty_expect_sentences']} | {r['hit']}/{r['rules']} | "
-                     f"{r.get('atomic_strong', '-')}/{r.get('atomic_total', '-')} | "
-                     f"{r.get('duplicate_pairs', '-')} | "
-                     f"{','.join(r.get('dims_missing') or []) or '无'} | "
-                     f"{r.get('audit8_score', '-')} |")
-    text = "\n".join(lines) + "\n"
+    text = _report(rows)
     with open(os.path.join(out, "report.md"), "w", encoding="utf-8") as f:
         f.write(text)
     print(text)

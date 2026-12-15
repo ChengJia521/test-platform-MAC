@@ -186,6 +186,36 @@ def test_write_meta_prepare_adds_scenarios_only_with_scope():
     assert not any("权限-" in c["用例标题"] for c in full)
 
 
+def test_b_full_differs_only_contract_mode():
+    import sys as _sys
+    from pathlib import Path as _P
+    _sys.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
+    import ab_gen_upgrade
+
+    groups = ab_gen_upgrade._groups(
+        {"chain": ["deepseek:deepseek-chat"], "providers": {"deepseek": {}}})
+    a = json.loads(json.dumps(groups["A_contract_off"]))
+    b = json.loads(json.dumps(groups["B_full"]))
+    assert a.pop("_env") == {"TESTPLATFORM_CONTRACT_AB": "0"}
+    assert b.pop("_env") == {"TESTPLATFORM_CONTRACT_AB": "full"}
+    assert a == b
+
+
+def test_ab_report_shows_both_verdicts(tmp_path):
+    import sys as _sys
+    from pathlib import Path as _P
+    _sys.path.insert(0, str(_P(__file__).resolve().parents[1] / "scripts"))
+    import ab_gen_upgrade
+
+    row = {"group": "B_full", "wall_seconds": 1.0, "calls": 1,
+           "completion_tokens": 1, "cases": 1, "empty_expect_sentences": 0,
+           "hit": 0, "rules": 0, "audit8_verdict": "pass",
+           "delivery_verdict": "conditional"}
+    text = ab_gen_upgrade._report([row])
+    assert "| 审计评分 | 交付判定 |" in text
+    assert "审计评分 pass / 交付判定 conditional（两口径不一致，以交付判定为准）" in text
+
+
 def test_case_json_recovers_fence_and_trailing_comma():
     text = "说明如下\n```json\n[{\"用例标题\": \"甲\",},]\n```\n完"
     obj, err = case_json.load_cases(text)
