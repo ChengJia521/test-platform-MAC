@@ -95,6 +95,37 @@ def test_supplement_uses_section_title_signals():
     assert any("依赖-" in t for t in titles)
 
 
+def test_permission_case_uses_prd_action():
+    req = "## 4.2.8 （8）权限矩阵\n仅管理员可新增授权。\n"
+    cases = [{"模块": "运踪授权", "页面菜单": "运踪授权",
+              "用例标题": "【正向】新增授权"}]
+    rows, _ = special_matrix.supplement(req, cases)
+    perm = [r for r in rows if "权限-" in r["用例标题"]]
+    assert perm, "权限场景没补出来"
+    assert "点击【新增】" in perm[0]["测试步骤"]
+    assert "【查询】" not in perm[0]["测试步骤"]
+
+
+def test_dependency_case_uses_prd_action():
+    req = "## 4.2.2 （2）前置条件与触发方式\n依赖前置流程完成后方可提交。\n"
+    cases = [{"模块": "运踪授权", "页面菜单": "运踪授权",
+              "用例标题": "【正向】提交授权"}]
+    rows, _ = special_matrix.supplement(req, cases)
+    dep = [r for r in rows if "依赖-" in r["用例标题"]]
+    assert dep, "依赖场景没补出来"
+    assert "点击【提交】" in dep[0]["测试步骤"]
+    assert "【查询】" not in dep[0]["测试步骤"]
+
+
+def test_permission_cases_cover_each_restricted_operation():
+    body = "权限要求：仅管理员可操作。受限操作：【新增】【修改】【解除授权】。"
+    rows = special_matrix.permission_cases(body, [], "M", "M", {"action": "新增"})
+    titles = " | ".join(r["用例标题"] for r in rows)
+    assert len(rows) == 3, titles
+    for op in ("新增", "修改", "解除授权"):
+        assert op in titles, titles
+
+
 def test_scenario_counts_recognizes_restricted_account():
     case = {"用例标题": "【正向】被授权Tab仅展示有效数据且操作列受限",
             "前置条件": "账号与角色：需无「解除授权/批量解除」权限的受限账号登录"}

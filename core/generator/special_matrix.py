@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 
 from core.generator.act_kind import accepted, is_write
+from core.generator.action_plan import action_plan, buttons
 
 # 写操作信号：出现这些动作词才认为这段 PRD 有「落库」路径。
 _WRITE_MARKS = ("保存", "提交", "新增", "添加", "编辑", "修改", "录入", "导入",
@@ -200,6 +201,17 @@ def perf_cases(text: str, specs: list[dict], module: str,
 
 
 # ---------------------------------------------------------------- 权限/依赖
+# 这些按钮不是「受限操作项」：点它们不产生业务数据，列进权限矩阵只会多出噪声。
+_NON_OP_BUTTONS = ("查询", "搜索", "重置", "返回", "取消", "关闭", "刷新",
+                   "导出", "下载", "导出数据")
+
+
+def _restricted_ops(body: str, act: str) -> list[str]:
+    """本段列出的受限操作项（去重保序）；正文没列按钮时退回本段主操作。"""
+    ops = [b for b in buttons(body) if b not in _NON_OP_BUTTONS]
+    return list(dict.fromkeys(ops)) or [act]
+
+
 def permission_cases(text: str, specs: list[dict], module: str,
                      menu: str, plan: dict | None = None) -> list[dict]:
     """PRD 明确写权限/角色要求 → 补无权限、越权被拒场景一条。"""
@@ -207,13 +219,16 @@ def permission_cases(text: str, specs: list[dict], module: str,
     if not any(s in body for s in _PERM_HINT):
         return []
     plan = plan or {}
-    act = str(plan.get("action") or "查询")
-    return [_case("【异常】权限-无操作权限时禁止执行", module, menu,
-                  ["使用无该操作权限的账号登录系统。", f"点击【{act}】。"],
-                  ["系统拒绝该操作并提示无权限（具体文案以实测为准）。",
+    act = str(plan.get("action") or action_plan(body).get("action") or "")
+    if not act:
+        return []
+    return [_case(f"【异常】权限-无「{op}」权限时禁止执行", module, menu,
+                  ["使用无该操作权限的账号登录系统。", f"点击【{op}】。"],
+                  [f"「{op}」被拒绝并提示无权限（具体文案以实测为准）。",
                    "本次操作未产生任何数据变更。"],
                   "P1", note="权限矩阵以 PRD 为准；受限角色与提示文案以实测为准",
-                  pre="1. 已登录并进入对应功能页。\n2. 已准备无该操作权限的账号。")]
+                  pre="1. 已登录并进入对应功能页。\n2. 已准备无该操作权限的账号。")
+            for op in _restricted_ops(body, act)]
 
 
 def dependency_cases(text: str, specs: list[dict], module: str,
@@ -223,7 +238,9 @@ def dependency_cases(text: str, specs: list[dict], module: str,
     if not any(s in body for s in _DEP_HINT):
         return []
     plan = plan or {}
-    act = str(plan.get("action") or "查询")
+    act = str(plan.get("action") or action_plan(body).get("action") or "")
+    if not act:
+        return []
     return [_case("【异常】依赖-前置条件未满足时不可执行", module, menu,
                   ["在依赖的前置数据或前序流程尚未完成时进入功能页。",
                    f"点击【{act}】。"],
@@ -294,6 +311,9 @@ def supplement(requirement: str, cases: list[dict],
     added: list[dict] = []
     hits = {"sections": 0, "added": 0}
     for title, body in _fm._scope_sections(requirement):
+        # 动作从本段原文推导后传下去：补出来的权限/依赖/幂等用例必须点这一
+        # 段真正存在的按钮，不能默认【查询】（2026-11-03 真机评估同类问题）。
+        plan = action_plan(f"{title}\n{body}")
         if strict_modules:
             # 标题必须逐字含已有模块名：_match_module 在单模块项目会直接短路
             # （任何标题都算命中），全文版靠它就会给无关章节凭空补用例。
@@ -315,7 +335,7 @@ def supplement(requirement: str, cases: list[dict],
         seen = {str(s.get("name") or "") for s in specs}
         specs += [s for s in _fields_from_cases(cases, module)
                   if str(s.get("name") or "") not in seen]
-        rows = build(f"{title}\n{body}", specs, module, menu)
+        rows = build(f"{title}\n{body}", specs, module, menu, plan)
         if rows:
             hits["sections"] += 1
         for c in rows:
