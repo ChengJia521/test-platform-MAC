@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from langgraph.graph import END
 
 from core.agents.case_agent import case_json, graph
@@ -175,6 +177,19 @@ def test_case_json_recovers_fence_and_trailing_comma():
     assert err is None and obj == [{"用例标题": "甲"}]
     obj2, err2 = case_json.load_cases("[{\"用例标题\": \"甲\"")
     assert obj2 is None and err2 is not None
+
+
+def test_write_cases_structured_failure_is_recognizable():
+    """参数类失败也走统一前缀 + 结构化错误体，上层不用解析正文就能识别。"""
+    from core.agents.case_agent import tools_io
+
+    out = tools_io.write_cases.func(
+        json.dumps([{"用例标题": "【正向】甲"}], ensure_ascii=False), mode="bogus")
+    assert out.startswith("[write_cases 失败]")
+    body = json.loads(out.split("] ", 1)[1])
+    assert body["ok"] is False and "mode" in body["error"]
+    bad = tools_io.write_cases.func("不是 JSON")
+    assert bad.startswith("[write_cases 失败]")
 
 
 def test_graph_stops_after_write_json_failures():

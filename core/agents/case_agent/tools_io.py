@@ -169,6 +169,17 @@ def _dump(obj) -> str:
     return json.dumps(obj, ensure_ascii=False)
 
 
+# 写盘失败的统一返回形态：固定前缀 + 结构化错误体。
+# 前缀让上层（graph 的失败计数）不必解析 JSON 就能识别；结构化体让模型拿到
+# 可返修的 error 原文。以前只有非法 JSON 带前缀，mode/kind 这类参数错误返回
+# 裸 {"ok": false}，计数识别不到，失败会一直空转到递归上限。
+_WRITE_FAIL = "[write_cases 失败]"
+
+
+def _fail(msg: str, **extra) -> str:
+    return f"{_WRITE_FAIL} " + _dump({"ok": False, "error": msg, **extra})
+
+
 def _short(text, limit: int = _SNIPPET) -> str:
     flat = re.sub(r"\s+", " ", str(text)).strip()
     return flat if len(flat) <= limit else flat[:limit] + "…"
@@ -192,21 +203,20 @@ def write_cases(cases_json: str, mode: str = "generate", target_run_id: str = ""
     try:
         cases, jerr = _case_json.load_cases(cases_json)
         if jerr is not None:
-            return (f"[write_cases 失败] cases_json 不是合法 JSON：{jerr}。"
-                    f"请重发纯 JSON 数组（不要围栏/额外说明）；已有草稿可用 mode=update 分批提交。")
+            return _fail(f"cases_json 不是合法 JSON：{jerr}。"
+                         f"请重发纯 JSON 数组（不要围栏/额外说明）；"
+                         f"已有草稿可用 mode=update 分批提交。")
         if isinstance(cases, dict):
             cases = [cases]
         if not cases or not all(isinstance(c, dict) for c in cases):
-            return _dump({"ok": False, "error": "cases_json 必须是非空的 JSON 对象数组"})
+            return _fail("cases_json 必须是非空的 JSON 对象数组")
         if mode not in ("generate", "update"):
-            return _dump({"ok": False,
-                          "error": f"mode 只支持 generate/update，收到 {mode!r}"})
+            return _fail(f"mode 只支持 generate/update，收到 {mode!r}")
         # kind 先按上下文兜底再校验：调用方（如降级链）显式传空串表示「沿用本次
         # 生成类型」，先校验会把这种合法调用判成非法。
         kind = kind or _ctx_box().get("kind") or "ui"
         if kind not in store.CASE_KINDS:
-            return _dump({"ok": False,
-                          "error": f"kind 只支持 {sorted(store.CASE_KINDS)}，收到 {kind!r}"})
+            return _fail(f"kind 只支持 {sorted(store.CASE_KINDS)}，收到 {kind!r}")
 
         if mode == "update":
             merged = {str(c.get("用例标题", "")): c for c in current_cases()}
@@ -281,7 +291,7 @@ def write_cases(cases_json: str, mode: str = "generate", target_run_id: str = ""
         res["自查"] = _quick_check(cases, kind)
         return _dump(res)
     except Exception as e:  # noqa: BLE001
-        return f"[write_cases 失败] {type(e).__name__}: {e}"
+        return _fail(f"{type(e).__name__}: {e}")
 
 
 def _quick_check(cases: list[dict], kind: str) -> dict:
