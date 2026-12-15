@@ -46,7 +46,7 @@ EXTRA_SHEETS = ("待澄清清单", "说明与覆盖自检", "结构映射",
                 "文档信息", "知识库检索摘要",
                 # 全链路用例是独立交付物（CH- 编号、独立闸门），独立 sheet 呈现，
                 # 不当成模块主用例参与统计/审计（否则 F 报「标题无类型前缀」）。
-                "全链路用例",
+                "全链路用例", "执行就绪",
                 # 用例号↔PRD 需求点（REQ-x）映射（2026-12-14 阶段1）：10 列格式不动，
                 # 台账/规则真覆盖核验按本页自动 join，不再靠标题关键词猜。
                 "需求追溯映射")
@@ -342,6 +342,17 @@ def write_extra_sheets(wb, groups: dict[str, list[dict]], cases: list[dict],
         if rid:
             rmap.append((str(c.get("用例编号") or c.get("用例标题") or ""),
                          rid, str(req_points.get(rid) or "")))
+    ready = (meta or {}).get("readiness") or []
+    if ready:
+        ws0 = wb.create_sheet("执行就绪")
+        cols0 = "用例编号 执行就绪 原因 缺失角色".split()
+        for i, v in enumerate(cols0, 1):
+            ws0.cell(1, i, v)
+        for r, item in enumerate(ready, 2):
+            for i, v in enumerate((item.get("用例编号"), item.get("执行就绪"),
+                                   item.get("原因"), item.get("缺失角色")), 1):
+                ws0.cell(r, i, v)
+        _style(ws0, cols0)
     if rmap:
         ws = wb.create_sheet(EXTRA_SHEETS[-1])
         ws.cell(1, 1, "用例编号")

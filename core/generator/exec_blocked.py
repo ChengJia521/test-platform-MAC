@@ -1,12 +1,9 @@
 # -*- coding: utf-8 -*-
-"""权限类用例没有可用账号时，标「执行受阻」并让出 P0（2026-12-14）。
+"""执行就绪标注（可选，独立于生成质量）。
 
-现状问题：生成链会把「用无权限账号登录后看不到导出按钮」这类用例直接标 P0 交出去，
-但项目 `config/env_profile.json` 里根本没登记账号——执行人当天发现跑不了，P0 就变成
-一条待澄清。优先级是给人排期的，跑不了的用例不该占最高的那一档。
-
-判据只用通用语言标记（无权限/越权/未授权/无该模块），不认任何业务词；有没有账号
-看项目配置，不看代码里写死的名字。
+账号是否齐备是执行环境问题，不是用例生成质量问题：不得改写用例前置/预期/优先级，
+也不得被 verdict/audit8/rule_ledger 消费。`readiness()` 产出独立「执行就绪」表给
+自动化执行层；`mark()` 仅为兼容旧调用，返回受阻条数且不改用例。
 """
 
 from __future__ import annotations
@@ -87,37 +84,59 @@ def _missing_roles(case: dict, project: str, requirement: str,
     return [r for r in list(found) + list(extracted) if not _has(r)]
 
 
-def mark(cases: list[dict], project: str = "", requirement: str = "") -> int:
-    """就地把跑不了的用例标执行受阻并降出 P0，返回改了几条。"""
-    if not cases:
-        return 0
+def readiness(cases: list[dict], project: str = "", requirement: str = "") -> list[dict]:
+    """按项目账号清单产「执行就绪」表；只读用例，供自动化执行层消费。"""
     accounts = _accounts(project)
-    n = 0
-    for case in cases:
+    rows: list[dict] = []
+    for case in cases or []:
+        if not isinstance(case, dict):
+            continue
+        miss: list[str] = []
         if not accounts:
-            if not needs_perm_account(case):
-                continue
-            note = _BLOCK_NOTE
+            blocked = needs_perm_account(case)
+            reason = _BLOCK_NOTE if blocked else ""
         else:
             miss = _missing_roles(case, project, requirement, accounts)
-            if not miss:
-                continue
-            note = _BLOCK_ROLE + "：" + "、".join(miss)
+            blocked = bool(miss)
+            reason = (_BLOCK_ROLE + "：" + "、".join(miss)) if blocked else ""
+        rows.append({
+            "用例编号": str(case.get("用例编号") or case.get("用例标题") or ""),
+            "执行就绪": "受阻" if blocked else "就绪",
+            "原因": reason,
+            "缺失角色": "、".join(miss),
+        })
+    return rows
+
+
+def mark(cases: list[dict], project: str = "", requirement: str = "") -> int:
+    """兼容入口：不再改写用例，返回受阻条数；执行就绪改用 readiness()。"""
+    return sum(1 for r in readiness(cases, project, requirement)
+               if r["执行就绪"] == "受阻")
+
+
+_LEGACY_PREFIX = re.compile(r"【执行受阻[^】]*】\s*")
+
+
+def strip_legacy(cases: list[dict]) -> int:
+    """清除旧版执行受阻写进正表的后勤标记，恢复被降档的优先级。"""
+    n = 0
+    for c in cases or []:
+        if not isinstance(c, dict):
+            continue
         changed = False
-        if str(case.get("优先级") or "").strip().upper() == "P0":
-            case["优先级"] = "P1"
+        exp = str(c.get("预期结果") or "")
+        clean = _LEGACY_PREFIX.sub("", exp)
+        if clean != exp:
+            c["预期结果"] = clean
             changed = True
-        old = str(case.get("备注") or "").strip()
-        if note not in old:
-            case["备注"] = (old + "；" + note) if old else note
+        note = str(c.get("备注") or "")
+        parts = [p.strip() for p in re.split(r"[；;]", note) if p.strip()]
+        keep = [p for p in parts if "执行受阻" not in p and "待补" not in p
+                and "未登记" not in p]
+        if keep != parts:
+            c["备注"] = "；".join(keep)
             changed = True
-        exp = str(case.get("预期结果") or "").strip()
-        if exp:
-            import re as _re
-            clean = _re.sub(r"(?:(?:\d+、)?【执行受阻[^】]*】\s*)+", "", exp)
-            want = "【执行受阻：缺角色账号，需补账号后执行】" + clean
-            if want != exp:
-                case["预期结果"] = want
-                changed = True
+        if changed and str(c.get("优先级") or "").strip().upper() == "P1":
+            c["优先级"] = "P0"
         n += 1 if changed else 0
     return n

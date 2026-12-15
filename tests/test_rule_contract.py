@@ -26,7 +26,7 @@ def test_atomic_rules_strong_weak_and_gap(tmp_path, monkeypatch):
         {"用例编号": "UI-2", "用例标题": "重新授权", "测试步骤": "点击重新授权并只改截止时间",
          "预期结果": "授权生效，原开始时间不变且截止已更新"},
         {"用例编号": "UI-3", "用例标题": "温度", "测试步骤": "温度授权选择否",
-         "预期结果": "【执行受阻：缺角色账号，需补账号后执行】被授权方不可见温度"},
+         "预期结果": "列表正常展示"},
     ]
     res = rule_ledger.link_atomic(rule_ledger.load_rules("t"), cases)
     st = {x["rule_id"]: x["status"] for x in res["links"]}
@@ -67,18 +67,17 @@ def test_scene_id_stable_across_numbering():
     assert case_dedup.drift([a], [b])["stable_id_matched"] == 1
 
 
-def test_blocked_prefix_survives_repair_without_duplication():
-    from core.agents.case_agent import repair
+def test_strip_legacy_restores_priority_without_touching_expected_body():
     from core.generator import exec_blocked as eb
     c = {"用例编号": "UI-001", "用例标题": "【异常】越权新增授权",
-         "前置条件": "1. 账号与角色：使用具备「平台运营」权限的账号登录",
-         "测试步骤": "1、越权点击新增授权", "预期结果": "1、页面弹出新增表单",
-         "优先级": "P0", "备注": ""}
-    req = "| 操作/角色 | 冷链企业用户 | 平台运营人员 |\\n|---|---|---|\\n| 新增授权 | √ | — |\\n"
-    eb.mark([c], "", req)
-    r = repair.repair([c])[0]
-    assert r["预期结果"].count("【执行受阻") == 1
-    assert r["预期结果"].startswith("【执行受阻")
+         "前置条件": "1. 账号与角色：需具备「冷链企业用户」权限的账号登录",
+         "测试步骤": "1、越权点击新增授权",
+         "预期结果": "1、【执行受阻：缺角色账号，需补账号后执行】页面弹出新增表单",
+         "优先级": "P1", "备注": "执行受阻：项目未登记该角色账号（需补账号后执行）：冷链企业用户"}
+    assert eb.strip_legacy([c]) == 1
+    assert c["优先级"] == "P0"
+    assert c["预期结果"] == "1、页面弹出新增表单"
+    assert "执行受阻" not in c["备注"]
 
 
 
@@ -101,3 +100,15 @@ def test_readonly_query_with_operator_alias_is_not_blocked():
          "优先级": "P1", "备注": ""}
     miss = eb._missing_roles(c, "_eval_gen_upgrade", req, [{"role": "平台运营"}])
     assert miss == []
+
+
+def test_pre_fill_writes_role_level_only():
+    from unittest import mock
+    from core.generator import pre_fill
+    req = "| 操作/角色 | 企业用户 | 运营人员 |\n|---|---|---|\n| 新增授权 | √ | — |\n"
+    c = {"用例标题": "新增授权", "测试步骤": "1、点击新增授权并提交",
+         "预期结果": "1、页面提示创建成功"}
+    with mock.patch.object(pre_fill._ep, "load", return_value={"accounts": [{"user": "admin", "role": "运营"}]}):
+        v = pre_fill._role_value(c, "p", req, "")
+    assert "企业用户" in v and "新增授权" in v
+    assert "待补" not in v and "受阻" not in v and "admin" not in v

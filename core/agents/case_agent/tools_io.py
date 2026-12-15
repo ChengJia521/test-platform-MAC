@@ -219,12 +219,6 @@ def write_cases(cases_json: str, mode: str = "generate", target_run_id: str = ""
         # 对齐就对齐。自查门禁与写盘都看修好的这份——纯格式问题让模型返修要整批
         # 重写（单轮 30~160s），而这是确定性变换，不该消耗轮次。
         cases = _repair.repair(normalized)
-        # 没登记账号的权限类用例标「执行受阻」并让出 P0：跑不了的用例不该占最高档。
-        try:
-            from core.generator import exec_blocked as _eb
-            _eb.mark(cases, project, str(_ctx_box().get("requirement") or ""))
-        except Exception:  # noqa: BLE001  标记是增强，失败不该挡落库
-            pass
         # 大纲覆盖校验：read_chapter 给了 TP-xx 清单，这里点名没被任何用例覆盖的点。
         # 只报不拦——漏点该让模型自己补（它会拿这条结果再调一次 update），
         # 平台替它编一条用例才是真丢覆盖。

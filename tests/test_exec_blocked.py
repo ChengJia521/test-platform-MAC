@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""执行受阻标记：没账号的权限用例不许占 P0。"""
+"""执行就绪：只标注环境能否执行，不改写生成质量相关列。"""
 
 import json
 import os
@@ -19,8 +19,10 @@ def test_perm_case_without_accounts_leaves_p0(monkeypatch, tmp_path):
     cases = [{"用例标题": "【异常】无权限账号导出", "前置条件": "使用无该模块操作权限的账号登录",
               "优先级": "P0", "备注": ""}]
     assert eb.mark(cases, "P") == 1
-    assert cases[0]["优先级"] == "P1"
-    assert "执行受阻" in cases[0]["备注"]
+    assert cases[0]["优先级"] == "P0"
+    assert "执行受阻" not in cases[0]["备注"]
+    rows = eb.readiness(cases, "P")
+    assert rows[0]["执行就绪"] == "受阻"
 
 
 def test_normal_case_untouched(monkeypatch):

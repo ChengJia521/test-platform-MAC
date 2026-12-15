@@ -81,9 +81,11 @@ def prepare(cases: list[dict], meta: dict | None) -> dict:
         pass
     try:
         from core.generator import exec_blocked as _eb
-        _eb.mark(cases, str(out.get("project") or ""),
-                 str(out.get("requirement") or ""))
-    except Exception:  # noqa: BLE001  受阻标记是增强，失败不该挡写盘
+        _eb.strip_legacy(cases)
+        out["readiness"] = _eb.readiness(
+            cases, str(out.get("project") or ""),
+            str(out.get("requirement") or ""))
+    except Exception:  # noqa: BLE001  执行就绪标注是增强，失败不该挡写盘
         pass
     try:
         _req_map(cases, out)

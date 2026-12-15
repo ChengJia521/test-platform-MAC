@@ -71,8 +71,10 @@ def test_exec_blocked_missing_role_account(monkeypatch):
     c = _case("1. 使用角色甲账号登录。", "1、点击「查询订单」按钮。",
               "1、列表加载完成并展示订单。", title="【正向】查询")
     assert eb.mark([c], "P", _REQ) == 1
-    assert c["优先级"] == "P1"
-    assert "未登记该角色账号" in c["备注"]
+    assert c["优先级"] == "P0"
+    assert "执行受阻" not in c["备注"]
+    rows = eb.readiness([c], "P", _REQ)
+    assert rows[0]["执行就绪"] == "受阻" and "角色甲" in rows[0]["缺失角色"]
 
 
 def test_exec_blocked_with_role_account_untouched(monkeypatch):

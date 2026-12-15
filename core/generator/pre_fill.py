@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import re
+
 from core.generator import env_profile as _ep
 from core.generator import pre_fmt as _fmt
 
@@ -64,32 +66,33 @@ def elements(project: str) -> dict[str, str]:
     return out
 
 
+_PERM_NEED = re.compile(
+    r"无权限|越权|未授权|无该模块|没有权限|无操作权限|受限")
+
+
 def _role_value(case: dict, project: str, requirement: str, default: str) -> str:
-    """按权限矩阵给用例配角色账号；缺该角色账号如实标待补/执行受阻。"""
+    """只写角色级权限需求，不写账号实例、不写待补/执行受阻等环境后勤措辞。"""
     if not requirement:
         return default
     from core.generator import validity_guards as _vg
     plan = _vg.role_plan(case, requirement, project)
-    allowed = plan.get("allowed") or []
+    allowed = [str(r) for r in (plan.get("allowed") or []) if r]
+    ops = [str(o) for o in (plan.get("ops") or []) if o]
+    op = ops[0] if ops else ""
+    text = " ".join(str(case.get(k) or "") for k in
+                    "用例标题 前置条件 测试步骤 预期结果".split())
+    if _PERM_NEED.search(text) or (op and not allowed):
+        return f"需无「{op}」权限的受限账号登录" if op else "需无该操作权限的受限账号登录"
     if not allowed:
         return default
-    prof = _ep.load(project) or {}
-    acc_roles = [str(a.get("role") or "").strip()
-                 for a in (prof.get("accounts") or []) if isinstance(a, dict)]
-    acc_roles = [r for r in acc_roles if r]
-    def _match(r: str):
-        # 矩阵里的「平台运营人员」与档案里的「平台运营」视为同一角色
-        return next((a for a in acc_roles if r == a or r in a or a in r), "")
-
-    role = next((r for r in allowed if _match(r)), allowed[0])
-    hit = _match(role)
-    if hit:
-        return "使用具备「" + hit + "」权限的账号登录"
-    return "待补「" + role + "」角色账号（执行受阻，需补账号后执行）"
+    suffix = f"（执行「{op}」）" if op else ""
+    if len(allowed) == 1:
+        return f"需具备「{allowed[0]}」权限的账号登录{suffix}"
+    return "需具备「" + "」「".join(allowed) + "」任一权限的账号登录" + suffix
 
 
 def fill(cases: list[dict], project: str, requirement: str = "") -> dict:
-    """就地补缺项并按权限矩阵校正角色账号；返回 {补全条数, 明细}。"""
+    """就地补缺项并按权限矩阵给出角色级需求；返回 {补全条数, 明细}。"""
     want = elements(project)
     stat = {"补全条数": 0, "角色修正条数": 0, "明细": []}
     if not want:

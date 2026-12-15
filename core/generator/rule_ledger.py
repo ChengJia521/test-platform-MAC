@@ -224,9 +224,6 @@ def _rule_hit(rule: dict, case: dict) -> tuple[str, str]:
     from core.generator import audit8_judge as _aj
     steps = str(case.get("测试步骤") or "")
     expected = str(case.get("预期结果") or "")
-    blocked = expected.lstrip().startswith("【执行受阻")
-    if blocked:
-        return "weak", "执行受阻，未验证"
     anchors = [a for a in (rule.get("anchors") or []) if a]
     trigger = any(a in steps for a in anchors)
     if not trigger:
