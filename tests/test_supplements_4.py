@@ -27,6 +27,29 @@ def test_pre_fill_reconcile_skips_negative_permission_case():
     assert "平台运营" in c["前置条件"]
 
 
+def test_reconcile_preserves_business_object_role_names():
+    req = ("| 操作/角色 | 企业用户 | 平台运营 |\n|---|---|---|\n"
+           "| 查询企业用户列表 | — | √ |\n")
+    c = {"用例标题": "平台运营查询企业用户列表",
+         "前置条件": "1. 平台运营账号已登录",
+         "测试步骤": "1. 点击查询企业用户列表",
+         "预期结果": "1. 展示企业用户列表"}
+    assert pre_fill.reconcile([c], "p", req) == 0
+    assert c["用例标题"] == "平台运营查询企业用户列表"
+    assert "企业用户列表" in c["预期结果"]
+
+
+def test_reconcile_fixes_actor_in_validation_negative_case():
+    req = ("| 操作/角色 | 企业用户 | 平台运营 |\n|---|---|---|\n"
+           "| 新增授权 | √ | — |\n")
+    c = {"用例标题": "名称为空新增授权",
+         "前置条件": "1. 平台运营账号已登录",
+         "测试步骤": "1. 名称留空，点击确定",
+         "预期结果": "1. 提示名称为空，创建失败"}
+    assert pre_fill.reconcile([c], "p", req) == 1
+    assert "企业用户" in c["前置条件"] and "平台运营" not in c["前置条件"]
+
+
 def test_full_contract_has_examples(monkeypatch):
     rs = [{"name": "新增授权", "source": "4.2.1"},
           {"name": "修改授权", "source": "4.2.2"}]

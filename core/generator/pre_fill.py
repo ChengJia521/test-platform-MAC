@@ -91,7 +91,36 @@ def _role_value(case: dict, project: str, requirement: str, default: str) -> str
     return "需具备「" + "」「".join(allowed) + "」任一权限的账号登录" + suffix
 
 
-_DENY_EXPECT = re.compile(r"无权|无权限|越权|拒绝|拦截|不可|不能|无法|403|失败|不显示|隐藏|置灰")
+# 只有明确的权限拒绝/越权场景才跳过角色修正。「失败」这种普通校验负例
+# （名称为空、格式错误）仍要修正操作者角色，否则会批量留下错误账号。
+_PERM_DENY = re.compile(
+    r"无权限|无权访问|无权操作|没有权限|无操作权限|无该模块|无此权限|无访问权限|"
+    r"越权|未授权|权限不足|403|禁止访问|不允许访问")
+# 角色词的操作者语境（账号/登录/身份…）与业务对象语境（列表/管理/详情…）。
+# 两者同窗口时按操作者处理：「平台运营账号已登录」是操作者，「企业用户列表」是对象。
+_ACTOR_CTX = re.compile(r"账号|登录|身份|角色|权限|操作人|执行人|操作者")
+_OBJECT_CTX = re.compile(r"列表|管理|详情|信息|数据|中心|模块|菜单|页面|配置|设置|档案|记录")
+
+
+def _replace_actor(val: str, wrong: str, target: str, actor_field: bool) -> str:
+    """只替换操作者角色的出现，业务对象里的同名角色（「企业用户列表」）原样保留。
+
+    actor_field：前置条件整段就是执行账号说明，没有语境标记时按操作者处理；
+    其他字段没有操作者语境就默认保留，宁可漏修也不改坏业务对象。
+    """
+    out: list[str] = []
+    i = 0
+    while True:
+        j = val.find(wrong, i)
+        if j < 0:
+            out.append(val[i:])
+            return "".join(out)
+        out.append(val[i:j])
+        win = val[max(0, j - 8):j + len(wrong) + 8]
+        actor = bool(_ACTOR_CTX.search(win))
+        keep = not actor and (bool(_OBJECT_CTX.search(win)) or not actor_field)
+        out.append(wrong if keep else target)
+        i = j + len(wrong)
 
 
 def reconcile(cases: list[dict], project: str, requirement: str = "") -> int:
@@ -104,7 +133,7 @@ def reconcile(cases: list[dict], project: str, requirement: str = "") -> int:
         if not isinstance(c, dict):
             continue
         text = " ".join(str(c.get(k) or "") for k in "用例标题 前置条件 测试步骤 预期结果".split())
-        if _PERM_NEED.search(text) or _DENY_EXPECT.search(str(c.get("预期结果") or "")):
+        if _PERM_DENY.search(text):
             continue
         plan = _vg.role_plan(c, requirement, project)
         allowed = [str(r) for r in (plan.get("allowed") or []) if r]
@@ -120,7 +149,7 @@ def reconcile(cases: list[dict], project: str, requirement: str = "") -> int:
             val = str(c.get(field) or "")
             new = val
             for r in wrong:
-                new = new.replace(r, target)
+                new = _replace_actor(new, r, target, field == "前置条件")
             if new != val:
                 c[field] = new
                 changed = True
