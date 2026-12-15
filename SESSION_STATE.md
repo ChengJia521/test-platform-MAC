@@ -8,13 +8,13 @@
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
 > 📦 2026-11-15～12-03 的完结段全文已搬到 `docs/ARCHIVE-SESSION-STATE-20261203.md`（2026-12-03 压平：1048 → 312 行，零删改，只搬）；下面「近期已完结」是一行一条的索引。
 
-**2026-12-15 PRD ground-truth 审计返工（提交 `0dc3898`、`92e4f0e`、`e725150`、`680af3b`、`03ac0cf`、`a589e9f`、`18bac12`、`602d981`、`cf1fe02`、`e2ecf60`、`5e95611`、`cbc684b`、`87c05e2`、`f0dc37f`）**
+**2026-12-15 PRD ground-truth 审计返工（提交 `0dc3898`、`92e4f0e`、`e725150`、`680af3b`、`03ac0cf`、`a589e9f`、`18bac12`、`602d981`、`cf1fe02`、`e2ecf60`、`5e95611`、`cbc684b`、`87c05e2`、`f0dc37f`、`67dd402`、`d3dc2ff`）**
 - 权限硬门（第一轮）：PRD 4.2.8 权限矩阵推角色，缺角色账号起初在用例里写待补/执行受阻；`strip_legacy` 清旧稿；只读查询不误伤。
 - 环境分层（第二轮 `cf1fe02`）：`pre_fill` 前置只写「需具备「角色」权限的账号登录（执行「操作」）」；账号是否可用交给独立「执行就绪」sheet（`exec_blocked.readiness`），不再改写用例预期/备注/优先级；`rule_ledger` 不因执行受阻压强覆盖；旧稿 max 清零。`recalc_roles` r1 25 条/27 条全部受阻、bad=0。
 - 审计防假绿：维度终检只读标题+步骤（A/D/I 如实缺）；`chain_dup.semantic_dup` 判重；`audit8_judge.hollow_lines` 报空心；自检页常驻「空心残句」「本次章节」行；重算分母恒 75；final2 r1 负样本（A/I 0、重复 6 对、空心 4 条）进 `gold_regression`。
-- 规则与契约：冻结 36 条原子规则；`rule_ledger.link_atomic` 四档；生成契约注入由 `TESTPLATFORM_CONTRACT_AB` 控制（默认开，0 关）；final3 重算 r1 强覆盖 17/36、r2 14/36，空心 7/9 条，重复 1/5 对；均 reject。
+- 规则与契约：冻结 36 条原子规则；`rule_ledger.link_atomic` 四档；生成契约注入由 `TESTPLATFORM_CONTRACT_AB` 控制（默认开，0 关；关闭时日志显式打「[规则契约] 开关关闭，未注入」，开启注入打「必测规则 N 条已注入」）；final3 重算 r1 强覆盖 17/36、r2 14/36，空心 7/9 条，重复 1/5 对；均 reject。
 - final4 契约 A/B（`data/eval/gen_upgrade/final4/r1|r2`）：r1 A_off 27 条/686.3s/6 calls/强 15/36/重复 1/空心 0/审计19 pass；B_on 26 条/140.3s/12 calls/强 18/36/重复 4/空心 1/审计18 conditional。r2 A_off 27 条/131.1s/11 calls/强 14/36/重复 9/空心 4/审计17 conditional；r2 B_on 27 条/182.6s/12 calls/强 17/36/重复 5/空心 4/审计17 conditional（首次运行因 write_cases 非法 JSON 触发 GraphRecursionError、返修阶段挂起已终止，失败日志留 `final4/r2/B_contract_on_failed.log`，重跑成功）。契约注入两轮强覆盖 +3（均值 14.5→17.5），但规则命中/审计不占优、稳定性有波动；模型链未动，开关维持默认开交用户裁决。
-- 门禁：pytest `3074 passed / 2 skipped`（0 failed）；gold Y 21/21、N 9/10 + 负样本通过；通用性双域 6/6、5/5、违规 0。
+- 门禁：pytest `3075 passed / 2 skipped`（0 failed）；gold Y 21/21、N 9/10 + 负样本通过；通用性双域 6/6、5/5、违规 0。
 - 报告 `docs/reviews/gen_upgrade_20261215_PRD审计返工报告.md`；未达标（A/D/I 缺维、强覆盖 <36、契约 B 重复/空心偏高、漂移未稳定化）单列。
 
 **2026-12-15 六步收口（外部架构评审裁剪版）**
