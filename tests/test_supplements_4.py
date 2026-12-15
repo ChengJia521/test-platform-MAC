@@ -257,6 +257,62 @@ def test_permission_count_rejects_false_positive():
     assert special_matrix.permission_ops([real, positive])["解除授权"] == {"反", "正"}
 
 
+_MATRIX_QUERY_WRITE = (
+    "权限矩阵\n"
+    "| 操作/角色 | 企业用户 | 管理员 |\n"
+    "|---|---|---|\n"
+    "| 查询 | √ | √ |\n"
+    "| 新增授权 | √ | — |\n"
+    "| 修改授权 | √ | — |\n"
+    "| 解除授权 | √ | — |\n"
+    "| 授权导入 | √ | — |\n")
+
+
+def test_scenario_row_compares_against_prd_operation_set():
+    cases = [
+        {"用例标题": "【正向】有权限时查询成功",
+         "测试步骤": "1、点击【查询】。",
+         "预期结果": "1、展示查询结果。"},
+        {"用例标题": "【异常】权限-无「查询」权限时禁止执行",
+         "测试步骤": "1、无权限账号点击【查询】。",
+         "预期结果": "1、「查询」被拒绝并提示无权限。"},
+    ]
+    _, text = special_matrix.scenario_row(cases, _MATRIX_QUERY_WRITE)
+    assert "无缺口" not in text, text
+    assert "权限维度未完整：" in text, text
+    for op in ("新增授权", "修改授权", "解除授权", "授权导入"):
+        assert op in text, text
+
+
+def test_normal_function_case_is_not_permission_positive():
+    normal = {"用例标题": "【正向】新增授权成功",
+              "前置条件": "",
+              "测试步骤": "1、点击【新增授权】。",
+              "预期结果": "1、新增成功。"}
+    assert special_matrix.permission_ops([normal]) == {}
+    fake = {"用例标题": "【正向】被授权Tab仅展示有效数据且操作列受限",
+            "前置条件": "账号与角色：需无「解除授权/批量解除」权限的受限账号登录",
+            "测试步骤": "1、点击【查询】。",
+            "预期结果": "1、仅展示有效数据。"}
+    assert special_matrix.permission_ops([fake]) == {}
+
+
+def test_scenario_row_reports_each_missing_operation():
+    cases = [
+        {"用例标题": "【正向】有权限时查询成功",
+         "测试步骤": "1、点击【查询】。",
+         "预期结果": "1、展示查询结果。"},
+        {"用例标题": "【异常】权限-无「查询」权限时禁止执行",
+         "测试步骤": "1、无权限账号点击【查询】。",
+         "预期结果": "1、「查询」被拒绝并提示无权限。"},
+    ]
+    _, text = special_matrix.scenario_row(cases, _MATRIX_428)
+    assert "权限维度未完整：" in text, text
+    missing = text.split("权限维度未完整：", 1)[1]
+    for op in ("新增授权", "修改授权", "重新授权", "解除授权", "授权导入"):
+        assert op in missing, text
+
+
 def test_prepare_scopes_supplement_to_scope_keys():
     req = ("# 运踪授权\n\n## 4.2.8 （8）权限矩阵\n仅管理员可操作\n\n"
            "## 5.1 （1）前置依赖\n须先绑定车辆\n")

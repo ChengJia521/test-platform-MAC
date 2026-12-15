@@ -18,8 +18,12 @@ _PERM_DENY_EXPECT = re.compile(
 _PERM_STEP_CTX = re.compile(
     r"无「[^」]{1,20}」权限|无该操作权限|无权限账号|受限账号|越权|无权限")
 _PERM_TITLE = re.compile(r"权限|越权|无权")
+_PERM_ALLOW = re.compile(
+    r"有权限|有该操作权限|有「[^」]{1,20}」权限|具备[^，。；\n]{0,16}权限|"
+    r"权限生效|角色可用|允许[^，。；\n]{0,10}操作")
 _OP_CLICK = re.compile(r"点击【([^】]{1,20})】")
 _OP_DENY = re.compile(r"无「([^」]{1,20})」权限")
+_OP_SPLIT = re.compile(r"[/／、,，]")
 
 
 def permission_basis(case: dict) -> str:
@@ -34,6 +38,16 @@ def permission_basis(case: dict) -> str:
     return f"预期拒绝断言「{hit.group(0)}」+ 标题/步骤权限语境"
 
 
+def _permission_positive(case: dict) -> bool:
+    """有明确的「有权限/权限生效」语境且未断言拒绝，才证明角色可用。"""
+    text = " ".join(str(case.get(k) or "") for k in
+                    "用例标题 前置条件 测试步骤 预期结果".split())
+    if not _PERM_ALLOW.search(text):
+        return False
+    exp = str(case.get("预期结果") or "")
+    return bool(exp.strip()) and not _PERM_DENY_EXPECT.search(exp)
+
+
 def permission_ops(cases: list[dict]) -> dict[str, set[str]]:
     """操作项 → 已覆盖的维度（反=拒绝断言 / 正=正常可用）。
 
@@ -44,7 +58,14 @@ def permission_ops(cases: list[dict]) -> dict[str, set[str]]:
         text = " ".join(str(c.get(k) or "") for k in
                         "用例标题 测试步骤 预期结果".split())
         ops = set(_OP_DENY.findall(text)) or set(_OP_CLICK.findall(text))
-        side = "反" if permission_basis(c) else "正"
+        if not ops:
+            continue
+        if permission_basis(c):
+            side = "反"
+        elif _permission_positive(c):
+            side = "正"
+        else:
+            continue
         for op in ops:
             out.setdefault(op, set()).add(side)
     return out
@@ -78,10 +99,48 @@ def scenario_row(cases: list[dict], requirement: str) -> tuple[str, str]:
             + "、".join(f"{k}{got.get(k, 0)}条" for k in need))
     if miss:
         text += "；缺口：" + "、".join(f"{k}场景 0 条" for k in miss)
-    else:
+    req_ops = required_permission_ops(requirement) if "权限" in need else None
+    cov = permission_ops(cases)
+    if req_ops is not None:
+        incomplete = []
+        for op in req_ops:
+            sides: set[str] = set()
+            for cov_op, cov_sides in cov.items():
+                if _op_matches(op, cov_op):
+                    sides |= cov_sides
+            if len(sides) < 2:
+                incomplete.append(op)
+        if incomplete:
+            text += ("；权限维度未完整：" + "、".join(incomplete)
+                     + "（缺正向或反向）")
+        elif not miss:
+            text += "；无缺口"
+    elif not miss:
         # 权限维度按操作项看正反两面：只有拒绝场景时正向可用仍是缺口。
-        half = ([op for op, sides in permission_ops(cases).items() if len(sides) < 2]
+        half = ([op for op, sides in cov.items() if len(sides) < 2]
                 if "权限" in need else [])
         text += ("；权限维度未完整：" + "、".join(half[:3]) + "（缺正向或反向）"
                  if half else "；无缺口")
     return ("权限/依赖/幂等场景覆盖", text)
+
+
+def required_permission_ops(requirement: str) -> list[str] | None:
+    """PRD 权限矩阵要求的操作项（按出现顺序去重）；无矩阵返回 None。"""
+    from core.generator.validity_guards import matrix_rows
+
+    _, rows = matrix_rows(requirement)
+    if not rows:
+        return None
+    return list(dict.fromkeys(str(op).strip() for op, _role, _cell in rows
+                              if str(op).strip()))
+
+
+def _op_matches(required: str, covered: str) -> bool:
+    a, b = str(required).strip(), str(covered).strip()
+    if not a or not b:
+        return False
+    if a == b or a in b or b in a:
+        return True
+    return any(x and y and (x in y or y in x)
+               for x in (p.strip() for p in _OP_SPLIT.split(a))
+               for y in (p.strip() for p in _OP_SPLIT.split(b)))
