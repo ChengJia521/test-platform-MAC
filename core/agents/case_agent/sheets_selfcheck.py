@@ -188,10 +188,12 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
     from core.agents.case_agent.write_recover import dropped_rows as _dropped
     from core.agents.case_agent.write_recover import outline_text as _outline_text
     from core.agents.case_agent.write_recover import dup_row as _dup_row
+    from core.agents.case_agent.write_recover import drift_row as _drift_row
     rows += _dropped(meta)            # 被拦用例的去处（返工 1）
     _row = _dup_row(cases)            # 跨批疑似重复（返工 3）：只报不删
     if _row:
         rows.append(_row)
+    rows.append(_drift_row(cases))    # 两轮漂移（无基线如实说明，不冒充 0）
     # 部分失败留痕（2026-12-03 评审第 5 条）：缺的模块不会自己长出来，必须写进
     # 评审第一眼看的这张表。单元名与块序来自分批结果，这里不含任何项目事实。
     _miss = [m for m in (meta.get("missing_units") or []) if isinstance(m, dict)]

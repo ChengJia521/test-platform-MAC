@@ -193,6 +193,11 @@ def _objects(case, base: frozenset[str] = frozenset()) -> set[str]:
     return {f for f in found if f}
 
 
+def objects_of(case: dict) -> frozenset[str]:
+    """步骤里出现的操作对象集合（场景指纹用）。空集表示取不到对象。"""
+    return frozenset(_objects(case))
+
+
 def review_duplicates(page_cases: list[dict],
                       chain_cases: list[dict]) -> tuple[list[dict], list[dict]]:
     """判定结果或操作对象与页面级用例重合的链路条目，在**链路用例的备注**里标一句，不删。

@@ -12,7 +12,7 @@ from core.generator.checkpoint_lint import check_one
 
 __all__ = ["split_by_gate", "note_outline", "read_outline",
            "unit_name", "dropped_rows", "ensure_outline", "dup_pairs", "dup_row",
-           "outline_text"]
+           "drift_row", "outline_text"]
 
 # shortcut: 进程内假定一次只跑一个生成任务；并发多项目时后者会覆盖前者，
 # 要支持并发就改成按 project 分键。
@@ -165,6 +165,30 @@ def dup_row(cases: list[dict]) -> tuple[str, str] | None:
     detail = "；".join(f"{a}≈{b}" for a, b in pairs[:8]) + ("…" if len(pairs) > 8 else "")
     return ("疑似重复", f"{len(pairs)} 对（去重前 {len(cases)} 条 / 去重后 "
                        f"{len(cases) - len(pairs)} 条）：{detail}")
+
+
+def drift_row(cases: list[dict]) -> tuple[str, str]:
+    """自检页「两轮漂移率」：基线由 TESTPLATFORM_DRIFT_BASELINE 指上一轮 xlsx。
+
+    没有基线就如实写「未设基线」，不拿本批自比冒充两轮——那样永远是 0%。
+    """
+    import os
+    from core.generator import case_dedup
+    path = str(os.environ.get("TESTPLATFORM_DRIFT_BASELINE") or "").strip()
+    if not path:
+        return ("两轮漂移率", "未设基线（TESTPLATFORM_DRIFT_BASELINE=上一轮交付稿 xlsx）")
+    try:
+        from core.agents.case_agent import spec_io
+        base = spec_io.read_workbook(path)
+        d = case_dedup.drift(base, cases)
+    except Exception as e:  # noqa: BLE001  基线读不到不影响交付，只该在页上说清
+        return ("两轮漂移率", f"基线读取失败（{type(e).__name__}: {e}）")
+    if not d["compared"]:
+        return ("两轮漂移率", "无可对齐编号（两轮没有同号用例）")
+    return ("两轮漂移率",
+            f"{d['compared']} 条同号可比：标题漂移 {d['title_drift']} 条"
+            f"（{d['drift_rate']:.0%}）、场景指纹漂移 {d['fp_drift']} 条"
+            f"（{d['fp_rate']:.0%}）；只报不删")
 
 
 def outline_text(meta: dict) -> str:

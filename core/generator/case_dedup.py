@@ -69,6 +69,30 @@ def dedup(cases: list[dict]) -> tuple[list[dict], list[dict]]:
     return kept, removed
 
 
+def scene_fingerprint(case: dict) -> tuple[str, frozenset[str]]:
+    """场景指纹 = 归一标题 + 步骤操作对象集合。只用于**比较两轮**，不用于删。"""
+    from core.generator.chain_dup import objects_of
+    return (norm_title(str(case.get("用例标题") or "")), objects_of(case))
+
+
+def drift(base: list[dict], new: list[dict]) -> dict:
+    """按「用例编号」对齐两轮：标题是否漂、场景指纹是否漂。没有编号无法对齐，不猜。
+
+    标题漂移 = 归一标题变了；指纹漂移 = 标题或对象集合任一变了。只统计两轮都有的编号。
+    """
+    old = {str(c.get("用例编号")): c for c in base or []
+           if isinstance(c, dict) and str(c.get("用例编号") or "").strip()}
+    pairs = [(old[str(c.get("用例编号"))], c) for c in new or []
+             if isinstance(c, dict) and str(c.get("用例编号") or "") in old]
+    title_bad = [n for b, n in pairs
+                 if norm_title(str(b.get("用例标题") or "")) != norm_title(str(n.get("用例标题") or ""))]
+    fp_bad = [n for b, n in pairs if scene_fingerprint(b) != scene_fingerprint(n)]
+    return {"compared": len(pairs), "title_drift": len(title_bad), "fp_drift": len(fp_bad),
+            "drift_rate": (len(title_bad) / len(pairs)) if pairs else 0.0,
+            "fp_rate": (len(fp_bad) / len(pairs)) if pairs else 0.0,
+            "title_ids": [str(n.get("用例编号") or "") for n in title_bad][:8]}
+
+
 def summary(kept: list[dict], removed: list[dict]) -> str:
     return (f"去重前 {len(kept) + len(removed)} 条 → 保留 {len(kept)} 条，"
             f"删同标题重复 {len(removed)} 条")
