@@ -13,7 +13,7 @@
 - 审计防假绿：维度终检改场景级（A/D/I/S 两轮 final3 均如实点名未覆盖）；跨标题语义判重（final2 r1 6 对、r2 7 对）；空心残句 final2 r1 7 条、r2 9 条；final2 r1 冻结为负样本金标并进 `gold_regression`（A/I 0 命中、重复 6 对、空心 4 条，通过）。
 - 规则强覆盖：冻结 36 条原子规则（26 条 force_tp），规则契约注入生成、TP 扩到 112，自检按规则名点缺口；final3 两轮强覆盖 1/36（四 Tab 一致）、弱 34，缺口 34 条；V15/V16 各 2 条。
 - final3 归档 `data/eval/gen_upgrade/final3/r1|r2/`：r1 25 条 179.3s/15 calls、r2 27 条 191.7s/11 calls；两轮执行受阻 23/25、双前缀 0；判定均 reject（未刷分）；漂移 96%/100%、场景 ID 稳定命中 4/25。
-- 门禁：pytest `3070 passed / 2 skipped`（0 failed）；gold Y 21/21、N 9/10 + 负样本通过；通用性待复跑记录。
+- 门禁：pytest `3070 passed / 2 skipped`（0 failed）；gold Y 21/21、N 9/10 + 负样本通过；通用性双域通过（电商订单 6/6、支付交易 5/5，违规 0）。
 - 报告 `docs/reviews/gen_upgrade_20261215_PRD审计返工报告.md`；未达标（权限用例仍 0、强覆盖 1/36、漂移未稳定化、契约视图未接自检页、final3 reject）已单列。
 - 待决策：金标冻结、review_model 接线、多模态、真机项未动。
 

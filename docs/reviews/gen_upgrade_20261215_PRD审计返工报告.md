@@ -50,7 +50,7 @@ final2 重算（独立 ground-truth 对照，见 `final3/recalc/`）：
 
 - 全量 pytest：`3070 passed, 2 skipped, 0 failed`（干净 `env -u PYTHONPATH .venv/bin/python -m pytest tests -q -p no:randomly`，36s）。
 - `python scripts/gold_regression.py`：Y 21/21=100%，N 9/10 未退化；负样本 A/I 命中 0、重复 6 对、空心 4 条，通过（退出码 0）。
-- `python scripts/verify_generality.py`：待本轮收尾复跑结果为准（见提交说明）。
+- `python scripts/verify_generality.py`：电商订单 6/6（100%）、支付交易 5/5（100%），审计违规 0、映射表命中 3，双域通过（退出码 0）。
 
 ## 五、待决策（只备材料，未擅自改）
 
