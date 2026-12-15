@@ -49,3 +49,16 @@ def test_align_injected_and_logged():
         assert any("[需求对齐]" in s for s in out.get("steps") or []), out.get("steps")
     finally:
         shutil.rmtree(pc.project_dir(P), ignore_errors=True)
+
+
+def test_contract_switch_off_logged(monkeypatch):
+    monkeypatch.setenv("TESTPLATFORM_CONTRACT_AB", "0")
+    fake = _FakeApp()
+    seen: list[str] = []
+    try:
+        with mock.patch.object(gr, "build_agent", lambda n: fake):
+            gr.run_impl("测试需求：编码必填且唯一。", project=P, kind="ui",
+                        on_step=lambda e: seen.extend(e), max_iterations=1)
+        assert any("[规则契约] 开关关闭" in l for l in seen), seen
+    finally:
+        shutil.rmtree(pc.project_dir(P), ignore_errors=True)
