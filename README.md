@@ -43,7 +43,7 @@ report_tool.html 报告（五章 + Excel 统计）
 | 模型配置（单文件热加载，改完即生效、不用改代码） | `config/models.json` + `core/model_config.py` | ✅ |
 | 流式调用（SSE，避免长输出撞网关 ~190s 504；`streaming` 开关，provider 级可单独关） | `core/generator/case_generator.py` + `core/agents/case_agent/llm.py` | ✅ |
 | 两段式生成（先按 PRD 原文切测试点大纲带 `章节#L行号`，读章节时一并返回，再逐点展开用例） | `core/generator/test_outline.py` + `core/agents/case_agent/tools.py::read_chapter` | ✅ |
-| 执行受阻标记（权限类用例但项目没登记账号 → 降出 P0 并在备注写明） | `core/generator/exec_blocked.py` + `core/agents/case_agent/tools_io.py::write_cases` | ✅ |
+| 执行就绪（权限角色缺账号 → 独立「执行就绪」sheet；前置只写角色需求，不改预期/备注/优先级） | `core/generator/pre_fill.py` + `core/generator/exec_blocked.py::readiness` + `core/agents/case_agent/write_meta.py` | ✅ |
 | 前置条件公共块抽离（重复 ≥30% 的行提到交付说明，用例里只留差异项并重新编号） | `core/generator/pre_common.py` + `scripts/postprocess.py` 阶段 `wording`/`note` | ✅ |
 | 快照绝对计数改一致性断言（PRD 没写的「共 N 条」→「数量与列表总数一致」，原数字留备注） | `core/generator/count_assert.py` + `scripts/postprocess.py` 阶段 `wording` | ✅ |
 | 规则级追溯台账（PRD 原子规则→用例号，自检页按规则名列未覆盖；2-gram 仅作诊断） | `core/generator/traceability.py::ledger` + `core/agents/case_agent/sheets_selfcheck.py` | ✅ |
@@ -244,14 +244,14 @@ python scripts/platform_cli.py validate data/projects/我的项目/config/precon
 各子系统对项目的敏感词（车牌/字段名/文案别名）已全部外置——接入新系统只改
 config/ 与侦察表，不改代码。
 
-### 2026-12-15 PRD ground-truth 审计返工（权限硬门/防假绿/规则强覆盖）
+### 2026-12-15 PRD ground-truth 审计返工（权限硬门/防假绿/规则强覆盖/环境分层）
 
-- **权限先按矩阵定角色**：生成时由 PRD 4.2.8 权限矩阵推导「操作×角色」；`pre_fill` 不再把档案里唯一账号盲贴给所有用例，缺角色账号写「待补「角色」账号」，`exec_blocked` 在预期前加执行受阻并降 P1，只读查询有匹配账号时不误伤（角色别名按包含匹配）。
-- **审计器不再假绿**：维度终检只看标题+步骤的场景动作（去掉「授权/角色」泛词）；`chain_dup.semantic_dup` 跨标题判重；`audit8_judge` 报空心残句/无值显示；final2 r1 冻结为负样本金标（`data/eval/gold/audit_negative.json`）接进 `gold_regression.py`。
-- **规则级强覆盖**：`data/eval/gen_upgrade/atomic_rules/_eval_gen_upgrade.json` 冻结 36 条原子规则（26 条强制进 TP），`rule_ledger.link_atomic` 出强/弱/未覆盖/不可页面验证四档，自检页按规则名点缺口；`case_validity` 加 V17 虚构控件硬校验。
-- **两轮漂移只报不删**：`case_dedup.scene_id` 稳定场景指纹，自检页报标题漂移、场景指纹漂移与场景 ID 稳定命中。
-- 验收归档 `data/eval/gen_upgrade/final3/r1|r2/` 与 `final3/recalc/final2_r1|r2.xlsx`；最终判定仍为 reject（如实暴露 A/D/I/S 缺维、规则强覆盖 1/36、空心与重复），详见 `docs/reviews/gen_upgrade_20261215_PRD审计返工报告.md`。
-- 收口定义更新：**以独立 ground-truth 审计通过为准**（PRD 原文逐条对照 + 自检页负样本/规则缺口如实暴露），不是只看自检门变绿。
+- **前置只声明角色，不声明账号**：`pre_fill` 按 PRD 权限矩阵只写「需具备「角色」权限的账号登录（执行「操作」）」；不再写待补/受阻字样或档案里的具体账号。缺账号判断移到独立「执行就绪」sheet（`exec_blocked.readiness`），`strip_legacy` 清旧稿执行受阻/待补备注并恢复被误降的 P1；`rule_ledger` 不再因执行受阻压强覆盖。验收稿 `data/eval/gen_upgrade/final3/recalc_roles/r1|r2.xlsx` 已无任何待补/受阻/账号实例字样，执行就绪 25/25、27/27 受阻，交付判定再由生成质量决定（A/D/I 缺维、规则缺口、重复、空心如实列出）。
+- **审计器不再假绿、负样本可复算**：维度终检只看标题+步骤场景动作（去掉「授权/角色」泛词）；`chain_dup.semantic_dup` 跨标题判重；`audit8_judge` 报空心残句/无值显示；自检页常驻「空心残句」「本次章节」行，重算沿用交付稿章节分母（75 点，不再回退整份 538 点）。final2 r1 负样本金标（`data/eval/gold/audit_negative.json`）接进 `gold_regression.py`，当前重算实测 A0/I0、重复 6 对、空心 4 条、B 维 0。
+- **规则级强覆盖与契约**：`data/eval/gen_upgrade/atomic_rules/_eval_gen_upgrade.json` 冻结 36 条原子规则（26 条强制进 TP），`rule_ledger.link_atomic` 四档强弱，自检按规则名点缺口；`graph_run` 的规则契约注入由 `TESTPLATFORM_CONTRACT_AB` 开关控制（默认开，0 关，只影响契约块进/不进 prompt），A/B 度量记录在 `scripts/ab_gen_upgrade.py` 的 json/报告。
+- **漂移只报不删**：`case_dedup.scene_id` 稳定场景指纹，自检页报标题漂移、场景指纹漂移与场景 ID 稳定命中。
+- 收口定义：**以独立 ground-truth 审计通过为准**（PRD 原文逐条对照 + 自检页负面项如实暴露），不是只看门禁变绿或刷分；执行受阻与页面长度无关，不倒逼压缩前置/预期。
+- 归档：final3 `data/eval/gen_upgrade/final3/r1|r2/` 与重算 `recalc_roles/`、`recalc_final2/`；契约 A/B 归档 `data/eval/gen_upgrade/final4/`（A_off 强覆盖 15/14、B_on 18/17，B 首跑 r2 非法 JSON 失败日志留档并重跑成功），报告见 `docs/reviews/gen_upgrade_20261215_PRD审计返工报告.md`（第二轮收口）。
 
 ### 模型链（`config/models.json`）四个开关，通俗版
 
@@ -264,6 +264,8 @@ config/ 与侦察表，不改代码。
 
 第五个开关不在 models.json 里：**TP 逐点展开**（`TESTPLATFORM_TP_EXPAND`，**默认关**；设 `1` 才开）。
 开 = 读章节时多一行「每个 TP 至少 1 条用例」，用例备注以 `TP-xx` 开头；关 = 提示词逐字不变。
+第六个开关也不在 models.json 里：**规则契约注入**（`TESTPLATFORM_CONTRACT_AB`，**默认开**；设 `0/off/false` 才关），
+只控制规则契约块（强/若/不）进/不进首轮 prompt，其他模型链与提示词逐字不变；A/B 组 `A_contract_off` / `B_contract_on` 由 `scripts/ab_gen_upgrade.py` 跑。
 2026-12-14 复测（`ab2/rD0v2`，A/D 各 2 轮）：未覆盖需求 10/10 → 8/10（只降一轮），
 六条关键规则真覆盖 2/6、3/6 不如 A 的 4/6、2/6 → **维持关**，等真覆盖有证据再开。
 

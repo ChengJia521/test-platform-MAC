@@ -62,3 +62,35 @@ final2 重算（独立 ground-truth 对照，见 `final3/recalc/`）：
 ## 六、回滚点
 
 从 `493faad` 到 `602d981` 为本次全部改动，按上表提交逐个 revert 即可独立回滚。
+
+## 七、第二轮收口（2026-12-15 下午：环境分层 + 空心/章节口径 + 契约 A/B）
+
+> 追加提交：`cf1fe02`（环境分层）、`e2ecf60`（空心/本次章节/重算口径）、`5e95611`（契约 A/B 开关）、`cbc684b`、`87c05e2`（A/B 度量修正）、`f0dc37f`（编号闸忽略执行就绪页）。
+
+### 7.1 相对第一轮的修改
+- **前置不再托管账号**：`pre_fill` 只按权限矩阵写「需具备「角色」权限的账号登录（执行「操作」）」；mock 账号、待补/受阻字样的不再进入用例。缺账号判断移交独立「执行就绪」sheet（`exec_blocked.readiness`）；`strip_legacy` 清旧稿执行受阻/待补并恢复被误降的 P1。`rule_ledger` 不因执行受阻把强覆盖降弱。
+- **自检页常驻行**：新增「空心残句」（`audit8_judge.hollow_lines` 条数+前 3 条）与「本次章节」（meta scope_keys）；`refresh_selfcheck.refresh/refresh_derived` 带 scoped 章节重算，分母恒 75，不再回退整份 538 点。
+- **契约 A/B 开关**：`rule_ledger.contract_enabled()` 读 `TESTPLATFORM_CONTRACT_AB`（默认开，`0/off/false/no` 关）；只切换规则契约块进/不进首轮 prompt，模型链/温度/预算不变；`ab_gen_upgrade.py` 增 `A_contract_off`/`B_contract_on` 两组并记录强覆盖/重复/空心/维度/审计8。
+
+### 7.2 三套归档数字（均来自持久 xlsx/json）
+- final2 r1 重算（`data/eval/gen_upgrade/final3/recalc_final2/r1.xlsx`）：27 条、分母 75、执行就绪 24 受阻、bad=0、空心 4 条、重复 6 对（UI-001≈014、004≈018、002≈019、006≈021、011≈022、024≈025）、A0/I0，审计 17/20，reject。
+- final3 重算（`data/eval/gen_upgrade/final3/recalc_roles/r1|r2.xlsx`）：r1 25 条/75/空心 7 条/重复 1 对/强覆盖 17/36/A0 D0 I0/reject；r2 27 条/75/空心 9 条/重复 5 对/强覆盖 14/36/A0 D0 I0/reject。
+- final4 契约 A/B（`data/eval/gen_upgrade/final4/r1|r2/{A_contract_off,B_contract_on}.{xlsx,json}`）：
+
+| 轮次 | 组 | 条数 | 墙钟(s) | 调用 | 输出token | 规则命中 | 强覆盖 | 重复 | 空心 | 维度缺口 | 审计分/审计判定 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| r1 | A_contract_off | 27 | 686.3 | 6 | 14813 | 7/9 | 15/36 | 1 | 0 | A/D/I | 19/20 pass |
+| r1 | B_contract_on | 26 | 140.3 | 12 | 13490 | 6/9 | 18/36 | 4 | 1 | A/D/I | 18/20 conditional |
+| r2 | A_contract_off | 27 | 131.1 | 11 | 9390 | 7/9 | 14/36 | 9 | 4 | A/D/I | 17/20 conditional |
+| r2 | B_contract_on | 27 | 182.6 | 12 | 13215 | 7/9 | 17/36 | 5 | 4 | A/D/I | 17/20 conditional |
+
+### 7.3 结论与未达标
+- 契约注入（B_on）两轮强覆盖均高于 A_off：15→18（+3）、14→17（+3），均值 14.5→17.5；规则命中 r1 7→6、r2 7→7（均值 7→6.5）；重复 1→4、9→5（均值 5→4.5）；空心 0→1、4→4（均值 2→2.5）；审计 19→18、17→17（均值 18→17.5）。强覆盖有稳定提升，但规则命中与审计不占优、重复/空心持平或变差。
+- B 组 r2 首次运行（日志保留 `data/eval/gen_upgrade/final4/r2/B_contract_on_failed.log`）因 `write_cases` 连续 12 轮收到非法 JSON（`Expecting ':'`）触发 `GraphRecursionError`，随后 40 条预期返修阶段挂起 10 分钟后终止；同配置重跑一次成功（27 条/182.6s），说明契约块下模型输出稳定性有波动，需人工复跑，不能宣称全面胜出。
+- 模型链保持原样（opencode_go:deepseek-v4.1-flash），契约开关维持默认开（按任务要求，0/off/false 可关）；是否长期保留以这两轮为据交用户裁决。
+- 未达标：A/D/I 维度两轮两组长仍缺；强覆盖最高 18/36；final4 四稿自检交付判定均为 reject（审计诊断分最高 19）；漂移尚未稳定化（仍只报不删）；金标冻结与真机项未动。
+
+### 7.4 门禁
+- 全量 pytest：`3074 passed, 2 skipped`（0 failed）。
+- gold：Y 21/21=100%、N 9/10；负样本 A/I 命中 0、重复 6 对、空心 4 条，未退化。
+- 通用性：电商订单 6/6、支付交易 5/5、审计违规 0。

@@ -8,14 +8,14 @@
 > ⚠️ **本文只写「现在是什么状态」，不写历史流水账。** 只有**还可能再次踩的约束**才进第七节。
 > 📦 2026-11-15～12-03 的完结段全文已搬到 `docs/ARCHIVE-SESSION-STATE-20261203.md`（2026-12-03 压平：1048 → 312 行，零删改，只搬）；下面「近期已完结」是一行一条的索引。
 
-**2026-12-15 PRD ground-truth 审计返工（提交 `0dc3898`、`92e4f0e`、`e725150`、`680af3b`、`03ac0cf`、`a589e9f`、`18bac12`、`602d981`）**
-- 权限硬门：PRD 4.2.8 权限矩阵推角色，`pre_fill` 缺角色写待补、`exec_blocked` 标执行受阻降 P1、别名包含匹配不误伤只读查询；final2 重算 r1 21 待补/22 受阻/6 平台运营，r2 23/23/4。
-- 审计防假绿：维度终检改场景级（A/D/I/S 两轮 final3 均如实点名未覆盖）；跨标题语义判重（final2 r1 6 对、r2 7 对）；空心残句 final2 r1 7 条、r2 9 条；final2 r1 冻结为负样本金标并进 `gold_regression`（A/I 0 命中、重复 6 对、空心 4 条，通过）。
-- 规则强覆盖：冻结 36 条原子规则（26 条 force_tp），规则契约注入生成、TP 扩到 112，自检按规则名点缺口；final3 两轮强覆盖 1/36（四 Tab 一致）、弱 34，缺口 34 条；V15/V16 各 2 条。
-- final3 归档 `data/eval/gen_upgrade/final3/r1|r2/`：r1 25 条 179.3s/15 calls、r2 27 条 191.7s/11 calls；两轮执行受阻 23/25、双前缀 0；判定均 reject（未刷分）；漂移 96%/100%、场景 ID 稳定命中 4/25。
-- 门禁：pytest `3070 passed / 2 skipped`（0 failed）；gold Y 21/21、N 9/10 + 负样本通过；通用性双域通过（电商订单 6/6、支付交易 5/5，违规 0）。
-- 报告 `docs/reviews/gen_upgrade_20261215_PRD审计返工报告.md`；未达标（权限用例仍 0、强覆盖 1/36、漂移未稳定化、契约视图未接自检页、final3 reject）已单列。
-- 待决策：金标冻结、review_model 接线、多模态、真机项未动。
+**2026-12-15 PRD ground-truth 审计返工（提交 `0dc3898`、`92e4f0e`、`e725150`、`680af3b`、`03ac0cf`、`a589e9f`、`18bac12`、`602d981`、`cf1fe02`、`e2ecf60`、`5e95611`、`cbc684b`、`87c05e2`、`f0dc37f`）**
+- 权限硬门（第一轮）：PRD 4.2.8 权限矩阵推角色，缺角色账号起初在用例里写待补/执行受阻；`strip_legacy` 清旧稿；只读查询不误伤。
+- 环境分层（第二轮 `cf1fe02`）：`pre_fill` 前置只写「需具备「角色」权限的账号登录（执行「操作」）」；账号是否可用交给独立「执行就绪」sheet（`exec_blocked.readiness`），不再改写用例预期/备注/优先级；`rule_ledger` 不因执行受阻压强覆盖；旧稿 max 清零。`recalc_roles` r1 25 条/27 条全部受阻、bad=0。
+- 审计防假绿：维度终检只读标题+步骤（A/D/I 如实缺）；`chain_dup.semantic_dup` 判重；`audit8_judge.hollow_lines` 报空心；自检页常驻「空心残句」「本次章节」行；重算分母恒 75；final2 r1 负样本（A/I 0、重复 6 对、空心 4 条）进 `gold_regression`。
+- 规则与契约：冻结 36 条原子规则；`rule_ledger.link_atomic` 四档；生成契约注入由 `TESTPLATFORM_CONTRACT_AB` 控制（默认开，0 关）；final3 重算 r1 强覆盖 17/36、r2 14/36，空心 7/9 条，重复 1/5 对；均 reject。
+- final4 契约 A/B（`data/eval/gen_upgrade/final4/r1|r2`）：r1 A_off 27 条/686.3s/6 calls/强 15/36/重复 1/空心 0/审计19 pass；B_on 26 条/140.3s/12 calls/强 18/36/重复 4/空心 1/审计18 conditional。r2 A_off 27 条/131.1s/11 calls/强 14/36/重复 9/空心 4/审计17 conditional；r2 B_on 27 条/182.6s/12 calls/强 17/36/重复 5/空心 4/审计17 conditional（首次运行因 write_cases 非法 JSON 触发 GraphRecursionError、返修阶段挂起已终止，失败日志留 `final4/r2/B_contract_on_failed.log`，重跑成功）。契约注入两轮强覆盖 +3（均值 14.5→17.5），但规则命中/审计不占优、稳定性有波动；模型链未动，开关维持默认开交用户裁决。
+- 门禁：pytest `3074 passed / 2 skipped`（0 failed）；gold Y 21/21、N 9/10 + 负样本通过；通用性双域 6/6、5/5、违规 0。
+- 报告 `docs/reviews/gen_upgrade_20261215_PRD审计返工报告.md`；未达标（A/D/I 缺维、强覆盖 <36、契约 B 重复/空心偏高、漂移未稳定化）单列。
 
 **2026-12-15 六步收口（外部架构评审裁剪版）**
 - 提交：`1c894e9`（步1 指纹/漂移+判重）、`7ccc1ba`（步2 权限/角色 V15/V16+执行受阻）、`73ddc87`（步1 维度终检）、`d8b2300`（步3 契约视图）、`f5a8862`（步4 台账多对多）、`a260cf4`（步5 JobContext+项目锁）、`6ccb2ba`（_work 锁句柄修复）、`0ef63f4`（README/PROJECT_PROMPT 六步口径）、本报告提交。

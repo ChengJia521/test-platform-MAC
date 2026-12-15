@@ -405,12 +405,15 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 
 ### 2026-12-15 PRD ground-truth 审计返工口径（改这些位置要看）
 
-1. **角色硬门入口**：`validity_guards.matrix_rows/role_plan/known_roles` 解析 PRD 权限矩阵；`pre_fill.fill` 按 `role_plan(allowed)` 与档案账号做包含匹配，缺角色写待补行；`exec_blocked.mark` 对缺角色标执行受阻并降 P1，角色别名按包含匹配（`_missing_roles`）。
+1. **角色硬门入口**：`validity_guards.matrix_rows/role_plan/known_roles` 解析 PRD 权限矩阵；`pre_fill.fill` 只按 `role_plan(allowed)` 写「需具备「角色」权限的账号登录（执行「操作」）」，不写账号实例/待补/受阻；缺角色由 `exec_blocked.readiness` 输出独立「执行就绪」sheet，`strip_legacy` 清旧执行受阻/待补备注并恢复被降的 P1；`rule_ledger._rule_hit` 不因执行受阻压强覆盖。
 2. **自检回写**：`scripts/refresh_selfcheck.py` 会执行写盘装配并把用例改动落回 xlsx；重算 final2 需用完整 PRD 需求文本（kb 每章是含 `text` 的 dict）。
 3. **审计防假绿**：`dimensions.infer_dims` 只读标题+步骤；`chain_dup.semantic_dup` 做跨标题语义判重；`audit8_judge.hollow_lines` 报空心残句；负样本 `data/eval/gold/audit_negative.json` 接 `gold_regression.py`。
 4. **规则清单与契约**：`data/eval/gen_upgrade/atomic_rules/*.json` 为冻结原子规则（36 条）；`rule_ledger.link_atomic` 四档强弱；`graph_run` 注入规则契约；`test_outline` 把 force_tp 规则补进 TP；`case_validity` V17 管虚构控件硬校验。
 5. **稳定场景指纹**：`case_dedup.scene_id` 由归一标题+步骤对象集合生成；漂移只报不删。
-6. **收口标准**：以「独立 ground-truth 审计通过」为准——PRD 原文逐条对照，自检页必须如实暴露维度缺口、规则缺口、重复、空心与执行受阻；不得只看门禁变绿或刷分。
+6. **收口标准**：以「独立 ground-truth 审计通过」为准——PRD 原文逐条对照，自检页必须如实暴露维度缺口、规则缺口、重复、空心与执行受阻；不得只看门禁变绿或刷分；执行受阻是环境能力评估，与页面/用例长度无关，不得据此压缩前置或预期。
+7. **环境分层**：页面与用例只声明角色级权限需求；账号是否登记交给独立执行就绪表，生成交付门与测试环境能力解耦；前置四要素仍经 `pre_fill.fill_for_meta` 唯一入口。
+8. **重算口径**：自检页写「本次章节」行，`refresh_selfcheck._meta_from/refresh` 优先继承章节号（CLI `--chapters`），重算分母恒等于本次章节，不回退整份需求；`refresh_derived` 重建全部附加页（含执行就绪）。
+9. **契约 A/B**：`rule_ledger.contract_enabled()` 受 `TESTPLATFORM_CONTRACT_AB` 控制（默认开，0 关）；只切换规则契约块进/不进首轮 prompt，模型链/温度/预算不变；A/B json 同口径记录强覆盖、规则命中、重复、空心、维度缺口、审计8；只有真实提升才允许改默认。
 
 ### 修补栈冻结（2026-12-14 五阶段收口后，别再平行造第二套）
 
