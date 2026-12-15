@@ -263,6 +263,19 @@ config/ 与侦察表，不改代码。
 且跑前设 `TEST_PLATFORM_PROJECTS_DIR` 指向副本根；实测数据与结论见
 `docs/reviews/gen_upgrade_20261214_AB2_模型链.md`；五阶段收口全表与回滚点见 `docs/reviews/gen_upgrade_20261214_五阶段收口报告.md`。**改完保存即生效，不用重启、不用改代码。**
 
+### 用例生成一致性/可追溯六步（2026-12-15 评审裁剪版）
+
+| 步骤 | 通俗说明 | 入口 |
+|---|---|---|
+| 维度终检 | PRD 有要求、本批 0 条的维度在判定里点名并压到 ≤conditional | `core/generator/dimensions.py::requirement_dims/coverage_counts`、`delivery_verdict.dim_text` |
+| 两轮漂移+场景判重 | 自检页报「两轮漂移率」、疑似重复对（只报不删） | `core/generator/case_dedup.py`、`chain_dup.py`、`write_recover.drift_row/dup_pairs` |
+| 权限/角色硬校验 | V15 操作角色须在权限矩阵/环境档案内，V16 控件存在与类型匹配；无账号走执行受阻不阻断 | `core/generator/case_validity.py`、`core/generator/exec_blocked.py` |
+| 契约视图 | 角色/控件/字段/状态/出处/置信度统一聚合，低置信一律标待确认、不当断言 | `core/generator/contract_view.py` |
+| 多对多追溯 | 用例↔测试点↔原子规则，分强/弱/未覆盖/不可页面验证，错挂与弱匹配不计强覆盖 | `core/generator/rule_ledger.py::link_matrix` |
+| JobContext | 显式任务上下文 + 项目级锁（同项目同时只跑一个任务） | `core/agents/case_agent/tools_context.py::JobContext/begin_job/end_job` |
+
+验收归档 `data/eval/gen_upgrade/final2/`；详细口径见 `docs/PROJECT_PROMPT.md`「2026-12-15 六步口径」。
+
 ## 知识库也按项目分文件（`data/kb/`）
 
 学习线攒下来的东西——历史金标用例、评审反馈、评审规则、用户修正样例、PRD 章节

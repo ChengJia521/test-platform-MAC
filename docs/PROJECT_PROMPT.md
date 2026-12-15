@@ -383,6 +383,26 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 跑验证要读真实项目历史数据时用 `TEST_PLATFORM_PROJECTS_DIR=data/eval/_tmp_projects`
 指向评估区副本，别往 `data/projects/` 里放副本。
 
+### 2026-12-15 六步口径（外部架构评审裁剪版，改这六处要连带看）
+
+1. **业务维度终检**：`dimensions.requirement_dims(requirement)` 判断 PRD 要求哪些维度，
+   本批某维度 0 条时判定写入 `metrics.dim_endcheck` 并降到 ≤conditional（不新增硬拦）；
+   自检页「维度终检」行同源。别用审计分代替它。
+2. **两轮漂移只报不删**：同编号同标题跨轮算漂移，`write_recover.drift_row` 出行；
+   场景判重复用标题归一化+步骤对象集合，重复对进自检页「疑似重复」，去重前后条数都要报。
+3. **权限/控件硬校验只认现有来源**：V15 角色必须在权限矩阵或环境档案账号里；V16 控件须
+   在 page_facts 登记且类型匹配；PRD 没给的角色无账号时走 `exec_blocked` 标「执行受阻」，
+   不阻断整稿；只有明确业务冲突才 fail-closed。
+4. **契约视图不另建抽取链**：`contract_view.build` 只聚合 req_structure/field_spec/page_facts/
+   chapter_kind/权限矩阵/环境档案；低置信（缺约束、猜测角色、未登记控件）一律 status=待确认、
+   assertable=False，禁止升级成断言。
+5. **多对多追溯复用现有台账**：`rule_ledger.link_matrix` 四档 strong/weak/uncovered/no_page；
+   req_id 指向但正文相似度低于阈值算错挂、仅语义沾边算弱匹配，两者都不计强覆盖；边要带
+   用例断言与需求原文出处，`by_tp`/`by_case` 双向可回查。
+6. **JobContext + 项目级锁**：生成任务用 `tools_context.begin_job/end_job` 包住，同项目同时只
+   允许一个任务；兜底上下文和大纲/章节范围挂到 JobContext，新线程从当前任务种子读取，
+   不要再新增进程级全局变量。
+
 ### 修补栈冻结（2026-12-14 五阶段收口后，别再平行造第二套）
 
 | 关注点 | 唯一入口 | 禁止 |
@@ -396,6 +416,11 @@ data/reports/<项目>-<日期>/{allure-results/, report.html}
 | KB/RAG 注入与零命中原因 | `core/generator/lesson_inject.kb_recall` + `tools_meta.rag_status` | 静默跳过检索 |
 | T-xx 答复补用例 | `scripts/txx_close.py` / `web/txx_views.py`（默认 dry-run，带 req_id 走漏斗） | 直接 append xlsx 绕过写盘漏斗 |
 | Web 页面 | `web/app2_*.py` 职责模块 + `web/app2.py` 门面 | 把逻辑堆回 app2.py（≤400 行闸）或另起 `app2b.py` |
+| 业务维度终检 | `core/generator/dimensions.py` + `delivery_verdict.dim_text` | 另建覆盖率分母或把维度缺失当硬拦 |
+| 权限/角色/控件校验 | `core/generator/case_validity.py`（V15/V16）+ `exec_blocked` | 为单个项目写角色特判或把无账号判成失败用例 |
+| 契约视图 | `core/generator/contract_view.py` | 另起抽取链或把低置信项升级为断言 |
+| 多对多追溯 | `core/generator/rule_ledger.py::link_matrix` | 把语义沾边/错挂算强覆盖 |
+| 任务上下文与项目锁 | `core/agents/case_agent/tools_context.py`（JobContext） | 新增进程级全局兜底或并跑多项目 |
 
 ## 六、目录结构
 
