@@ -222,7 +222,7 @@ def write_cases(cases_json: str, mode: str = "generate", target_run_id: str = ""
         # 没登记账号的权限类用例标「执行受阻」并让出 P0：跑不了的用例不该占最高档。
         try:
             from core.generator import exec_blocked as _eb
-            _eb.mark(cases, project)
+            _eb.mark(cases, project, str(_ctx_box().get("requirement") or ""))
         except Exception:  # noqa: BLE001  标记是增强，失败不该挡落库
             pass
         # 大纲覆盖校验：read_chapter 给了 TP-xx 清单，这里点名没被任何用例覆盖的点。

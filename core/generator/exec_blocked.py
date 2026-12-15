@@ -17,6 +17,7 @@ import re
 
 _PERM_NEED = re.compile(r"无权限|越权|未授权|无该模块|没有权限|无操作权限")
 _BLOCK_NOTE = "执行受阻：项目未登记可用账号（需补无权限/受限账号后执行）"
+_BLOCK_ROLE = "执行受阻：项目未登记该角色账号（需补账号后执行）"
 
 
 def _accounts(project: str) -> list:
@@ -41,21 +42,50 @@ def needs_perm_account(case: dict) -> bool:
     return bool(_PERM_NEED.search(text))
 
 
-def mark(cases: list[dict], project: str = "") -> int:
-    """就地把「要受限账号但项目没账号」的用例标执行受阻并降出 P0，返回改了几条。"""
-    if not cases or _accounts(project):
+def _missing_roles(case: dict, project: str, requirement: str,
+                   accounts: list) -> list[str]:
+    """用例用到的角色在项目账号里找不到（账号名/角色名任一包含即算有）。"""
+    try:
+        from core.generator import validity_guards as _vg
+        known = _vg.known_roles(requirement or "", project)
+        found, extracted = _vg._roles_in(case, known)
+    except Exception:  # noqa: BLE001 角色清单解析失败时按无角色冲突处理
+        found, extracted = [], []
+    avail = set()
+    for a in accounts or []:
+        if isinstance(a, dict):
+            for k in ("role", "user"):
+                v = str(a.get(k) or "").strip()
+                if v:
+                    avail.add(v)
+    def _has(r: str) -> bool:
+        return any(r == a or r in a or a in r for a in avail)
+    return [r for r in list(found) + list(extracted) if not _has(r)]
+
+
+def mark(cases: list[dict], project: str = "", requirement: str = "") -> int:
+    """就地把跑不了的用例标执行受阻并降出 P0，返回改了几条。"""
+    if not cases:
         return 0
+    accounts = _accounts(project)
     n = 0
     for case in cases:
-        if not needs_perm_account(case):
-            continue
+        if not accounts:
+            if not needs_perm_account(case):
+                continue
+            note = _BLOCK_NOTE
+        else:
+            miss = _missing_roles(case, project, requirement, accounts)
+            if not miss:
+                continue
+            note = _BLOCK_ROLE + "：" + "、".join(miss)
         changed = False
         if str(case.get("优先级") or "").strip().upper() == "P0":
             case["优先级"] = "P1"
             changed = True
-        note = str(case.get("备注") or "").strip()
-        if _BLOCK_NOTE not in note:
-            case["备注"] = (note + "；" + _BLOCK_NOTE) if note else _BLOCK_NOTE
+        old = str(case.get("备注") or "").strip()
+        if note not in old:
+            case["备注"] = (old + "；" + note) if old else note
             changed = True
         n += 1 if changed else 0
     return n

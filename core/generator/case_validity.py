@@ -204,10 +204,12 @@ RULES = {
     "V12": "预期自相矛盾（既断言列表有既有记录，又断言列表 0 条）",
     "V13": "预期写死环境数据条数（前置条数与预期绝对条数不一致）",
     "V14": "权限盲区（无权限账号前置却预期可正常打开/执行）",
+    "V15": "角色权限与需求权限矩阵冲突（矩阵禁用的角色执行该操作且预期放行）",
+    "V16": "控件类型不匹配（对按钮执行输入/选择操作）",
 }
 
 
-def judge(case: dict, requirement: str = "") -> list[str]:
+def judge(case: dict, requirement: str = "", project: str = "") -> list[str]:
     """单条用例 → 问题码列表；空列表表示成立。"""
     bad: list[str] = []
     steps = _lines(case.get("测试步骤"))
@@ -287,6 +289,11 @@ def judge(case: dict, requirement: str = "") -> list[str]:
             if m.size >= 18:
                 bad.append("V9")
                 break
+    try:
+        from core.generator import validity_guards as _vg
+        bad.extend(_vg.check(case, requirement, project).get("hard") or [])
+    except Exception:  # noqa: BLE001  增强校验失败不挡主判定
+        pass
     return sorted(set(bad))
 
 
@@ -318,16 +325,24 @@ def _bigrams(text: str) -> set[str]:
     return {t[i:i + 2] for i in range(len(t) - 1)}
 
 
-def judge_batch(cases: list[dict], requirement: str = "") -> dict:
-    """整批判定；返回逐条问题 + 按规则统计 + 重复组。"""
+def judge_batch(cases: list[dict], requirement: str = "",
+                project: str = "") -> dict:
+    """整批判定；返回逐条问题 + 按规则统计 + 重复组 + 模糊提示。"""
     detail: list[dict] = []
     groups: dict[tuple, list[str]] = defaultdict(list)
+    wand: list[dict] = []
     for c in cases or []:
         cid = str(c.get("用例编号") or c.get("用例标题") or "?")
         groups[_key(c)].append(cid)
-        bad = judge(c, requirement)
+        bad = judge(c, requirement, project)
         detail.append({"id": cid, "title": str(c.get("用例标题") or ""),
                        "rules": bad})
+        try:
+            from core.generator import validity_guards as _vg
+            for r, note in _vg.warnings(c, requirement, project):
+                wand.append({"id": cid, "rule": r, "note": note})
+        except Exception:  # noqa: BLE001 成立性补充校验失败按无额外坏码处理
+            pass
     dup = {k: v for k, v in groups.items() if len(v) > 1}
     dup_ids = {cid for ids in dup.values() for cid in ids}
     for d in detail:
@@ -346,4 +361,7 @@ def judge_batch(cases: list[dict], requirement: str = "") -> dict:
         "duplicate_groups": len(dup),
         "details": bad_rows,
         "rules": RULES,
+        "warnings": {r: sum(1 for w in wand if w["rule"] == r)
+                     for r in sorted({w["rule"] for w in wand})},
+        "warning_details": wand,
     }

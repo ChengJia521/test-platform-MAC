@@ -125,6 +125,15 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "",
                "flow_missing": len(fg.get("missing") or []),
                "flow_note": str(fg.get("note") or "")}
 
+    conflicts: dict[str, int] = {}
+    try:
+        from core.generator import case_validity as _cv
+        cv = _cv.judge_batch(items, requirement or "", project or "")
+        conflicts = {k: int(v) for k, v in (cv.get("by_rule") or {}).items()
+                     if k in ("V15", "V16")}
+    except Exception:  # noqa: BLE001 成立性冲突检查失败不制造额外理由
+        conflicts = {}
+    metrics["validity_conflicts"] = conflicts
     reasons: list[str] = []
     for dim in anomalies:
         ev = next((str(s.get("evidence") or "") for s in scores
@@ -179,9 +188,16 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "",
             metrics["gap_points_real"], metrics["gap_points_total"],
             ratio * 100, ids or "（编号缺失）"))
 
+    if conflicts:
+        _ids = [str(d.get("id") or "") for d in (cv.get("details") or [])[: _TOP]
+                if set(d.get("rules") or []) & {"V15", "V16"}]
+        _rules = "、".join("%s %d" % (k, v) for k, v in conflicts.items())
+        reasons.append("明确成立性冲突 %d 条（%s），不得交付：%s" % (
+            sum(conflicts.values()), _rules, "、".join(_ids)))
     hard = (bool(zero) or bool(anomalies)
             or (eff_total is not None and eff_total < _TOTAL_MIN)
             or bool(empty_steps) or bool(empty_exp)
+            or bool(conflicts)
             or ratio > _POINTS_REJECT)
     if hard:
         level = "reject"

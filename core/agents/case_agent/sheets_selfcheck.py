@@ -77,14 +77,13 @@ def _validity_rows(cases: list[dict], meta: dict) -> list[tuple[str, str]]:
     """
     try:
         from core.generator import case_validity as _cv
-        res = _cv.judge_batch(cases, str(meta.get("requirement") or ""))
-        head = (f"成立 {res['valid']}/{res['total']} 条，重复覆盖组 {res['duplicate_groups']} 组"
-                if res["invalid"] else
-                f"成立 {res['valid']}/{res['total']} 条（四问全部通过）")
-        # 「全部通过」只说明句子是条用例，**不说明句子里的名字页面上真有**。
-        # 不加这句解释，评审会拿它去对冲下面「页面名编造 N 处」（实测被这么问过）。
+        res = _cv.judge_batch(cases, str(meta.get("requirement") or ""), str(meta.get("project") or ""))
+        head = (f"成立 {res['valid']}/{res['total']} 条，重复覆盖组 {res['duplicate_groups']} 组" if res["invalid"] else f"成立 {res['valid']}/{res['total']} 条（四问全部通过）")
+        # 「全部通过」不代表名字真在页面上，见「事实核对」维；提示行只报模糊问题不入坏码。
         head += "；本行只判「是不是一条用例」，名字/数值有没有出处见「事实核对」维"
         rows = [("成立性核对（V1-V10）", head)]
+        if res.get("warnings"):
+            rows.append(("成立性提示（V15/V16）", "｜".join(f"{k} {v} 条" for k, v in res["warnings"].items())))
         for k, v in res["by_rule"].items():
             rows.append((f"成立性 {k} {_cv.RULES[k]}", f"{v} 条"))
         # 前置要素覆盖：只做提示行，不进 judge 的成立/不成立（那是布尔结论，
