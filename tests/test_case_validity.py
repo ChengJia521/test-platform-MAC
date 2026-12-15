@@ -263,3 +263,98 @@ def test_v12_只有单侧断言不判():
     """只有 0 条、或只有既有记录，都不构成自相矛盾。"""
     assert "V12" not in judge(_case(预期结果="1、列表显示 0 条记录"))
     assert "V12" not in judge(_case(预期结果="1、列表展示已绑定车辆"))
+
+
+# ------------------------------------------------------------------ Round3 PRD 字段守卫
+from datetime import date, timedelta
+
+_REQ_FIELDS = """| 字段名 | 类型 | 必填 | 长度/范围 | 默认值 | 校验规则 | 说明 |
+|---|---|---|---|---|---|---|
+| 授权类型 | 枚举 | 是 | 轨迹授权/整车授权 | 轨迹授权 | 二选一 | 轨迹授权=授权查询某段轨迹；整车授权=授权查询任意轨迹和定位 |
+| 车牌号 | 多选 | 是 | 模糊搜索已绑定车辆，可多选 | — | 每车生成一条授权 | — |
+| 轨迹时间范围 | 日期时间 | 轨迹授权必填 | 开始≥当前-6个日历月；跨度≤168小时 | — | 结束晚于开始；整车授权不填 | — |
+| 是否授权温度数据 | 是/否 | 是 | 是/否 | 否 | 为否时不得展示授权温度数据 | — |
+| 授权对象类型 | 枚举 | 是 | 个人/企业/政务机构/事业单位/个体工商户/农民专业合作社/其他 | 企业 | 二选一 | — |
+| 被授权对象 | 单选 | 是 | 按关键字搜索社会主体 | — | 排除当前主体 | — |
+| 提醒用户 | 多选 | 是 | 所选被授权主体的启用用户 | — | 至少选择1位有效用户 | — |
+| 授权开始时间 | 日期时间 | 是 | — | 当前时间，不可修改 | — | — |
+| 授权截止时间 | 日期时间 | 否 | 晚于开始时间 | — | 可留空表示永久；快捷效期3/7/30/90天自动带出 | — |
+| 授权状态 | 枚举 | 系统 | 生效中/已失效/已解除/待生效 | 生效中 | 按效期、解除及来源绑定有效性确定 | — |
+"""
+
+
+def _future_case(title="【正向】新增授权", steps=None, expects=None, pre=None):
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    base = [
+        "选择「授权类型」为轨迹授权",
+        "选择「车牌号」为车辆A",
+        "输入「轨迹时间范围」为%s 至 %s" % (tomorrow, (date.today() + timedelta(days=2)).isoformat()),
+        "选择「是否授权温度数据」为是",
+        "选择「授权对象类型」为企业",
+        "选择「被授权对象」为企业A",
+        "选择「提醒用户」为用户A",
+        "输入「授权开始时间」为%s" % tomorrow,
+    ]
+    return {"用例标题": title, "前置条件": pre or "前置条件：已登录具备授权操作权限的账号，已选择有效车辆",
+            "测试步骤": "；".join(steps if steps is not None else base),
+            "预期结果": expects or "保存成功，授权状态显示为「生效中」"}
+
+
+def test_invalid_enum_value_blocks_ready():
+    from core.generator.case_validity import judge
+    c = _future_case(steps=[
+        "选择「授权类型」为轨迹授权", "选择「车牌号」为车辆A",
+        "输入「轨迹时间范围」为%s 至 %s" % ((date.today() + timedelta(days=1)).isoformat(),
+                                        (date.today() + timedelta(days=2)).isoformat()),
+        "选择「是否授权温度数据」为是", "选择「授权对象类型」为社会主体",
+        "选择「被授权对象」为企业A", "选择「提醒用户」为用户A",
+        "输入「授权开始时间」为%s" % (date.today() + timedelta(days=1)).isoformat(),
+    ])
+    assert "V16" in judge(c, _REQ_FIELDS)
+
+
+def test_success_case_missing_required_field_blocks_ready():
+    from core.generator.case_validity import judge
+    c = _future_case(steps=[
+        "选择「授权类型」为轨迹授权", "选择「车牌号」为车辆A",
+        "输入「轨迹时间范围」为%s 至 %s" % ((date.today() + timedelta(days=1)).isoformat(),
+                                        (date.today() + timedelta(days=2)).isoformat()),
+        "选择「是否授权温度数据」为是", "选择「授权对象类型」为企业",
+        "输入「授权开始时间」为%s" % (date.today() + timedelta(days=1)).isoformat(),
+    ])
+    assert "V15" in judge(c, _REQ_FIELDS)
+
+
+def test_expired_date_success_case_blocks_ready():
+    from core.generator.case_validity import judge
+    c = _future_case(steps=[
+        "选择「授权类型」为轨迹授权", "选择「车牌号」为车辆A",
+        "输入「轨迹时间范围」为2020-01-01 至 2020-01-02",
+        "选择「是否授权温度数据」为是", "选择「授权对象类型」为企业",
+        "选择「被授权对象」为企业A", "选择「提醒用户」为用户A",
+        "输入「授权开始时间」为2020-01-01",
+    ])
+    assert "V15" in judge(c, _REQ_FIELDS)
+
+
+def test_state_precondition_conflict_blocks_ready():
+    from core.generator.case_validity import judge
+    c = {"用例标题": "【正向】查询已失效授权", "前置条件": "授权状态为已失效，前置数据已准备",
+         "测试步骤": "点击【查询】", "预期结果": "授权状态显示为「生效中」"}
+    assert "V15" in judge(c, _REQ_FIELDS)
+
+
+def test_enum_field_rejects_free_text_operation():
+    from core.generator.case_validity import judge
+    c = _future_case(steps=[
+        "在「授权对象类型」输入框输入「社会主体」",
+    ])
+    assert "V16" in judge(c, _REQ_FIELDS)
+
+
+def test_unknown_control_name_blocks_ready():
+    from core.generator.case_validity import judge
+    c = _future_case(steps=[
+        "在「授权列表/页签数量查询输入框」输入「abc」",
+    ], expects="查询成功，页面展示查询结果")
+    assert "V16" in judge(c, _REQ_FIELDS)
