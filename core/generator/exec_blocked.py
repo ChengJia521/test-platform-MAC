@@ -49,6 +49,10 @@ def _missing_roles(case: dict, project: str, requirement: str,
         from core.generator import validity_guards as _vg
         known = _vg.known_roles(requirement or "", project)
         found, extracted = _vg._roles_in(case, known)
+        # pre_fill 把账号行改成「待补「角色」角色账号…」后，角色抽取要认得这一形态
+        import re as _re
+        text = str(case.get("前置条件") or "") + " " + str(case.get("测试步骤") or "")
+        extracted = list(extracted) + _re.findall(r"待补「([^」]+)」角色账号", text)
         plan = _vg.role_plan(case, requirement or "", project)
     except Exception:  # noqa: BLE001 角色清单解析失败时按无角色冲突处理
         found, extracted, plan = [], [], {}

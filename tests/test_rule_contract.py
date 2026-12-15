@@ -79,3 +79,14 @@ def test_blocked_prefix_survives_repair_without_duplication():
     r = repair.repair([c])[0]
     assert r["预期结果"].count("【执行受阻") == 1
     assert r["预期结果"].startswith("【执行受阻")
+
+
+
+def test_pending_role_line_is_seen_as_missing_role():
+    from core.generator import exec_blocked as eb
+    c = {"用例编号": "UI-002", "用例标题": "【正向】新增授权",
+         "前置条件": "1. 账号与角色：待补「冷链企业用户」角色账号（执行受阻，需补账号后执行）",
+         "测试步骤": "1、点击新增授权", "预期结果": "1、页面提示提交成功",
+         "优先级": "P0", "备注": ""}
+    miss = eb._missing_roles(c, "_eval_gen_upgrade", "", [{"role": "平台运营"}])
+    assert "冷链企业用户" in miss
