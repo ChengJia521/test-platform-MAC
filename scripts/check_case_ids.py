@@ -39,11 +39,9 @@ def scan(path: str):
         data = list(ws.iter_rows(values_only=True))
         col = None
         for r in data[:HEAD_SCAN]:
-            for j, v in enumerate(r):
-                if isinstance(v, str) and v.strip() == ID_COL:
-                    col = j
-                    break
-            if col is not None:
+            names = [v.strip() if isinstance(v, str) else "" for v in r]
+            if ID_COL in names and "用例标题" in names:
+                col = names.index(ID_COL)
                 break
         if col is None:
             continue
