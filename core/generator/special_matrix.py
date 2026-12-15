@@ -208,7 +208,7 @@ _STATE_PRE = ("已", "未", "被")
 
 def _action_buttons(body: str) -> list[str]:
     lines = str(body or "").splitlines()
-    keep = lambda n: any(n in ln and (not _NAV_CTX.search(ln) or re.search(r"点击|操作|按钮|受限", ln)) for ln in lines)
+    keep = lambda n: any(any(f in ln for f in (f"【{n}】", f"「{n}」", f'"{n}"', f"“{n}”")) and re.search(r"点击|操作|按钮|受限", ln) and not (_NAV_CTX.search(ln) and not re.search(r"点击|按钮|受限", ln)) for ln in lines)
     return list(dict.fromkeys(n for n in buttons(body) if keep(n)))
 
 def _matrix_ops(body: str) -> list[str] | None:

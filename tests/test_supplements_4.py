@@ -189,6 +189,42 @@ def test_permission_matrix_does_not_treat_navigation_as_button():
     assert all("点击【运踪授权】" not in r["测试步骤"] for r in rows)
 
 
+def test_navigation_entry_not_promoted_by_other_line_substring():
+    body = ("前置条件：新增须有包含第三方运踪授权权利的车主长期许可，方可操作。\n"
+            "触发方式（入口）：用户端导航\"运踪授权\"进入页面。\n"
+            "权限要求：仅管理员可操作。\n")
+    rows = special_matrix.permission_cases(body, [], "运踪授权", "运踪授权")
+    for r in rows:
+        assert "运踪授权" not in r["用例标题"]
+        assert "点击【运踪授权】" not in r["测试步骤"]
+    deps = special_matrix.dependency_cases(body, [], "运踪授权", "运踪授权")
+    for r in deps:
+        assert "点击【运踪授权】" not in r["测试步骤"]
+
+
+def test_real_clicked_button_is_preserved():
+    body = ("权限要求：仅管理员可操作。\n"
+            "点击【提交】后完成授权。\n"
+            "触发方式（入口）：用户端导航\"提交\"进入页面。\n")
+    rows = special_matrix.permission_cases(body, [], "运踪授权", "运踪授权")
+    assert any("提交" in r["用例标题"] for r in rows)
+    assert any("点击【提交】" in r["测试步骤"] for r in rows)
+
+
+def test_real_cold_chain_requirement_has_no_navigation_click():
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    data = json.loads((root / "data/kb/prd_baseline_chapters/冷链物流综合平台.json")
+                      .read_text(encoding="utf-8"))
+    body = data["4.2.2"]["text"]
+    rows, _ = special_matrix.supplement(body, [])
+    for r in rows:
+        assert "点击【运踪授权】" not in r["测试步骤"]
+        if "权限-" in r["用例标题"] or "依赖-" in r["用例标题"]:
+            assert "运踪授权" not in r["用例标题"]
+
+
 def test_permission_case_without_action_evidence_does_not_click_query():
     rows = special_matrix.permission_cases("权限要求：仅管理员可操作", [], "M", "M")
     assert all("点击【查询】" not in r["测试步骤"] for r in rows)
