@@ -59,6 +59,25 @@ def test_selfcheck_has_scenario_row():
     assert any(k == "权限/依赖/幂等场景覆盖" for k, _ in got)
 
 
+def test_supplement_uses_section_title_signals():
+    req = ("# 运踪授权\n\n## 4.2.8 （8）权限矩阵\n仅管理员可操作\n\n"
+           "## 4.2.2 （2）前置条件与触发方式\n须先绑定车辆\n")
+    cases = [{"模块": "运踪授权", "页面菜单": "运踪授权",
+              "用例标题": "【正向】新增", "前置条件": "", "测试步骤": "",
+              "预期结果": ""}]
+    rows, stat = special_matrix.supplement(req, cases)
+    titles = [r["用例标题"] for r in rows]
+    assert stat["added"] >= 2
+    assert any("权限-" in t for t in titles)
+    assert any("依赖-" in t for t in titles)
+
+
+def test_scenario_counts_recognizes_restricted_account():
+    case = {"用例标题": "【正向】被授权Tab仅展示有效数据且操作列受限",
+            "前置条件": "账号与角色：需无「解除授权/批量解除」权限的受限账号登录"}
+    assert special_matrix.scenario_counts([case])["权限"] == 1
+
+
 def test_case_json_recovers_fence_and_trailing_comma():
     text = "说明如下\n```json\n[{\"用例标题\": \"甲\",},]\n```\n完"
     obj, err = case_json.load_cases(text)

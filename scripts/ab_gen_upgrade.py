@@ -81,6 +81,8 @@ def _groups(cfg: dict) -> dict:
     g["B_contract_on"] = cn
     # B_full：只把契约切成强契约（整功能单元 + 逐规则断言 + 正反例）
     bf = json.loads(json.dumps(a, ensure_ascii=False))
+    bf["unit_char_limit"] = 40000
+    bf["max_tokens"] = 32000
     bf["_env"] = {"TESTPLATFORM_CONTRACT_AB": "full"}
     g["B_full"] = bf
     return g

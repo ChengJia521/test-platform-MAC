@@ -41,7 +41,7 @@ _TIME_SUFFIX = ("时间", "日期", "时刻", "年月日")
 _TITLE_NOISE = re.compile(r"[\s\d.．、/／\-—_:：()（）【】「」]+")
 
 _PERM_HINT = "权限|越权|未授权|无权|角色".split("|")
-_DEP_HINT = "依赖|前序|必须先|需先|前置流程".split("|")
+_DEP_HINT = "依赖|前序|必须先|需先|前置流程|前置条件".split("|")
 _IDEM_HINT = "幂等|重复提交|重复点击|防重|只写入一次|不重复".split("|")
 
 __all__ = ["build", "security_cases", "idempotent_cases",
@@ -315,7 +315,7 @@ def supplement(requirement: str, cases: list[dict],
         seen = {str(s.get("name") or "") for s in specs}
         specs += [s for s in _fields_from_cases(cases, module)
                   if str(s.get("name") or "") not in seen]
-        rows = build(body, specs, module, menu)
+        rows = build(f"{title}\n{body}", specs, module, menu)
         if rows:
             hits["sections"] += 1
         for c in rows:
@@ -339,11 +339,15 @@ def scenario_counts(cases: list[dict]) -> dict[str, int]:
     out = {"权限": 0, "依赖": 0, "幂等": 0}
     for c in cases or []:
         title = str(c.get("用例标题") or "")
-        if any(k in title for k in "权限|越权|无权".split("|")):
+        text = " ".join(str(c.get(k) or "") for k in
+                        "用例标题 前置条件 测试步骤 预期结果".split())
+        if (any(k in title for k in "权限|越权|无权".split("|"))
+                or re.search(r"无「|无权限|无权|越权|受限账号|无该操作权限", text)):
             out["权限"] += 1
-        if "依赖" in title:
+        if "依赖" in title or re.search(r"依赖|前置条件未|前置流程未|前序未|未满足", text):
             out["依赖"] += 1
-        if any(k in title for k in "幂等|重复提交|重复点击".split("|")):
+        if (any(k in title for k in "幂等|重复提交|重复点击".split("|"))
+                or re.search(r"幂等|重复提交|重复点击|连续两次", text)):
             out["幂等"] += 1
     return out
 
