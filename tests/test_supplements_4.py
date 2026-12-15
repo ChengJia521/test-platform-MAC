@@ -702,3 +702,63 @@ def test_pending_non_click_case_is_not_coverage():
             "预期结果": "有权限时新增授权成功。"}
     assert special_matrix.permission_ops([case]) == {}
     assert special_matrix.scenario_counts([case])["权限"] == 0
+
+
+def test_matrix_operation_and_body_operation_are_deduplicated():
+    root = __import__("pathlib").Path(__file__).resolve().parents[1]
+    data = json.loads((root / "data/kb/prd_baseline_chapters/冷链物流综合平台.json")
+                      .read_text(encoding="utf-8"))
+    req = ("# 运踪授权\n\n## 4.2.2 （2）前置条件与触发方式\n"
+           + data["4.2.2"]["text"] + "\n\n## 4.2.8 （8）权限矩阵\n"
+           + data["4.2.8"]["text"])
+    cases = [{"模块": "运踪授权", "页面菜单": "运踪授权",
+              "用例标题": "【正向】授权列表查询",
+              "前置条件": "", "测试步骤": "", "预期结果": ""}]
+    rows, _ = special_matrix.supplement(req, cases)
+    perms = [r for r in rows if "权限-" in r["用例标题"]]
+    titles = [r["用例标题"] for r in perms]
+    expected = {f"【异常】权限-无「{op}」权限时禁止执行"
+                for op in ("新增授权", "修改授权", "重新授权/批量重新授权",
+                           "解除授权/批量解除", "授权导入")}
+    assert set(titles) == expected, titles
+    assert len(perms) == 5, titles
+
+
+def test_ambiguous_body_operation_is_not_merged():
+    req = ("# 运踪授权\n\n## 4.2.2 前置条件\n权限要求：仅管理员可操作。"
+           "受限操作：【授权】。\n\n## 4.2.8 权限矩阵\n"
+           "| 操作/角色 | 企业用户 | 管理员 |\n|---|---|---|\n"
+           "| 授权导入 | √ | — |\n| 授权导出 | √ | — |\n")
+    cases = [{"模块": "运踪授权", "页面菜单": "运踪授权",
+              "用例标题": "【正向】授权列表查询",
+              "前置条件": "", "测试步骤": "", "预期结果": ""}]
+    rows, _ = special_matrix.supplement(req, cases)
+    perms = [r for r in rows if "权限-" in r["用例标题"]]
+    titles = [r["用例标题"] for r in perms]
+    assert "【异常】权限-无「授权」权限时禁止执行" in titles, titles
+    assert "【异常】权限-无「授权导入」权限时禁止执行" in titles, titles
+    assert "【异常】权限-无「授权导出」权限时禁止执行" in titles, titles
+    assert len(perms) == 3, titles
+    ambiguous = next(r for r in perms if "无「授权」" in r["用例标题"])
+    assert "歧义" in ambiguous["备注"]
+
+
+def test_other_module_operation_name_is_not_rewritten():
+    req = ("# 授权管理\n\n## 4.2.8 授权管理权限矩阵\n"
+           "| 操作/角色 | 企业用户 | 管理员 |\n|---|---|---|\n"
+           "| 授权导入 | √ | — |\n\n"
+           "# 车辆管理\n\n## 4.2.2 车辆管理前置条件\n"
+           "权限要求：仅管理员可操作。受限操作：【导入】。\n")
+    cases = [
+        {"模块": "授权管理", "页面菜单": "授权管理",
+         "用例标题": "【正向】授权管理查询",
+         "前置条件": "", "测试步骤": "", "预期结果": ""},
+        {"模块": "车辆管理", "页面菜单": "车辆管理",
+         "用例标题": "【正向】车辆管理查询",
+         "前置条件": "", "测试步骤": "", "预期结果": ""},
+    ]
+    rows, _ = special_matrix.supplement(req, cases)
+    perms = [r for r in rows if "权限-" in r["用例标题"]]
+    titles = [r["用例标题"] for r in perms]
+    assert "【异常】权限-无「授权导入」权限时禁止执行" in titles, titles
+    assert "【异常】权限-无「导入」权限时禁止执行" in titles, titles

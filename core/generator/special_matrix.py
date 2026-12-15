@@ -209,8 +209,19 @@ def _pending(kind: str, module: str, menu: str, steps: list[str]) -> list[dict]:
                   "P1", note="PRD 写了该专项信号但未写明具体操作，操作名称待确认",
                   pre="1. 已登录并进入对应功能页。\n2. 已准备对应账号与前置数据。")]
 
+def _canonical_permission_op(op: str, canonical: list[str] | None) -> tuple[str, bool]:
+    """正文操作归并到本次需求矩阵的规范操作名；多个候选时不猜。"""
+    if not canonical or op in canonical:
+        return op, False
+    hits = [c for c in canonical if c and (op in c or c in op)]
+    if len(hits) == 1:
+        return hits[0], False
+    return op, len(hits) > 1
+
+
 def permission_cases(text: str, specs: list[dict], module: str,
-                     menu: str, plan: dict | None = None) -> list[dict]:
+                     menu: str, plan: dict | None = None,
+                     canonical_ops: list[str] | None = None) -> list[dict]:
     body = str(text or "")
     if not any(s in body for s in _PERM_HINT): return []
     ops = _matrix_ops(body)
@@ -221,13 +232,28 @@ def permission_cases(text: str, specs: list[dict], module: str,
         ops = list(dict.fromkeys(b for b in _action_buttons(body) if not _NON_OP(b)))
         ops = ops or ([act] if act and act in body else [])
     if not ops: return _pending("权限", module, menu, ["使用无该操作权限的账号登录系统。"])
+    ambiguous: set[str] = set()
+    if canonical_ops:
+        merged: list[str] = []
+        for op in ops:
+            normalized, amb = _canonical_permission_op(op, canonical_ops)
+            if amb:
+                ambiguous.add(normalized)
+            if normalized not in merged:
+                merged.append(normalized)
+        ops = merged
     pre = "1. 已登录并进入对应功能页。\n2. 已准备无该操作权限的账号。"
-    return [_case(f"【异常】权限-无「{op}」权限时禁止执行", module, menu,
-                  ["使用无该操作权限的账号登录系统。", _step(op, body)],
-                  [f"「{op}」被拒绝并提示无权限（具体文案以实测为准）。",
-                   "本次操作未产生任何数据变更。"], "P1",
-                  note="权限矩阵以 PRD 为准；受限角色与提示文案以实测为准", pre=pre)
-            for op in ops]
+    out = []
+    for op in ops:
+        note = "权限矩阵以 PRD 为准；受限角色与提示文案以实测为准"
+        if op in ambiguous:
+            note += "；正文操作名在权限矩阵中命中多个操作，存在歧义，保留原名"
+        out.append(_case(f"【异常】权限-无「{op}」权限时禁止执行", module, menu,
+                         ["使用无该操作权限的账号登录系统。", _step(op, body)],
+                         [f"「{op}」被拒绝并提示无权限（具体文案以实测为准）。",
+                          "本次操作未产生任何数据变更。"], "P1",
+                         note=note, pre=pre))
+    return out
 
 _DEP_SPLIT = re.compile(r"[、,，/]|以及|及|和|与|或")
 _DEP_MODAL = re.compile(r"均须|均需|都必须|必须|须先|须|需要|需先|需|方可|才能|依赖|前置流程")
@@ -278,7 +304,8 @@ def dependency_cases(text: str, specs: list[dict], module: str,
 
 # ---------------------------------------------------------------- 汇总入口
 def build(text: str, specs: list[dict], module: str = "",
-          menu: str = "", plan: dict | None = None) -> list[dict]:
+          menu: str = "", plan: dict | None = None,
+          canonical_ops: list[str] | None = None) -> list[dict]:
     """一段需求 → 六类专项用例（每类没信号就返回空列表）。"""
     body = str(text or "")
     plan = plan or {}
@@ -286,7 +313,7 @@ def build(text: str, specs: list[dict], module: str = "",
             + idempotent_cases(body, specs, module, menu, plan)
             + empty_state_cases(body, specs, module, menu, plan)
             + perf_cases(body, specs, module, menu, plan)
-            + permission_cases(body, specs, module, menu, plan)
+            + permission_cases(body, specs, module, menu, plan, canonical_ops)
             + dependency_cases(body, specs, module, menu, plan))
 
 
@@ -343,10 +370,8 @@ def supplement(requirement: str, cases: list[dict],
              for c in cases}
     added: list[dict] = []
     hits = {"sections": 0, "added": 0}
+    resolved: list[tuple[str, str, str]] = []
     for title, body in _fm._scope_sections(requirement):
-        # 动作从本段原文推导后传下去：补出来的权限/依赖/幂等用例必须点这一
-        # 段真正存在的按钮，不能默认【查询】（2026-11-03 真机评估同类问题）。
-        plan = action_plan(f"{title}\n{body}")
         if strict_modules:
             # 标题必须逐字含已有模块名：_match_module 在单模块项目会直接短路
             # （任何标题都算命中），全文版靠它就会给无关章节凭空补用例。
@@ -360,6 +385,17 @@ def supplement(requirement: str, cases: list[dict],
             module = (_fm._match_module(title, names) or _sec.short_title(title)
                       or _fm._by_body(body, names)
                       or (names[0] if names else "专项测试"))
+        resolved.append((title, body, module))
+    canonical: dict[str, list[str]] = {}
+    for title, body, module in resolved:
+        for op in _matrix_ops(body) or []:
+            ops = canonical.setdefault(module, [])
+            if op not in ops:
+                ops.append(op)
+    for title, body, module in resolved:
+        # 动作从本段原文推导后传下去：补出来的权限/依赖/幂等用例必须点这一
+        # 段真正存在的按钮，不能默认【查询】（2026-11-03 真机评估同类问题）。
+        plan = action_plan(f"{title}\n{body}")
         menu = menus.get(module, module)
         # 先放 PRD 抽出的规格（带 cats），再补从用例步骤里回收的字段名：同一个
         # 字段名只认前者——后者没有 cats，「超时时长」这类数字字段会以「自由
@@ -368,7 +404,8 @@ def supplement(requirement: str, cases: list[dict],
         seen = {str(s.get("name") or "") for s in specs}
         specs += [s for s in _fields_from_cases(cases, module)
                   if str(s.get("name") or "") not in seen]
-        rows = build(f"{title}\n{body}", specs, module, menu, plan)
+        rows = build(f"{title}\n{body}", specs, module, menu, plan,
+                     canonical_ops=canonical.get(module))
         if rows:
             hits["sections"] += 1
         for c in rows:
