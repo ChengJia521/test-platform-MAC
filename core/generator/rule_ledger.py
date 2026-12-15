@@ -11,6 +11,8 @@ PRD 一行行点。状态分档完全复用 `traceability.check()`，不另立�
 
 from __future__ import annotations
 
+import re
+
 _BUCKETS = ("covered", "soft_covered", "weak_covered", "boundary",
             "no_page_points")
 
@@ -79,3 +81,110 @@ def rows_for(points: list[dict], cases: list[dict], res: dict) -> list[tuple[str
              + (f"（另有 {len(weak)} 条弱匹配待人工确认，不计覆盖也不算缺口）"
                 if weak else ""))
     return [("需求点覆盖（账本）", cover), row(res, points, cases)]
+
+
+_TP_RE = re.compile(r"TP-\d+")
+_CASE_FIELDS = "用例标题 测试步骤 预期结果 备注".split()
+
+
+def _case_text(case: dict) -> str:
+    return "\n".join(str(case.get(k) or "") for k in _CASE_FIELDS)
+
+
+def _case_id(case: dict) -> str:
+    return str(case.get("用例编号") or case.get("用例标题") or "")[:24]
+
+
+def _tps_of(case: dict) -> list[str]:
+    return _TP_RE.findall(str(case.get("备注") or ""))
+
+
+def _rids_of(case: dict) -> list[str]:
+    raw = str(case.get("req_id") or "")
+    return [x.strip() for x in re.split(r"[,，、;；\s]+", raw) if x.strip()]
+
+
+def link_matrix(points: list[dict], cases: list[dict], soft: float = 0.10,
+                tps: list | None = None, project: str = "") -> dict:
+    """用例↔测试点↔原子规则多对多台账。
+
+    状态只有四档：strong（req_id 明确指派且正文相关）、weak（仅语义/弱匹配或
+    req_id 错挂）、uncovered（无任何命中）、no_page（不可页面验证/平台边界）。
+    错挂与弱匹配都不计强覆盖。每条边都能回指用例断言与需求点原文。
+    """
+    from core.generator import traceability as _tr
+    from core.generator.trace_match import _row_is_boundary, load_boundary_kws
+
+    kws = load_boundary_kws(project)
+    texts = [_case_text(c) for c in cases]
+    case_objs = [(_case_id(c), c) for c in cases]
+    links: list[dict] = []
+    by_case: dict[str, list[str]] = {}
+    by_tp: dict[str, list[str]] = {}
+    tps = list(tps or [])
+    for t in tps:
+        tid = str(t.get("id") if isinstance(t, dict) else t)
+        if tid:
+            by_tp.setdefault(tid, [])
+    for p in points:
+        pid = str(p.get("id") or "")
+        ptext = str(p.get("text") or "")
+        if p.get("page_ok") is False or _row_is_boundary(ptext, kws):
+            links.append({"rule_id": pid, "rule": ptext[:80],
+                          "chapter": str(p.get("chapter") or ""),
+                          "status": "no_page", "cases": []})
+            continue
+        edges: list[dict] = []
+        for cid, c in case_objs:
+            if pid and pid in _rids_of(c):
+                sc = _tr._score(_case_text(c), ptext)
+                strength = "strong" if sc >= soft else "weak"
+                edges.append({
+                    "case": cid, "title": str(c.get("用例标题") or "")[:40],
+                    "strength": strength,
+                    "reason": "" if strength == "strong" else "错挂（有 id 但正文不相关）",
+                    "score": round(float(sc), 3),
+                    "tps": _tps_of(c),
+                    "assertion": str(c.get("预期结果") or "")[:200],
+                    "origin": ptext[:200], "origin_id": pid})
+        if not any(e["strength"] == "strong" for e in edges):
+            best_i, best = -1, 0.0
+            for i, t in enumerate(texts):
+                sc = _tr._score(t, ptext)
+                if sc > best:
+                    best_i, best = i, sc
+            if best_i >= 0 and best >= soft:
+                cid, c = case_objs[best_i]
+                if not any(e["case"] == cid for e in edges):
+                    edges.append({
+                        "case": cid, "title": str(c.get("用例标题") or "")[:40],
+                        "strength": "weak",
+                        "reason": "语义弱匹配（无 req_id 指派）",
+                        "score": round(float(best), 3),
+                        "tps": _tps_of(c),
+                        "assertion": str(c.get("预期结果") or "")[:200],
+                        "origin": ptext[:200], "origin_id": pid})
+        if any(e["strength"] == "strong" for e in edges):
+            status = "strong"
+        elif edges:
+            status = "weak"
+        else:
+            status = "uncovered"
+        links.append({"rule_id": pid, "rule": ptext[:80],
+                      "chapter": str(p.get("chapter") or ""),
+                      "status": status, "cases": edges})
+        for e in edges:
+            if pid:
+                by_case.setdefault(e["case"], [])
+                if pid not in by_case[e["case"]]:
+                    by_case[e["case"]].append(pid)
+            for tp in e["tps"]:
+                by_tp.setdefault(tp, [])
+                if e["case"] not in by_tp[tp]:
+                    by_tp[tp].append(e["case"])
+    counts = {k: 0 for k in ("strong", "weak", "uncovered", "no_page")}
+    for x in links:
+        counts[x["status"]] = counts.get(x["status"], 0) + 1
+    tp_cases = {tp: {"cases": by_tp.get(tp, [])} for tp in by_tp}
+    return {"links": links, "counts": counts, "by_case": by_case,
+            "by_tp": by_tp, "tps": tp_cases}
