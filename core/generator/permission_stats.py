@@ -23,6 +23,7 @@ _PERM_ALLOW = re.compile(
     r"权限生效|角色可用|允许[^，。；\n]{0,10}操作")
 _OP_CLICK = re.compile(r"点击【([^】]{1,20})】")
 _OP_DENY = re.compile(r"无「([^」]{1,20})」权限")
+_OP_EXEC = re.compile(r"(?:尝试)?执行「([^」]{1,20})」(?:操作)?")
 _OP_SPLIT = re.compile(r"[/／、,，]")
 _PENDING = re.compile(r"待确认")
 
@@ -67,7 +68,8 @@ def permission_ops(cases: list[dict]) -> dict[str, set[str]]:
     for c in cases or []:
         text = " ".join(str(c.get(k) or "") for k in
                         "用例标题 测试步骤 预期结果".split())
-        ops = set(_OP_DENY.findall(text)) or set(_OP_CLICK.findall(text))
+        ops = (set(_OP_DENY.findall(text)) or set(_OP_CLICK.findall(text))
+               or set(_OP_EXEC.findall(text)))
         if not ops:
             continue
         if permission_basis(c):

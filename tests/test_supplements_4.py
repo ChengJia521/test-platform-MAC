@@ -673,3 +673,32 @@ def test_dependency_condition_is_visible_in_title_or_note():
         row = next(r for r in deps if cond in r["前置条件"])
         visible = row["用例标题"] + " " + row["备注"]
         assert cond in visible, visible
+
+
+def test_non_click_positive_permission_case_is_counted():
+    positive = {"用例标题": "【正向】有权限时新增授权成功",
+                "测试步骤": "尝试执行「新增授权」操作。",
+                "预期结果": "新增成功。"}
+    negative = {"用例标题": "【异常】权限-无「新增授权」权限时禁止执行",
+                "测试步骤": "尝试执行「新增授权」操作。",
+                "预期结果": "新增授权被拒绝。"}
+    assert special_matrix.permission_ops([positive, negative])["新增授权"] == {"正", "反"}
+    _, text = special_matrix.scenario_row([positive, negative], _MATRIX_QUERY_NEW)
+    assert "无缺口" in text, text
+    assert "权限维度未完整" not in text, text
+
+
+def test_normal_non_click_case_is_not_permission_positive():
+    case = {"用例标题": "【正向】新增授权成功",
+            "测试步骤": "尝试执行「新增授权」操作。",
+            "预期结果": "新增授权成功。"}
+    assert special_matrix.permission_ops([case]) == {}
+    assert special_matrix.scenario_counts([case])["权限"] == 0
+
+
+def test_pending_non_click_case_is_not_coverage():
+    case = {"用例标题": "【异常】权限-操作待确认（PRD 未写明具体操作）",
+            "测试步骤": "尝试执行「新增授权」操作。",
+            "预期结果": "有权限时新增授权成功。"}
+    assert special_matrix.permission_ops([case]) == {}
+    assert special_matrix.scenario_counts([case])["权限"] == 0
