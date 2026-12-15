@@ -77,9 +77,14 @@ def _role_value(case: dict, project: str, requirement: str, default: str) -> str
     acc_roles = [str(a.get("role") or "").strip()
                  for a in (prof.get("accounts") or []) if isinstance(a, dict)]
     acc_roles = [r for r in acc_roles if r]
-    role = next((r for r in allowed if r in acc_roles), allowed[0])
-    if role in acc_roles:
-        return "使用具备「" + role + "」权限的账号登录"
+    def _match(r: str):
+        # 矩阵里的「平台运营人员」与档案里的「平台运营」视为同一角色
+        return next((a for a in acc_roles if r == a or r in a or a in r), "")
+
+    role = next((r for r in allowed if _match(r)), allowed[0])
+    hit = _match(role)
+    if hit:
+        return "使用具备「" + hit + "」权限的账号登录"
     return "待补「" + role + "」角色账号（执行受阻，需补账号后执行）"
 
 

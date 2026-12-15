@@ -94,3 +94,13 @@ def test_role_plan_alias_and_write_role_conflict():
     plan = validity_guards.role_plan(c2, req, "p")
     assert "修改授权" in plan["ops"] and plan["allowed"] == ["冷链企业用户"]
     assert any("编辑" in t for o in plan["ops"] for t in validity_guards._op_tokens(o))
+
+
+def test_pre_fill_matches_role_alias_suffix():
+    from unittest import mock
+    from core.generator import pre_fill
+    req = "| 操作/角色 | 冷链企业用户 | 平台运营人员 |\n|---|---|---|\n| 授权列表查询 | √ | √ |\n"
+    case = {"用例标题": "授权列表查询", "测试步骤": "1、进入授权列表查询", "预期结果": "1、展示列表"}
+    with mock.patch.object(pre_fill._ep, "load", return_value={"accounts": [{"role": "平台运营"}]}):
+        v = pre_fill._role_value(case, "p", req, "")
+    assert "平台运营" in v and "待补" not in v
