@@ -559,3 +559,51 @@ def test_graph_tools_node_counts_json_failure(monkeypatch):
     out = graph._tools_node(state)
     assert out["write_failures"] == 2
     assert out["end_reason"] == "write_json_failed"
+
+
+def test_dependency_cases_cover_each_constrained_operation():
+    body = "前置条件：新增、修改、解除均须先完成车辆绑定。"
+    rows = special_matrix.dependency_cases(body, [], "授权", "授权")
+    assert len(rows) == 3, [r["用例标题"] for r in rows]
+    for op in ("新增", "修改", "解除"):
+        row = next(r for r in rows if op in r["用例标题"])
+        assert f"尝试执行「{op}」操作" in row["测试步骤"]
+        assert op in row["预期结果"]
+        assert "点击【查询】" not in row["测试步骤"]
+
+
+def test_real_cold_chain_dependency_covers_four_operations():
+    import json
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    data = json.loads((root / "data/kb/prd_baseline_chapters/冷链物流综合平台.json")
+                      .read_text(encoding="utf-8"))
+    rows = special_matrix.dependency_cases(data["4.2.2"]["text"], [], "运踪授权", "运踪授权")
+    titles = " | ".join(r["用例标题"] for r in rows)
+    assert len(rows) == 4, titles
+    for op in ("新增", "导入", "修改", "重新授权"):
+        assert op in titles, titles
+        row = next(r for r in rows if f"「{op}」" in r["用例标题"])
+        assert f"尝试执行「{op}」操作" in row["测试步骤"]
+        assert op in row["预期结果"]
+    assert all("点击【运踪授权】" not in r["测试步骤"] for r in rows)
+
+
+def test_dependency_cases_do_not_use_navigation_entry():
+    body = ("前置条件：须先完成实名认证；新增须绑定车辆。\n"
+            "触发方式（入口）：用户端导航\"运踪授权\"进入页面。\n")
+    rows = special_matrix.dependency_cases(body, [], "运踪授权", "运踪授权")
+    assert rows
+    for r in rows:
+        assert "点击【运踪授权】" not in r["测试步骤"]
+        assert "运踪授权" not in r["用例标题"]
+
+
+def test_dependency_cases_distinguish_conditions():
+    body = "前置条件：新增须先绑定车辆；修改须先完成实名认证。"
+    rows = special_matrix.dependency_cases(body, [], "M", "M")
+    assert len(rows) == 2, [r["用例标题"] for r in rows]
+    new_row = next(r for r in rows if "新增" in r["用例标题"])
+    edit_row = next(r for r in rows if "修改" in r["用例标题"])
+    assert "绑定车辆" in new_row["前置条件"] and "实名认证" not in new_row["前置条件"]
+    assert "实名认证" in edit_row["前置条件"] and "绑定车辆" not in edit_row["前置条件"]

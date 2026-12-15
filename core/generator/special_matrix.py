@@ -1,22 +1,8 @@
 # -*- coding: utf-8 -*-
-"""专项测试补全（special-testing）：PRD 一提到就必然要测、模型又最容易漏的四类。
+"""专项测试补全（special-testing）：安全/幂等/空态/性能四类。
 
-与 `matrix_ext` 的三类扩展是同一层：都在 `field_matrix` 的「单字段约束」之上，
-补「功能正确之外」的缺口。区别是这里补的是**专项手法**，不是字段组合：
-
-    安全专项   文本输入接受什么样的内容（脚本片段/引号是否被原样存回）
-    幂等专项   写操作被点两次会发生什么（重复提交）
-    边界专项   查询无结果时列表区的空态（0 条 ≠ 报错）
-    性能专项   只搬运 PRD 写明的指标，PRD 没写就一条也不造
-
-四条纪律（与 matrix_ext 完全一致）：
-1. **只按 PRD 明文信号触发**：没有输入字段/没有写操作/没有列表/没有指标，
-   对应那一类返回空——绝不凭空发明功能或指标。
-2. **不替产品拍板**：提示文案、是否允许重复提交、空态样式，PRD 没写就
-   `【待确认】` + 备注说清缺什么，由 sheets 统一编号进待澄清清单。
-3. 只用通用词（输入框/保存/查询/列表/响应时间），**不出现业务名词与项目名**。
-4. 步骤必须是「一句一动作」的白名单句式（沿用 matrix_ext 已在用的写法），
-   否则平台自己补的用例反而顶高 G5 残留，UI 脚本落地只能留 TODO。
+只按 PRD 明文信号触发；不替产品拍板，缺失写【待确认】；只用通用词；
+步骤按白名单一句一动作，沿用 matrix_ext 的写法。
 """
 
 from __future__ import annotations
@@ -54,14 +40,7 @@ __all__ = ["build", "security_cases", "idempotent_cases",
 def _case(title: str, module: str, menu: str, steps: list[str],
           expects: list[str], prio: str, note: str = "", pre: str = "",
           act: str = "查询", res: str = "结果") -> dict:
-    """与 field_matrix/matrix_ext 同构的用例骨架（列与格式必须一致）。
-
-    act/res 由 `action_plan` 从本段原文推导——写死「保存」会产出点不到的
-    按钮（2026-11-03 真机评估：8 个章节里「保存」出现 0 次）。
-
-    pre 用于「填表」这类不进步骤的动作：前置条件不参与步骤白名单校验，
-    把准备工作放这里比硬塞一句「填写所有必填项」更合规（那句会被判一句两动作）。
-    """
+    """与 field_matrix/matrix_ext 同构的用例骨架（列与格式必须一致）。"""
     return {
         "用例标题": title,
         "前置条件": pre or (f"1. 已登录并进入「{module}」页。"
@@ -77,10 +56,7 @@ def _case(title: str, module: str, menu: str, steps: list[str],
     }
 
 
-# 只有「自由文本」字段才谈得上「输入脚本片段会不会被执行」。数字/日期/枚举/
-# 纯字母数字类字段有自己的格式校验，给它们写安全用例会跟边界用例直接打架：
-# 实测同一份交付里「超时时长输入非数字被拦截」（边界）与「超时时长
-# 输入脚本片段被原样接受」（安全）并列，执行人无法判断哪条是对的（2026-11-06）。
+# 只有自由文本字段才谈得上脚本片段是否执行；其他类型走自己的格式校验。
 _NUMERIC_CATS = ("nonneg", "date", "enum", "alnum")
 
 
@@ -251,31 +227,51 @@ def permission_cases(text: str, specs: list[dict], module: str,
                   note="权限矩阵以 PRD 为准；受限角色与提示文案以实测为准", pre=pre)
             for op in ops]
 
-def _dep_act(body: str, plan: dict) -> str:
-    from core.generator.act_kind import WRITE_ACTS
-    segs = [s for s in re.split(r"[\n。；;]", body) if any(h in s for h in _DEP_HINT)]
-    for text in segs + [body]:
-        btn = next((b for b in _action_buttons(text) if not _NON_OP(b)), "")
-        hits = [(m.start(), w) for w in WRITE_ACTS for m in re.finditer(re.escape(w), text)
-                if not (m.start() and text[m.start() - 1] in _STATE_PRE)]
-        if btn or hits:
-            return btn or min(hits)[1]
-    act = str(plan.get("action") or action_plan(body).get("action") or "")
-    return act if act and act in body else ""
+_DEP_SPLIT = re.compile(r"[、,，/]|以及|及|和|与|或")
+_DEP_MODAL = re.compile(r"均须|均需|都必须|必须|须先|须|需要|需先|需|方可|才能|依赖|前置流程")
+
+def _dep_ops(text: str) -> list[str]:
+    from core.generator.act_kind import WRITE_ACTS, is_write
+    btns = [b for b in _action_buttons(text) if not _NON_OP(b)]
+    if btns: return btns
+    m = _DEP_MODAL.search(text)
+    prefix = re.split(r"[：:]", text[:m.start()] if m else text)[-1]
+    items = [re.sub(r"^(?:可|可以|支持|进行|执行)", "", x.strip()).strip() for x in _DEP_SPLIT.split(prefix) if x.strip()]
+    items = [x for x in items if x and len(x) <= 12 and not _NON_OP(x) and x not in ("操作", "功能", "页面", "系统", "用户")]
+    if items and any(is_write(x) for x in items) and (m or len(items) >= 2):
+        return list(dict.fromkeys(items))
+    hits = sorted((m.start(), w) for w in WRITE_ACTS for m in re.finditer(re.escape(w), text)
+                  if not (m.start() and text[m.start() - 1] in _STATE_PRE))
+    return list(dict.fromkeys(w for _, w in hits if not _NON_OP(w)))
+
+def _dep_pairs(body: str) -> list[tuple[str, list[str]]]:
+    lines = [ln for ln in body.splitlines() if any(h in ln for h in _DEP_HINT)] or [body]
+    out = []
+    for ln in lines:
+        for clause in re.split(r"[；;。]", ln):
+            clause = clause.strip()
+            ops = _dep_ops(clause) if clause else []
+            if ops: out.append((clause.rstrip("；;。"), ops))
+    return out
 
 def dependency_cases(text: str, specs: list[dict], module: str,
                      menu: str, plan: dict | None = None) -> list[dict]:
     body = str(text or "")
     if not any(s in body for s in _DEP_HINT): return []
     steps = ["在依赖的前置数据或前序流程尚未完成时进入功能页。"]
-    act = _dep_act(body, plan or {})
-    if not act: return _pending("依赖", module, menu, steps)
-    pre = "1. 已登录并进入对应功能页。\n2. 前序流程尚未完成。"
-    return [_case("【异常】依赖-前置条件未满足时不可执行", module, menu,
-                  steps + [_step(act, body)],
-                  [f"系统阻止「{act}」操作并提示需先完成前置条件（具体文案以实测为准）。",
-                   "未生成或变更任何数据。"], "P1",
-                  note="依赖关系取自 PRD；提示文案与阻断方式以实测为准", pre=pre)]
+    pairs = _dep_pairs(body)
+    if not pairs: return _pending("依赖", module, menu, steps)
+    out = []
+    for cond, ops in pairs:
+        cond = re.sub(r"^[^：:]{1,12}[：:]\s*", "", cond).strip(" 。；;")
+        pre = f"1. 已登录并进入对应功能页。\n2. 未满足依赖条件：{cond}。"
+        note = f"依赖关系取自 PRD：「{cond}」；提示文案与阻断方式以实测为准"
+        for act in ops:
+            out.append(_case(f"【异常】依赖-前置条件未满足时不可执行「{act}」", module, menu,
+                steps + [_step(act, body)],
+                [f"系统阻止「{act}」操作并提示需先完成前置条件（具体文案以实测为准）。",
+                 "未生成或变更任何数据。"], "P1", note=note, pre=pre))
+    return out
 
 
 # ---------------------------------------------------------------- 汇总入口
