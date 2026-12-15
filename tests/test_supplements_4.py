@@ -5,7 +5,7 @@ from __future__ import annotations
 from langgraph.graph import END
 
 from core.agents.case_agent import case_json, graph
-from core.agents.case_agent import sheets_selfcheck
+from core.agents.case_agent import sheets_selfcheck, write_meta
 from core.generator import pre_fill, rule_ledger, special_matrix
 
 
@@ -76,6 +76,23 @@ def test_scenario_counts_recognizes_restricted_account():
     case = {"用例标题": "【正向】被授权Tab仅展示有效数据且操作列受限",
             "前置条件": "账号与角色：需无「解除授权/批量解除」权限的受限账号登录"}
     assert special_matrix.scenario_counts([case])["权限"] == 1
+
+
+def test_write_meta_prepare_adds_scenarios_only_with_scope():
+    req = ("# 运踪授权\n\n## 4.2.8 （8）权限矩阵\n仅管理员可操作\n\n"
+           "## 4.2.2 （2）前置条件与触发方式\n须先绑定车辆\n")
+    base = [{"模块": "运踪授权", "页面菜单": "运踪授权",
+             "用例标题": "【正向】新增", "前置条件": "", "测试步骤": "",
+             "预期结果": ""}]
+    cases = [dict(c) for c in base]
+    write_meta.prepare(cases, {"project": "", "requirement": req,
+                               "scope_keys": ["4.2.8"]})
+    titles = [c["用例标题"] for c in cases]
+    assert any("权限-" in t for t in titles)
+    assert any("依赖-" in t for t in titles)
+    full = [dict(c) for c in base]
+    write_meta.prepare(full, {"project": "", "requirement": req})
+    assert not any("权限-" in c["用例标题"] for c in full)
 
 
 def test_case_json_recovers_fence_and_trailing_comma():

@@ -75,6 +75,17 @@ def prepare(cases: list[dict], meta: dict | None) -> dict:
     except Exception:  # noqa: BLE001  大纲标记只是自检页用，取不到不影响写盘
         pass
     try:
+        # 本次章节生成时补权限/依赖/幂等专项场景：模型没写就由确定性层补齐，
+        # 自检场景行才能同时反映 PRD 要求与实际条数（全量基线不补，避免跨章虚增）。
+        from core.generator import special_matrix as _sm
+        _req = str(out.get("requirement") or "")
+        if out.get("scope_keys") and _req.strip():
+            _extra, _ = _sm.supplement(_req, cases)
+            if _extra:
+                cases.extend(_extra)
+    except Exception:  # noqa: BLE001  专项补全是增强，失败不该挡写盘
+        pass
+    try:
         from core.generator.pre_fill import fill_for_meta
         fill_for_meta(cases, out)
     except Exception:  # noqa: BLE001  补全是增强，失败不该挡写盘
