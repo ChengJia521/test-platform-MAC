@@ -10,7 +10,7 @@ import re
 
 import openpyxl
 
-from core.agents.case_agent import sheets, sheets_v32_delivery as dv, spec_io
+from core.agents.case_agent import sheets, sheets_v32_delivery as dv, spec_io, tools_io
 
 CASE_ID = re.compile(r"[FLDCUIXVPNRT ]-\d{2,}")
 
@@ -108,3 +108,55 @@ def test_default_chain_still_uses_platform_ids(tmp_path):
     assert set(sheets.EXTRA_SHEETS) >= {"文档信息", "知识库检索摘要", "待澄清清单"}
     # 全链路用例是独立交付物（CH- 编号），读取侧不得当成模块主用例统计/审计
     assert "全链路用例" in sheets.EXTRA_SHEETS
+
+
+def test_default_delivery_slimmed_to_user_facing_sheets(tmp_path):
+    """普通交付只保留用例、链路、覆盖自检和待澄清，不暴露内部过程页。"""
+    path = str(tmp_path / "default.xlsx")
+    meta = {"project": "演示项目", "requirement": "## 3.1 模块M\n含查询与权限"}
+    spec_io.write_workbook([_case("【正向】查询列表")], path, "ui", meta=meta)
+    removed = tools_io._slim_delivery_workbook(path, meta)
+    wb = openpyxl.load_workbook(path)
+    assert wb.sheetnames == ["M", "说明与覆盖自检", "待澄清清单"], wb.sheetnames
+    assert "结构映射" in removed and "执行就绪" not in wb.sheetnames
+    assert wb["M"].max_row == 2
+    assert wb["待澄清清单"].max_row >= 2
+
+
+def test_slim_delivery_creates_pending_sheet_when_missing(tmp_path):
+    """没有项目上下文时也要给出待澄清页，避免用户面对缺失入口。"""
+    path = str(tmp_path / "minimal.xlsx")
+    meta = {}
+    spec_io.write_workbook([_case("【正向】查询列表")], path, "ui", meta=meta)
+    tools_io._slim_delivery_workbook(path, meta)
+    wb = openpyxl.load_workbook(path)
+    assert wb.sheetnames == ["M", "说明与覆盖自检", "待澄清清单"]
+    assert str(wb["待澄清清单"].cell(2, 2).value or "").strip()
+
+
+def test_slim_delivery_preserves_chain_sheet(tmp_path):
+    """全链路用例是用户需要的独立页面，不能被当作内部页删除。"""
+    path = str(tmp_path / "chain.xlsx")
+    meta = {"project": "演示项目", "requirement": "## 3.1 模块M\n含查询"}
+    spec_io.write_workbook([_case("【正向】查询列表")], path, "ui", meta=meta)
+    wb = openpyxl.load_workbook(path)
+    wb.create_sheet("全链路用例").append(["用例编号", "用例标题"])
+    wb.save(path)
+    tools_io._slim_delivery_workbook(path, meta)
+    wb = openpyxl.load_workbook(path)
+    assert "全链路用例" in wb.sheetnames
+    assert wb.sheetnames[0] == "M"
+
+
+def test_v32_delivery_keeps_detail_sheets(tmp_path):
+    """V3.2 详细交付仍保留完整结构页，默认精简不影响评审/追溯产物。"""
+    path = str(tmp_path / "v32.xlsx")
+    meta = {"id_style": "v32", "project": "演示项目",
+            "requirement": "## 3.1 模块M\n含查询与权限"}
+    spec_io.write_workbook([_case("【正向】查询列表")], path, "ui", meta=meta)
+    before = openpyxl.load_workbook(path).sheetnames
+    removed = tools_io._slim_delivery_workbook(path, meta)
+    after = openpyxl.load_workbook(path).sheetnames
+    assert removed == []
+    assert after == before
+    assert "用例评审表" in after and "需求追溯表" in after

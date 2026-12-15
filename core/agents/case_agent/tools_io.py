@@ -39,16 +39,31 @@ _SNIPPET = 160
 
 log = logging.getLogger("case_agent_tools")
 
-# 每个「生成会话」一份状态（本块落库结果 + 本次生成上下文）。
-#
-# 为什么用 ContextVar 而不是 threading.local：工具不是在图线程里跑的——
-# LangGraph 的 ToolNode 用 `ContextThreadPoolExecutor`（内部 `copy_context().run`）
-# 把工具丢到线程池执行。threading.local 的写在池线程里，图线程读不到，
-# 表现就是「write_cases 明明返回 count=15，最后合并却是 0 条」（2026-10-31 真实端到端踩到）。
-# ContextVar 会被 copy_context 带进池线程，而且这里存的是**同一个可变 dict**（只改内容、
-# 不重新赋值），所以「工具线程写 → 图线程读」才通。
-# 并发隔离仍然成立：分批用的是普通 ThreadPoolExecutor（不复制上下文），
-# 每个块线程首次访问时各自建一份，互不覆盖。
+
+def _slim_delivery_workbook(path: str, meta: dict | None = None) -> list[str]:
+    """普通交付只留用例、链路、覆盖自检和待澄清；V3.2 详细交付不变。"""
+    import openpyxl
+    from core.agents.case_agent import sheets as _sheets
+
+    meta = meta or {}
+    if str(meta.get("id_style") or "") == "v32":
+        return []
+    internal = set(_sheets.EXTRA_SHEETS[2:10]) | set(_sheets.EXTRA_SHEETS[11:])
+    wb = openpyxl.load_workbook(path)
+    removed = [name for name in wb.sheetnames if name in internal]
+    for name in removed:
+        del wb[name]
+    if _sheets.EXTRA_SHEETS[0] not in wb.sheetnames:
+        from core.agents.case_agent import sheets_v32_delivery as _dv
+        _dv._sheet_pending(wb, list(meta.get("pending_out") or []))
+    wb.active = 0
+    wb.save(path)
+    if removed:
+        log.info("delivery_sheets_slimmed removed=%s", ",".join(removed))
+    return removed
+
+# 每个生成会话一份状态；ContextVar 可跨 ToolNode 线程池传递同一个可变 dict。
+# 分批使用普通 ThreadPoolExecutor，各块线程首次访问时各自建一份，互不覆盖。
 _SESSION: contextvars.ContextVar = contextvars.ContextVar("case_agent_state",
                                                           default=None)
 _LOCAL = threading.local()
@@ -238,19 +253,13 @@ def write_cases(cases_json: str, mode: str = "generate", target_run_id: str = ""
         except Exception:  # noqa: BLE001  校验失败不该挡落库
             unexpanded = []
         fixed = _repair.stats(normalized, cases)
-        # 标题为空的行写不进表（也就执行不了）。丢弃数必须回到模型和调用方：
-        # 静默丢弃会让「提交 15 条、文件里只有 9 条」这种事故查不出来
-        # （2026-10-31 真实端到端丢了 30 条，用户拿到的文件少了三分之一）。
+        # 空标题行必须报丢弃数；检查点三问在落盘前拦下空壳用例并给清单。
         blank = sum(1 for c in cases if spec.is_blank(c))
-        # V3.2 检查点三问硬闸：空壳用例（名词短语标题 / 无可判定预期 / 步骤预期
-        # 不齐）落盘前拦下并给清单。update 模式只校验本次提交，不让历史草稿拖住。
         from core.generator.checkpoint_lint import gate as _checkpoint_gate
         blocked = _checkpoint_gate(cases)
         dropped: list[dict] = []
         if blocked:
-            # 整批被拦时不许静默丢：能过的先落盘，不过的单条留档并报出来。
-            # 以前这里直接 return，一个批次的用例就随 graph 递归上限一起消失，
-            # 报告里只剩「条数变少」查不出原因（2026-12-14 评审返工 1）。
+            # 能过的先落盘，不过的单条留档并报出来，禁止整批静默丢失。
             from core.agents.case_agent.write_recover import split_by_gate
             keep, dropped = split_by_gate(cases)
             if not keep:
@@ -303,18 +312,12 @@ def _quick_check(cases: list[dict], kind: str) -> dict:
         return {"pass": None, "error": f"{type(e).__name__}: {e}"}
 
 
-
 def _archive(cases: list[dict], project: str, kind: str) -> dict:
     """按标准格式写出 xlsx 后交给 store 归档（目录结构与存量数据不变）。"""
     exports = os.path.join(store.DATA, "exports")
     os.makedirs(exports, exist_ok=True)
     tmp = os.path.join(exports, f"_tmp_{store.new_run_id('case')}.xlsx")
-    # save_case_file 会把 exports 里的临时文件复制进归档目录，并删掉临时文件。
-    # meta 带来源文档名/版本，附加 sheet 的「依据文档」才不会永远写「未记录」。
-    # project 单独塞：P0 阈值这类质量配置是按项目配的，能不能读到全看这条。
-    # 前置里的「未登记」要用项目环境档案口径补上：以前只有 delivery_pipeline
-    # 那条路会补，CLI/Agent 直写这条路一直是「未登记」，审计 D 永远 0/2
-    # （2026-12-14 评审 B 的可见症状）。
+    # 临时文件由 store 复制进归档；meta 带来源/版本，前置按项目环境档案补齐。
     try:
         from core.generator import pre_fill as _pf
         _pf.fill(cases, project, str(_ctx_box().get("requirement") or ""))   # 缺哪项补哪项（账号/数据/环境/入口），档案没写的不编
@@ -342,6 +345,7 @@ def _archive(cases: list[dict], project: str, kind: str) -> dict:
         except Exception:  # noqa: BLE001  检索留痕失败不该挡落库
             pass
     sheets = spec.write_workbook(cases, tmp, kind, meta=meta)
+    _slim_delivery_workbook(tmp, meta)
     rec = store.save_case_file(project, tmp, kind,
                                dest_path=str(_pending().get("file") or ""))
     rec["sheets"] = sheets
@@ -386,7 +390,9 @@ def export_cases(fmt: str = "xlsx", project: str = "",
 
         path = os.path.join(store.DATA, "exports",
                             f"【{store.safe_name(project)}】-测试用例-{store.today()}.xlsx")
-        sheets = spec.write_workbook(cases, path, id_kind, meta=_meta())
+        meta = _meta()
+        sheets = spec.write_workbook(cases, path, id_kind, meta=meta)
+        _slim_delivery_workbook(path, meta)
         return _dump({"ok": True, "fmt": "xlsx", "count": len(cases),
                       "sheets": sheets, "file": path})
     except Exception as e:  # noqa: BLE001
