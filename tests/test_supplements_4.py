@@ -197,6 +197,34 @@ def test_graph_stops_after_write_json_failures():
     assert graph._post_tools({"write_failures": 1, "iteration": 1}, 8) == "model"
 
 
+def test_graph_counts_structured_write_failure(monkeypatch):
+    """结构化写盘失败与非法 JSON 一样计数；检查点拦截不计数。"""
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    def run(content):
+        class DummyTool:
+            def invoke(self, _state):
+                return {"messages": [ToolMessage(content=content,
+                                                 tool_call_id="1",
+                                                 name="write_cases")]}
+        monkeypatch.setattr(graph, "_tool_node", DummyTool())
+        state = {"messages": [AIMessage(content="", tool_calls=[
+            {"id": "1", "name": "write_cases", "args": {}}])],
+                 "write_failures": 1}
+        return graph._tools_node(state)
+
+    structured = json.dumps({"ok": False, "error": "cases_json 必须是非空的 JSON 对象数组"},
+                            ensure_ascii=False)
+    out = run(structured)
+    assert out["write_failures"] == 2
+    assert out["end_reason"] == "write_json_failed"
+    prefixed = run('[write_cases 失败] {"ok": false, "error": "mode 只支持 generate/update"}')
+    assert prefixed["write_failures"] == 2
+    blocked = run(json.dumps({"ok": False, "error": "V3.2 检查点三问未过",
+                              "自查": {"pass": False, "阻断": ["x"]}}, ensure_ascii=False))
+    assert "write_failures" not in blocked
+
+
 def test_graph_tools_node_counts_json_failure(monkeypatch):
     from langchain_core.messages import AIMessage, ToolMessage
 
