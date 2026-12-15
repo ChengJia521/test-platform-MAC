@@ -18,7 +18,7 @@ __all__ = ["check", "warnings", "known_roles", "matrix_rows", "role_plan"]
 _DENY_CELL = {"×", "x", "X", "✗", "✘", "否", "无", "—", "-", "–", "/"}
 _DENY_EXPECT = re.compile(
     r"无权|权限不足|拦截|拒绝|禁止|不可|不能|不显示|隐藏|不展示|403|"
-    r"无法|失败|置灰|不可用|无权限")
+    r"无法|失败|置灰|不可用|无权限|执行受阻|受阻")
 _STEP_ROLE = [
     re.compile(r"角色\s*[:：]\s*([\u4e00-\u9fa5A-Za-z0-9_]{2,12})"),
     re.compile(r"(?:使用|以|用|切换为?)\s*「?([\u4e00-\u9fa5A-Za-z0-9_]{2,12})」?"
