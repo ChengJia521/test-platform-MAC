@@ -127,9 +127,7 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
     ver = str(meta.get("version") or "").strip()
     chapters = str(meta.get("chapters") or "").strip() or "全部上传章节"
     sheets = "；".join(f"{name} {len(g)} 条" for name, g in groups.items()) or "无"
-    # 交付结论放**第一行**：评审第一眼看的是「能不能交付、几比几、卡在哪」，
-    # 而不是「依据文档」这类元信息。8 维 16 分制，与 G1-G13 的生成期自检分开
-    # 报——两套分数混在一张表里，会让人拿高分去汇报、到评审现场被打回。
+    # 交付结论放第一行：评审先看「能不能交付」，8 维分与生成期自检分开报。
     rows: list[tuple[str, str]] = []
     # 覆盖缺口先算一次：判定行与明细行共用同一份结果，避免页面自相矛盾。
     gap = None
@@ -140,7 +138,7 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
                          scope_keys=meta.get("scope_keys"))
     except Exception:  # noqa: BLE001  缺口统计失败不该让写盘失败
         gap = None
-    # 可交付判定放最前（比 8 维分数更靠前）：评审第一问是「能不能交」，分数是解释。
+    # 判定在最前，分数是解释。
     try:
         from core.generator.delivery_verdict import row as _vrow
         rows.append(_vrow(cases, str(meta.get("requirement") or ""),
@@ -149,6 +147,11 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
                           failed_units=meta.get("missing_units")))
     except Exception as e:  # noqa: BLE001  判定失败不该让写盘失败
         rows.append(("可交付判定", f"未判定（{type(e).__name__}: {e}）"))
+    try:
+        from core.generator.delivery_verdict import dim_text as _dim_text
+        rows.append(("维度终检", _dim_text(cases, str(meta.get("requirement") or ""))))
+    except Exception as e:  # noqa: BLE001  终检失败不挡自检页
+        rows.append(("维度终检", f"未统计（{type(e).__name__}: {e}）"))
     # 覆盖缺口：汇总一行 + 明细（需人工补的排前面）。只报不改——补用例等于编造。
     if gap is not None:
         try:
@@ -157,9 +160,7 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
             rows.extend(_cg2.detail_lines(gap))
         except Exception as e:  # noqa: BLE001  缺口统计失败不该让自检页写不出来
             rows.append(("覆盖缺口", f"未统计（{type(e).__name__}: {e}）"))
-    # 编号是模块内连号（test_case_gate.py 钉住「两个模块各有 UI-001 合法」），
-    # F 维按 (模块, 编号) 判重；refresh_selfcheck 从 sheet 还原的用例没有模块字段，
-    # 不回填就会被当成全局重号（实测 6 处假「编号重复」）。
+    # 编号是模块内连号，F 维按 (模块, 编号) 判重；还原的用例要回填模块字段。
     for _name, _g in (groups or {}).items():
         for _c in _g or []:
             _c.setdefault("模块", _name)
@@ -168,8 +169,7 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
 
         _res = _a8.audit(cases, str(meta.get("requirement") or ""),
                          str(meta.get("project") or ""))
-        # 三档结论只由 delivery_verdict 给（第一行），这里只留分数与 0 分项，
-        # 否则 audit8 的「有条件交付」会和判定行的「ready」当面打架。
+        # 三档结论只由判定行给，这里只留分数与 0 分项。
         rows.append(("交付结论", str(_res["summary"]).split("｜", 1)[-1]))
         for _s in _res["scores"]:
             if _s["score"] < 2:

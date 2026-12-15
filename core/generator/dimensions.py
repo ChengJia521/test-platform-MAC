@@ -129,6 +129,31 @@ def infer_dims(case: dict) -> list[str]:
     return [d for d in DIM_ORDER if d in dims]
 
 
+def requirement_dims(requirement: str) -> tuple[str, ...]:
+    """PRD 文本里出现了哪些维度的要求（复用 infer_dims 同一套关键词口径）。"""
+    low = str(requirement or "").lower()
+    if not low:
+        return ("N",)
+    dims = {"N"}
+    for dim in DIM_ORDER:
+        if dim == "N":
+            continue
+        kws = _KEYWORDS[dim] + (("安全",) if dim == "S" else ())
+        if any(w in low for w in kws):
+            dims.add(dim)
+    return tuple(d for d in DIM_ORDER if d in dims)
+
+
+def coverage_counts(cases: list[dict]) -> dict[str, int]:
+    """本批用例覆盖的维度计数（按条计，含全部用例）。"""
+    out: dict[str, int] = {}
+    for case in cases or []:
+        if isinstance(case, dict):
+            for dim in infer_dims(case):
+                out[dim] = out.get(dim, 0) + 1
+    return out
+
+
 def dim_name(code: str) -> str:
     """维度码 → 中文名（报告与提示统一用这个，避免两处措辞不一致）。"""
     return (DIMENSIONS.get(code) or (code, ""))[0]

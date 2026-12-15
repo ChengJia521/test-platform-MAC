@@ -125,6 +125,19 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "",
                "flow_missing": len(fg.get("missing") or []),
                "flow_note": str(fg.get("note") or "")}
 
+    dim_missing: list[str] = []
+    dim_req: tuple[str, ...] = ()
+    dim_cov: dict[str, int] = {}
+    try:
+        from core.generator import dimensions as _dm
+        dim_cov = _dm.coverage_counts(items)
+        dim_req = _dm.requirement_dims(requirement or "")
+        dim_missing = [d for d in dim_req if not dim_cov.get(d)]
+    except Exception:  # noqa: BLE001 维度终检失败降级为未评估，不改总分
+        dim_missing = []
+    metrics["dim_endcheck"] = {
+        "required": list(dim_req), "missing": list(dim_missing),
+        "covered": {k: int(v) for k, v in dim_cov.items()}}
     conflicts: dict[str, int] = {}
     try:
         from core.generator import case_validity as _cv
@@ -135,6 +148,9 @@ def verdict(cases: list[dict], requirement: str = "", project: str = "",
         conflicts = {}
     metrics["validity_conflicts"] = conflicts
     reasons: list[str] = []
+    if dim_missing:
+        reasons.append("维度终检：PRD 有要求但本批 0 条：" + "、".join(
+            "%s %s" % (d, _dm.dim_name(d)) for d in dim_missing))
     for dim in anomalies:
         ev = next((str(s.get("evidence") or "") for s in scores
                    if s.get("dim") == dim and _ANOMALY in str(s.get("evidence") or "")), "")
@@ -262,6 +278,25 @@ def _gap_text(m: dict) -> str:
     return "覆盖缺口 需补 %d（已检查 %d 个模块 / %d 个需求点，分母=%s）；未覆盖 %d（%.0f%%）" % (
         m["gap_need_fix"], m["gap_modules"], m["gap_points_total"], scope,
         m["gap_points_real"], float(m.get("points_ratio") or 0) * 100)
+
+
+def dim_text(cases: list[dict], requirement: str = "") -> str:
+    """自检页单列：PRD 各维度是否有至少 1 条用例（与需求点覆盖率分开）。"""
+    try:
+        from core.generator import dimensions as _dm
+        req = _dm.requirement_dims(requirement or "")
+        cov = _dm.coverage_counts(cases or [])
+        parts = []
+        for d in req:
+            n = int(cov.get(d) or 0)
+            parts.append("%s %s" % (d, ("%d" % n) if n else "0"))
+        miss = [d for d in req if not cov.get(d)]
+        tail = "；未覆盖维度：" + "、".join(
+            "%s %s" % (d, _dm.dim_name(d)) for d in miss) if miss else "；全部维度有覆盖"
+        return "%s（PRD 要求 %d 维：%s）%s" % (
+            "维度终检", len(req), "/".join(parts), tail)
+    except Exception as e:  # noqa: BLE001 终检渲染失败如实写未统计
+        return "未统计（%s: %s）" % (type(e).__name__, e)
 
 
 def row(cases: list[dict], requirement: str = "", project: str = "",
