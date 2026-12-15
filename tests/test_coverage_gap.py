@@ -163,3 +163,47 @@ def test_verdict_never_ready_when_points_mostly_uncovered(monkeypatch):
     assert v["level"] != "ready"
     assert any("需求点未覆盖" in r for r in v["reasons"])
     assert not dv.self_consistent(v)
+
+
+def test_acceptance_criteria_missing_is_reported():
+    req = "## 验收标准\n1. 解除授权后列表移除\n2. 快捷效期支持3/7/30/90天"
+    cases = [_c("授权管理", "【正向】解除授权成功", "1、点击解除授权", typ="正向")]
+    g = cg.report(cases, req, "demo")
+    acc = g["acceptance"]
+    assert acc["summary"]["missing"] >= 1
+    missed = "；".join(x["text"] for x in acc["missing"])
+    assert "快捷效期" in missed and "解除授权" not in missed
+    all_txt = "".join(x["text"] for x in acc["items"])
+    assert "快捷效期支持3/7/30/90天" in all_txt
+    assert any("快捷效期" in x["source"] for x in acc["items"])
+    assert g["summary"]["acceptance_missing"] >= 1 and g["summary"]["need_fix"] >= 1
+
+
+def test_permission_matrix_checks_each_restricted_operation():
+    req = ("## 权限矩阵\n| 操作 | 角色A | 角色B |\n|---|---|---|\n"
+           "| 新增授权 | √ | — |\n| 解除授权 | √ | — |")
+    cases = [
+        _c("授权管理", "【正向】新增授权成功", "1、点击新增授权"),
+        _c("授权管理", "【异常】无「新增授权」权限拒绝", "1、尝试执行「新增授权」操作")]
+    g = cg.report(cases, req, "demo")
+    missed = "；".join(x["text"] for x in g["acceptance"]["missing"])
+    assert "解除授权" in missed
+    assert "新增授权" not in missed
+
+
+def test_duplicate_cases_do_not_satisfy_missing_scenario():
+    req = "## 验收标准\n1. 解除授权成功\n2. 导出授权清单成功"
+    cases = [_c("授权管理", f"【正向】解除授权成功{i}", "1、点击解除授权") for i in range(3)]
+    g = cg.report(cases, req, "demo")
+    missed = "；".join(x["text"] for x in g["acceptance"]["missing"])
+    assert "导出授权清单" in missed
+
+
+def test_history_tracking_scope_is_required():
+    req = "## 业务规则\n历史追踪权限：来源绑定失效后，原授权用户与来源用户均不可查询历史轨迹。"
+    g = cg.report([], req, "demo")
+    items = g["acceptance"]["items"]
+    assert any("历史追踪" in x["text"] for x in items)
+    item = next(x for x in items if "历史追踪" in x["text"])
+    assert "来源绑定失效后" in item["source"]
+    assert g["acceptance"]["summary"]["missing"] >= 1
