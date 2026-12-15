@@ -174,8 +174,8 @@ def _measure(xlsx: str, project: str, rule_chapter: str = "",
            **_rule_coverage(mod, rule_text)}
     req, keys = _scope_req(project, chapters)
     try:
-        from core.generator import (audit8, audit8_judge, dimensions,
-                                    rule_ledger, write_recover)
+        from core.agents.case_agent import write_recover
+        from core.generator import audit8, audit8_judge, dimensions, rule_ledger
         res = rule_ledger.link_atomic(rule_ledger.load_rules(project), mod)
         out["atomic_strong"] = res["counts"]["strong"]
         out["atomic_total"] = res["total"]
@@ -195,7 +195,8 @@ def _measure(xlsx: str, project: str, rule_chapter: str = "",
     return out
 
 
-def recompute(out: str, project: str, rule_chapter: str = "") -> int:
+def recompute(out: str, project: str, rule_chapter: str = "",
+              chapters: str = "") -> int:
     """用归档 xlsx 重算每组 json 的条数/覆盖字段（老 json 口径错时一次性修正）。"""
     n = 0
     for path in sorted(glob.glob(os.path.join(out, "*.json"))):
@@ -207,7 +208,7 @@ def recompute(out: str, project: str, rule_chapter: str = "") -> int:
             continue
         with open(path, encoding="utf-8") as f:
             res = json.load(f)
-        res.update(_measure(xlsx, project, rule_chapter))
+        res.update(_measure(xlsx, project, rule_chapter, chapters))
         with open(path, "w", encoding="utf-8") as f:
             json.dump(res, f, ensure_ascii=False, indent=2)
         n += 1
@@ -271,7 +272,8 @@ def main() -> int:
                     help="只重算某归档目录的 json（用归档 xlsx，口径同报告）")
     args = ap.parse_args()
     if args.recompute:
-        print("[recompute]", recompute(args.recompute, args.project, args.rule_chapter or ""), "组")
+        print("[recompute]", recompute(args.recompute, args.project, args.rule_chapter or "",
+                                      args.chapters), "组")
         return 0
     if not args.chapters:
         ap.error("--chapters 必填（除 --recompute）")
