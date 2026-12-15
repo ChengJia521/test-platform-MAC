@@ -615,3 +615,27 @@ def test_dependency_ignores_already_completed_state_verb():
     titles = " | ".join(r["用例标题"] for r in rows)
     assert "绑定" not in titles, titles
     assert len(rows) == 2, titles
+
+
+_MATRIX_ALL_ALLOWED = (
+    "权限矩阵\n"
+    "| 操作/角色 | 企业用户 | 管理员 |\n"
+    "|---|---|---|\n"
+    "| 查询 | √ | √ |\n"
+    "| 导出 | √ | √ |\n")
+
+
+def test_unrestricted_matrix_generates_no_permission_cases():
+    assert special_matrix.permission_cases(_MATRIX_ALL_ALLOWED, [], "M", "M") == []
+
+
+def test_unrestricted_matrix_has_no_pending_permission_case():
+    rows = special_matrix.permission_cases(_MATRIX_ALL_ALLOWED, [], "M", "M")
+    assert all("权限-" not in r["用例标题"] for r in rows)
+    _, text = special_matrix.scenario_row(rows, _MATRIX_ALL_ALLOWED)
+    assert "权限矩阵无受限操作" in text and "无缺口" in text and "待确认" not in text
+
+
+def test_unparseable_permission_requirement_can_stay_pending():
+    rows = special_matrix.permission_cases("权限要求：仅管理员可操作", [], "M", "M")
+    assert len(rows) == 1 and "待确认" in rows[0]["用例标题"]

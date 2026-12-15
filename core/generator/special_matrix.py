@@ -190,7 +190,7 @@ def _action_buttons(body: str) -> list[str]:
 def _matrix_ops(body: str) -> list[str] | None:
     from core.generator import validity_guards as _vg
     _, rows = _vg.matrix_rows(body)
-    if not rows: return None
+    if not rows or not any(str(op).strip() for op, _, _ in rows): return None
     by: dict[str, list[str]] = {}
     for op, _role, cell in rows:
         by.setdefault(op, []).append(str(cell or "").strip())
@@ -214,7 +214,9 @@ def permission_cases(text: str, specs: list[dict], module: str,
     body = str(text or "")
     if not any(s in body for s in _PERM_HINT): return []
     ops = _matrix_ops(body)
-    if ops is None:
+    if ops is not None:
+        if not ops: return []
+    else:
         act = str((plan or {}).get("action") or action_plan(body).get("action") or "")
         ops = list(dict.fromkeys(b for b in _action_buttons(body) if not _NON_OP(b)))
         ops = ops or ([act] if act and act in body else [])
