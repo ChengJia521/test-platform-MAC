@@ -8,7 +8,7 @@ from langgraph.graph import END
 
 from core.agents.case_agent import case_json, graph
 from core.agents.case_agent import sheets_selfcheck, write_meta
-from core.generator import pre_fill, rule_ledger, special_matrix
+from core.generator import permission_stats, pre_fill, rule_ledger, special_matrix
 
 
 def test_pre_fill_reconciles_conflicting_role():
@@ -230,6 +230,31 @@ def test_permission_case_without_action_evidence_does_not_click_query():
     assert all("点击【查询】" not in r["测试步骤"] for r in rows)
     assert all("【查询】" not in r["测试步骤"] for r in rows)
     assert all("待确认" in (r["用例标题"] + r["备注"]) for r in rows)
+
+
+def test_pending_permission_case_is_not_coverage():
+    rows = special_matrix.build("权限要求：仅管理员可操作", [], "M", "M")
+    perm = [r for r in rows if "权限-" in r["用例标题"]]
+    assert perm and all("待确认" in r["用例标题"] for r in perm)
+    assert special_matrix.scenario_counts(rows)["权限"] == 0
+    assert permission_stats.pending_counts(rows)["权限"] == 1
+
+
+def test_pending_dependency_case_is_not_coverage():
+    rows = special_matrix.build("依赖前置流程完成后方可执行", [], "M", "M")
+    dep = [r for r in rows if "依赖-" in r["用例标题"]]
+    assert dep and all("待确认" in r["用例标题"] for r in dep)
+    assert special_matrix.scenario_counts(rows)["依赖"] == 0
+    assert permission_stats.pending_counts(rows)["依赖"] == 1
+
+
+def test_pending_only_scenario_row_never_says_no_gap():
+    for req in ("权限要求：仅管理员可操作",
+                "依赖前置流程完成后方可执行"):
+        rows = special_matrix.build(req, [], "M", "M")
+        _, text = special_matrix.scenario_row(rows, req)
+        assert "无缺口" not in text, text
+        assert "待确认" in text and "缺口" in text, text
 
 
 def test_dependency_case_uses_relevant_operation():

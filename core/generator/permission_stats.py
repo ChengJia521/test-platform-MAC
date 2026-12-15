@@ -24,10 +24,18 @@ _PERM_ALLOW = re.compile(
 _OP_CLICK = re.compile(r"点击【([^】]{1,20})】")
 _OP_DENY = re.compile(r"无「([^」]{1,20})」权限")
 _OP_SPLIT = re.compile(r"[/／、,，]")
+_PENDING = re.compile(r"待确认")
+
+
+def _is_pending(case: dict) -> bool:
+    return bool(_PENDING.search(str(case.get("用例标题") or ""))
+                or _PENDING.search(str(case.get("备注") or "")))
 
 
 def permission_basis(case: dict) -> str:
     """这条用例凭什么算权限覆盖；不算返回空串（统计可解释，不只给数字）。"""
+    if _is_pending(case):
+        return ""
     title = str(case.get("用例标题") or "")
     steps = str(case.get("测试步骤") or "")
     hit = _PERM_DENY_EXPECT.search(str(case.get("预期结果") or ""))
@@ -40,6 +48,8 @@ def permission_basis(case: dict) -> str:
 
 def _permission_positive(case: dict) -> bool:
     """有明确的「有权限/权限生效」语境且未断言拒绝，才证明角色可用。"""
+    if _is_pending(case):
+        return False
     text = " ".join(str(case.get(k) or "") for k in
                     "用例标题 前置条件 测试步骤 预期结果".split())
     if not _PERM_ALLOW.search(text):
@@ -74,10 +84,30 @@ def permission_ops(cases: list[dict]) -> dict[str, set[str]]:
 def scenario_counts(cases: list[dict]) -> dict[str, int]:
     out = {"权限": 0, "依赖": 0, "幂等": 0}
     for c in cases or []:
+        if _is_pending(c):
+            continue
         title = str(c.get("用例标题") or "")
         text = " ".join(str(c.get(k) or "") for k in
                         "用例标题 前置条件 测试步骤 预期结果".split())
         if permission_basis(c):
+            out["权限"] += 1
+        if "依赖" in title or re.search(r"依赖|前置条件未|前置流程未|前序未|未满足", text):
+            out["依赖"] += 1
+        if (any(k in title for k in "幂等|重复提交|重复点击".split("|"))
+                or re.search(r"幂等|重复提交|重复点击|连续两次", text)):
+            out["幂等"] += 1
+    return out
+
+
+def pending_counts(cases: list[dict]) -> dict[str, int]:
+    out = {"权限": 0, "依赖": 0, "幂等": 0}
+    for c in cases or []:
+        if not _is_pending(c):
+            continue
+        title = str(c.get("用例标题") or "")
+        text = " ".join(str(c.get(k) or "") for k in
+                        "用例标题 前置条件 测试步骤 预期结果".split())
+        if "权限" in title or permission_basis(c):
             out["权限"] += 1
         if "依赖" in title or re.search(r"依赖|前置条件未|前置流程未|前序未|未满足", text):
             out["依赖"] += 1
@@ -94,9 +124,13 @@ def scenario_row(cases: list[dict], requirement: str) -> tuple[str, str]:
     if not need:
         return ("权限/依赖/幂等场景覆盖", "未触发（PRD 未声明权限/依赖/幂等要求）")
     got = scenario_counts(cases)
+    pend = pending_counts(cases)
     miss = [k for k in need if not got.get(k)]
-    text = ("PRD 要求 " + "、".join(need) + "；已生成 "
+    text = ("PRD 要求 " + "、".join(need) + "；有效覆盖 "
             + "、".join(f"{k}{got.get(k, 0)}条" for k in need))
+    if any(pend.get(k) for k in need):
+        text += ("；待确认 " + "、".join(
+            f"{k}{pend[k]}条" for k in need if pend.get(k)))
     if miss:
         text += "；缺口：" + "、".join(f"{k}场景 0 条" for k in miss)
     req_ops = required_permission_ops(requirement) if "权限" in need else None
