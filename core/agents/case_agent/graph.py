@@ -21,7 +21,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 import time
@@ -30,6 +29,7 @@ from langchain_core.messages import AIMessage, SystemMessage
 from langgraph.graph import END, StateGraph
 from langgraph.prebuilt import ToolNode
 
+from core.agents.case_agent import case_json
 from core.agents.case_agent import empty_retry as er
 from core.agents.case_agent import fallback_flow
 from core.agents.case_agent import tools as agent_tools
@@ -250,7 +250,7 @@ def _tools_node(state: CaseState) -> dict:
         text = str(getattr(m, "content", ""))
         entries.append(f"[{name}] args={_short(_dump(args))} -> {_short(text)}")
         log.info("tool_call %s args=%s result=%s", name, args, _short(text))
-        if name == "write_cases" and _write_failed(text):
+        if name == "write_cases" and case_json.write_failed(text):
             write_failed += 1
         # 落库自查单独留一行：轮次为什么压不下来、到底卡在哪条阻断，
         # 只看被截断的工具返回看不出来（要能直接对上「哪一轮、哪条规则」）。
@@ -339,26 +339,6 @@ def _force_node(state: CaseState) -> dict:
             "recursion_extra": 4,
             "log": [f"[{int(state.get('iteration', 0))}] 轮次用尽仍未落库："
                     "叫停检索，再给一轮只写用例"]}
-
-
-def _write_failed(text: str) -> bool:
-    """这次 write_cases 返回是不是「写盘失败」。
-
-    统一前缀覆盖所有硬失败（非法 JSON、参数错误、异常，见 tools_io._fail）；
-    另外兼容结构化 {"ok": false, "error": ...} 的裸返回。检查点三问的拦截
-    返回也带 ok=false，但它带「自查」且是让模型按清单返修的正常回路，不算
-    写盘失败——否则两轮就收尾，模型没机会改。
-    """
-    if text.startswith("[write_cases 失败]"):
-        return True
-    if not text.startswith("{"):
-        return False
-    try:
-        body = json.loads(text)
-    except ValueError:
-        return False
-    return (isinstance(body, dict) and body.get("ok") is False
-            and "自查" not in body)
 
 
 def _post_tools(state: CaseState, max_iterations: int) -> str:
