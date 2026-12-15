@@ -15,6 +15,9 @@ import re
 _PERM_NEED = re.compile(r"无权限|越权|未授权|无该模块|没有权限|无操作权限")
 _BLOCK_NOTE = "执行受阻：项目未登记可用账号（需补无权限/受限账号后执行）"
 _BLOCK_ROLE = "执行受阻：项目未登记该角色账号（需补账号后执行）"
+_STRUCT_PRE = re.compile(
+    r"(?:账号与角色|数据起始状态|环境与版本|入口路径|账号|角色|入口|数据|环境)\s*[:：]"
+    r"|数据起始状态|入口路径|已有[^\n。；]{0,12}(?:数据|记录|订单)|https?://")
 
 
 def _accounts(project: str) -> list:
@@ -37,6 +40,41 @@ def _accounts(project: str) -> list:
 def needs_perm_account(case: dict) -> bool:
     text = " ".join(str(case.get(k) or "") for k in ("前置条件", "测试步骤"))
     return bool(_PERM_NEED.search(text))
+
+
+def _items(text: str) -> list[str]:
+    return [x.strip() for x in re.split(r"[\n；;]+", str(text or "")) if x.strip()]
+
+
+def _other_gaps(case: dict, project: str, requirement: str) -> list[str]:
+    """入口/数据/步骤闭环/质量硬冲突的具体缺失原因。"""
+    pre = str(case.get("前置条件") or "")
+    steps, exp = str(case.get("测试步骤") or ""), str(case.get("预期结果") or "")
+    reasons: list[str] = []
+    structured = bool(_STRUCT_PRE.search(pre))
+    if structured:
+        try:
+            from core.generator import pre_cond as _pc
+            miss = set(_pc._missing(pre))
+        except Exception:  # noqa: BLE001
+            miss = set()
+        if "入口路径" in miss and not re.search(r"https?://", pre):
+            reasons.append("执行受阻：前置条件未写明入口路径（需补入口名或 URL 后执行）")
+        if "数据起始状态" in miss:
+            reasons.append("执行受阻：前置条件未写明数据起始状态（需补测试数据及其起始状态后执行）")
+    if structured or steps.strip() or exp.strip():
+        si, ei = _items(steps), _items(exp)
+        if not si or not ei or len(si) != len(ei):
+            reasons.append("执行受阻：测试步骤与预期结果不完整或条数不对齐（需补齐后执行）")
+    try:
+        from core.generator import case_validity as _cv
+        hard = [r for r in _cv.judge(case, requirement or "", project or "")
+                if r in ("V15", "V16")]
+        if hard:
+            reasons.append("执行受阻：质量门禁未通过（%s）" % "、".join(hard))
+    except Exception:  # noqa: BLE001
+        pass
+    return reasons
 
 
 def _missing_roles(case: dict, project: str, requirement: str,
@@ -92,13 +130,17 @@ def readiness(cases: list[dict], project: str = "", requirement: str = "") -> li
         if not isinstance(case, dict):
             continue
         miss: list[str] = []
+        reasons: list[str] = []
         if not accounts:
-            blocked = needs_perm_account(case)
-            reason = _BLOCK_NOTE if blocked else ""
+            if needs_perm_account(case):
+                reasons.append(_BLOCK_NOTE)
         else:
             miss = _missing_roles(case, project, requirement, accounts)
-            blocked = bool(miss)
-            reason = (_BLOCK_ROLE + "：" + "、".join(miss)) if blocked else ""
+            if miss:
+                reasons.append(_BLOCK_ROLE + "：" + "、".join(miss))
+        reasons.extend(_other_gaps(case, project, requirement))
+        blocked = bool(reasons)
+        reason = "；".join(reasons)
         rows.append({
             "用例编号": str(case.get("用例编号") or case.get("用例标题") or ""),
             "执行就绪": "受阻" if blocked else "就绪",
