@@ -179,8 +179,13 @@ def selfcheck_rows(groups: dict[str, list[dict]], cases: list[dict],
         rows.append(("交付结论", f"未审计（{type(e).__name__}: {e}）"))
     rows += _validity_rows(cases, meta)
     rows += _semantics_rows(cases)
+    from core.generator import audit8_judge as _aj
+    _hol = _aj.hollow_lines(cases)
+    rows.append(("空心残句", f"{len(_hol)} 条" + ("：" + "；".join(_hol[:3]) if _hol else "")))
+    _scope = "、".join(str(k) for k in (meta.get("scope_keys") or []))
     rows += [
         ("依据文档", f"{doc}（版本：{ver or '未标注'}；覆盖章节：{chapters}）"),
+        ("本次章节", _scope or "未携带（按需求原文）"),
         ("覆盖页签", sheets),
         ("用例总数", f"{len(cases)} 条"),
     ]

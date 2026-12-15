@@ -107,6 +107,11 @@ def _meta_from(wb, project: str, requirement: str, pending: int,
             ver = m.group(1).strip()
         m = re.search(r"覆盖章节：(.+?)）\s*$", doc_cell)
         chapters = m.group(1).strip() if m else ""
+        if not scope_keys:
+            raw = _prev(wb[SHEET], "本次章节")
+            parsed = [x.strip() for x in re.split(r"[、,，]\s*", raw) if x.strip()]
+            if parsed and all(re.fullmatch(r"\d+(\.\d+)*", x) for x in parsed):
+                scope_keys = parsed
     if not str(requirement or "").strip() and project:
         # 没给需求原文就拿基线重拼：否则 FactGuard 无原文可核，会把每条
         # 页面/菜单/字段名都判成编造（实测 636 处假编造），比不重算更误导。
@@ -115,11 +120,16 @@ def _meta_from(wb, project: str, requirement: str, pending: int,
         from core import kb_store
         from core.generator import chapter_scope
         ch = kb_store.load_kb("prd_baseline_chapters", project) or {}
-        keys = [k for k in ch if not (ch.get(k) or {}).get("title_only")]
-        requirement = chapter_scope.compose(
-            keys, ch, extra="", change_text="", brief=True,
-            background=chapter_scope.load_default_background(project)
-        + chapter_scope.sibling_sections(keys, ch), with_deps=True)
+        keys = ([str(k) for k in scope_keys if k in ch] if scope_keys
+                else [k for k in ch if not (ch.get(k) or {}).get("title_only")])
+        if scope_keys:
+            # 重算沿用交付稿自己的章节口径，分母才对得上「本次生成章节」
+            requirement = "\n".join(str((ch.get(k) or {}).get("text") or "") for k in keys)
+        else:
+            requirement = chapter_scope.compose(
+                keys, ch, extra="", change_text="", brief=True,
+                background=chapter_scope.load_default_background(project)
+            + chapter_scope.sibling_sections(keys, ch), with_deps=True)
     meta = {"requirement": requirement, "project": project, "source_doc": doc,
             "version": ver, "chapters": chapters, "pending_count": pending,
             "id_style": "v32" if "用例明细" in wb.sheetnames else ""}
@@ -200,7 +210,8 @@ def refresh_derived(path: str, project: str = "", requirement: str = "",
     return {"ok": True, "before": before, "after": after}
 
 
-def refresh(path: str, project: str = "", requirement: str = "") -> int:
+def refresh(path: str, project: str = "", requirement: str = "",
+            scope_keys: list[str] | None = None) -> int:
     """就地重写自检页，返回写了几行。失败抛异常，由调用方决定是否兜底。"""
     wb = load_workbook(path)
     old = wb[SHEET]
@@ -208,7 +219,7 @@ def refresh(path: str, project: str = "", requirement: str = "") -> int:
     if PENDING_SHEET in wb.sheetnames:
         ws = wb[PENDING_SHEET]
         pending = max(0, sum(1 for r in range(2, ws.max_row + 1) if ws.cell(r, 1).value))
-    meta = _meta_from(wb, project, requirement, pending)
+    meta = _meta_from(wb, project, requirement, pending, scope_keys)
     groups = _groups(wb)
     cases = [c for g in groups.values() for c in g]
     from core.agents.case_agent.write_meta import prepare as _prepare
@@ -236,18 +247,23 @@ def main() -> int:
     ap.add_argument("--file", required=True)
     ap.add_argument("--project", default="")
     ap.add_argument("--requirement", default="")
+    ap.add_argument("--chapters", default="", help="按本次章节重算，逗号分隔")
     a = ap.parse_args()
     req = a.requirement
+    keys = [x.strip() for x in re.split(r"[、,，]\s*", a.chapters) if x.strip()]
     if not req and a.project:
         from core.generator import chapter_scope
         from core import kb_store
         ch = kb_store.load_kb("prd_baseline_chapters", a.project) or {}
-        keys = [k for k in ch if not (ch.get(k) or {}).get("title_only")]
-        req = chapter_scope.compose(keys, ch, extra="", change_text="", brief=True,
-                                    background=chapter_scope.load_default_background(a.project)
-                                    + chapter_scope.sibling_sections(keys, ch),
-                                    with_deps=True)
-    n = refresh(a.file, a.project, req)
+        if keys:
+            req = "\n".join(str((ch.get(k) or {}).get("text") or "") for k in keys if k in ch)
+        else:
+            all_keys = [k for k in ch if not (ch.get(k) or {}).get("title_only")]
+            req = chapter_scope.compose(all_keys, ch, extra="", change_text="", brief=True,
+                                        background=chapter_scope.load_default_background(a.project)
+                                        + chapter_scope.sibling_sections(all_keys, ch),
+                                        with_deps=True)
+    n = refresh(a.file, a.project, req, keys)
     print(f"已重算自检页 {n} 行：{a.file}")
     return 0
 
