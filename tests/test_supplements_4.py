@@ -128,10 +128,25 @@ def test_permission_cases_cover_each_restricted_operation():
         assert op in titles, titles
 
 
-def test_scenario_counts_recognizes_restricted_account():
+def test_permission_count_rejects_false_positive():
+    """只在前置条件写「受限账号」的正向用例不算权限覆盖（2026-12-15 假绿）。"""
     case = {"用例标题": "【正向】被授权Tab仅展示有效数据且操作列受限",
-            "前置条件": "账号与角色：需无「解除授权/批量解除」权限的受限账号登录"}
-    assert special_matrix.scenario_counts([case])["权限"] == 1
+            "前置条件": "账号与角色：需无「解除授权/批量解除」权限的受限账号登录",
+            "测试步骤": "1、点击【查询】。",
+            "预期结果": "1、仅展示有效数据。"}
+    assert special_matrix.scenario_counts([case])["权限"] == 0
+    assert special_matrix.permission_basis(case) == ""
+    real = {"用例标题": "【异常】权限-无「解除授权」权限时禁止执行",
+            "测试步骤": "1、使用无该操作权限的账号登录。\n2、点击【解除授权】。",
+            "预期结果": "1、「解除授权」被拒绝并提示无权限。"}
+    assert special_matrix.scenario_counts([real])["权限"] == 1
+    assert special_matrix.permission_basis(real)
+    # 正反两面都有，该操作的权限维度才算完整。
+    assert special_matrix.permission_ops([real])["解除授权"] == {"反"}
+    positive = {"用例标题": "【正向】有权限时解除授权成功",
+                "测试步骤": "1、点击【解除授权】。",
+                "预期结果": "1、解除成功。"}
+    assert special_matrix.permission_ops([real, positive])["解除授权"] == {"反", "正"}
 
 
 def test_prepare_scopes_supplement_to_scope_keys():
