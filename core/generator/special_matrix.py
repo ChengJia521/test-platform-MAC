@@ -40,9 +40,9 @@ _TIME_SUFFIX = ("时间", "日期", "时刻", "年月日")
 # 章节标题/模块名里不算内容的分隔符（编号、斜杠、括号、空格）。
 _TITLE_NOISE = re.compile(r"[\s\d.．、/／\-—_:：()（）【】「」]+")
 
-_PERM_HINT = ("权限", "越权", "未授权", "无权", "角色")
-_DEP_HINT = ("依赖", "前序", "必须先", "需先", "前置流程")
-_IDEM_HINT = ("幂等", "重复提交", "重复点击", "防重", "只写入一次", "不重复")
+_PERM_HINT = "权限|越权|未授权|无权|角色".split("|")
+_DEP_HINT = "依赖|前序|必须先|需先|前置流程".split("|")
+_IDEM_HINT = "幂等|重复提交|重复点击|防重|只写入一次|不重复".split("|")
 
 __all__ = ["build", "security_cases", "idempotent_cases",
            "empty_state_cases", "perf_cases", "permission_cases",
@@ -339,11 +339,11 @@ def scenario_counts(cases: list[dict]) -> dict[str, int]:
     out = {"权限": 0, "依赖": 0, "幂等": 0}
     for c in cases or []:
         title = str(c.get("用例标题") or "")
-        if any(k in title for k in ("权限", "越权", "无权")):
+        if any(k in title for k in "权限|越权|无权".split("|")):
             out["权限"] += 1
         if "依赖" in title:
             out["依赖"] += 1
-        if any(k in title for k in ("幂等", "重复提交", "重复点击")):
+        if any(k in title for k in "幂等|重复提交|重复点击".split("|")):
             out["幂等"] += 1
     return out
 

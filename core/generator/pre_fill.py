@@ -116,7 +116,7 @@ def reconcile(cases: list[dict], project: str, requirement: str = "") -> int:
         if not wrong:
             continue
         changed = False
-        for field in ("用例标题", "前置条件", "测试步骤", "预期结果"):
+        for field in "用例标题 前置条件 测试步骤 预期结果".split():
             val = str(c.get(field) or "")
             new = val
             for r in wrong:
