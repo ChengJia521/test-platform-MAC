@@ -80,11 +80,24 @@ def test_collect_only_has_no_screenshot(tmp_path, monkeypatch):
 def test_confcutdir_points_to_platform_root(tmp_path, monkeypatch):
     monkeypatch.setattr(app2, "_has_module", lambda py, m: False)
     monkeypatch.setattr(app2, "_has_allure", lambda py: False)
-    args = app2._pytest_args("PY", str(tmp_path / "s.py"), str(tmp_path / "r"), {})
+    script = os.path.join(app2.store.ROOT, "data", "projects", "_test", "s.py")
+    args = app2._pytest_args("PY", script, str(tmp_path / "r"), {})
     conf = [a for a in args if a.startswith("--confcutdir=")][0]
     assert "\\" not in conf
     assert conf.endswith("test-platform")
     assert "--noconftest" not in args
+    assert f"--rootdir={app2.store.ROOT.replace(os.sep, '/')}" in args
+
+
+def test_script_outside_platform_uses_noconftest_and_script_rootdir(
+        tmp_path, monkeypatch):
+    """pytest 8.x 下平台外脚本不能以平台根为 confcutdir/rootdir。"""
+    monkeypatch.setattr(app2, "_has_module", lambda py, m: False)
+    monkeypatch.setattr(app2, "_has_allure", lambda py: False)
+    args = app2._pytest_args("PY", str(tmp_path / "s.py"), str(tmp_path / "r"), {})
+    assert "--noconftest" in args
+    assert not any(a.startswith("--confcutdir=") for a in args)
+    assert f"--rootdir={tmp_path.as_posix()}" in args
 
 
 def test_stray_conftest_forces_noconftest(tmp_path, monkeypatch):

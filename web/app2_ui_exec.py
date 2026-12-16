@@ -163,9 +163,23 @@ def _pytest_args(py: str, script: str, results: str, env: dict,
     collect_only=True 时只收集不执行，用来算用例总数——不加 --alluredir，
     否则会在真正的执行之前先造出一个空的结果目录。
     """
-    conf = (f"--confcutdir={os.path.abspath(store.ROOT).replace(os.sep, '/')}"
-            if not _has_stray_conftest(script) else "--noconftest")
-    args = [py, "-m", "pytest", script, "--no-header", conf]
+    # pytest 8.x 下脚本若不在 ROOT 内，--confcutdir=ROOT 会向上扫到根目录并
+    # 误收集无关包（实测触发 /var/agentx PermissionError）。只有脚本位于平台内
+    # 才加载根 conftest；平台外脚本整轮 --noconftest + 以脚本目录为 rootdir。
+    real_root = os.path.realpath(store.ROOT)
+    real_script = os.path.realpath(script)
+    try:
+        inside = os.path.commonpath([real_script, real_root]) == real_root
+    except ValueError:
+        inside = False
+    if inside and not _has_stray_conftest(script):
+        root_arg = os.path.abspath(store.ROOT).replace(os.sep, "/")
+        conf, rootdir = f"--confcutdir={root_arg}", root_arg
+    else:
+        conf = "--noconftest"
+        rootdir = os.path.dirname(os.path.abspath(script)).replace(os.sep, "/")
+    args = [py, "-m", "pytest", script, "--no-header", conf,
+            f"--rootdir={rootdir}"]
     # -v 只在真正执行时加：收集时 -v 会把 -q 抵掉，输出变成 `<Dir>/<Function ...>`
     # 的树形文本，解析节点 id 得靠正则猜；只留 -q 时是一行一个节点 id
     # （script.py::test_x[chromium-文件.xlsx]），「用例数」才数得准。

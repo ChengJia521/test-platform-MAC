@@ -50,7 +50,8 @@ def load(project: str, root: str = "") -> dict:
     if not os.path.isfile(path):
         return {}
     try:
-        data = json.load(open(path, encoding="utf-8"))
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
     except Exception:                              # noqa: BLE001
         return {}
     if not isinstance(data, dict):
@@ -60,8 +61,14 @@ def load(project: str, root: str = "") -> dict:
         errs = _rs.validate_selector_registry(data)
         if errs:
             import warnings
+            base = os.path.abspath(root or os.getcwd())
+            try:
+                shown = os.path.relpath(os.path.abspath(path), base)
+            except ValueError:
+                shown = os.path.basename(path)
+            shown = shown.replace(os.sep, "/")
             warnings.warn("选择器注册表 %s 有 %d 处不合规（首位：%s）"
-                          % (path, len(errs), errs[0]))
+                          % (shown, len(errs), errs[0]))
     except Exception:                              # noqa: BLE001
         pass
     return data

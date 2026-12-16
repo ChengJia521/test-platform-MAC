@@ -95,7 +95,10 @@ def key_buttons(project: str, root: str = "", limit: int = 5) -> list[str]:
     rank = {"manual": 3, "recon": 2, "scan": 1}
     rows = [e for e in (load(project, root) or {}).values()
             if str(e.get("action")) == "click" and str(e.get("target") or "")]
-    rows.sort(key=lambda e: -rank.get(str(e.get("source")), 0))
+    rows.sort(key=lambda e: (-rank.get(str(e.get("source")), 0),
+                             str(e.get("path") or ""),
+                             str(e.get("action") or ""),
+                             str(e.get("target") or "")))
     out: list[str] = []
     for e in rows:
         t = str(e.get("target"))

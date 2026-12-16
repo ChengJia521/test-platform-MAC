@@ -50,7 +50,7 @@ def validate_selector_page(data) -> list[str]:
     if not isinstance(data, dict):
         return ["侦察表必须是对象，实际 %s" % type(data).__name__]
     errs: list[str] = []
-    for k, v in data.items():
+    for k, v in sorted(data.items(), key=lambda kv: str(kv[0])):
         if k.startswith("_"):
             continue
         errs.extend(_bad_entry(str(k), v))
@@ -63,10 +63,9 @@ def validate_selector_registry(data) -> list[str]:
         return ["注册表必须是对象，实际 %s" % type(data).__name__]
     errs: list[str] = []
     key_re = re.compile(r"^.+::.+:.+$")
-    for k, v in data.items():
+    for k, v in sorted(data.items(), key=lambda kv: str(kv[0])):
         if not key_re.match(str(k)):
             errs.append("注册表键「%s」不符合 `路径::动作:目标` 格式" % k)
             continue
         errs.extend(_bad_entry(str(k), v))
     return errs
-

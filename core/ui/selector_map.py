@@ -28,6 +28,10 @@ import time
 MAP_ROOT = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "data", "kb", "selectors")
+
+
+def _base(root: str = "") -> str:
+    return os.path.join(root, "data", "kb", "selectors") if root else MAP_ROOT
 META_KEY = "_meta"
 TTL_DAYS = 7            # 映射表有效期：超过就提示重新侦察（不阻断生成）
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
@@ -84,18 +88,19 @@ def safe_project(project: str) -> str:
     return s or "未命名项目"
 
 
-def map_file(project: str, path: str) -> str:
+def map_file(project: str, path: str, root: str = "") -> str:
     """data/kb/selectors/<项目>/<页面>.json（不创建目录）。"""
-    return os.path.join(MAP_ROOT, safe_project(project), page_name(path) + ".json")
+    return os.path.join(_base(root), safe_project(project), page_name(path) + ".json")
 
 
-def artifacts(project: str, path: str, context: str = "") -> tuple[str, str]:
+def artifacts(project: str, path: str, context: str = "",
+              root: str = "") -> tuple[str, str]:
     """页面快照落盘路径：(截图 png, DOM html)，与映射表同目录便于一起归档。
 
     带上下文时文件名加后缀（`vehicle-query.历史轨迹.png`）：同一个页面路径下
     每个 tab 都要落一张证据，否则「历史轨迹」的截图会覆盖掉默认页那张。
     """
-    base = os.path.splitext(map_file(project, path))[0]
+    base = os.path.splitext(map_file(project, path, root))[0]
     if context:
         base += "." + page_name(context)
     return base + ".png", base + ".html"
@@ -143,7 +148,7 @@ def clean_entry(entry: dict) -> dict:
     return out
 
 
-def load_page(project: str, path: str) -> dict:
+def load_page(project: str, path: str, root: str = "") -> dict:
     """读一页的映射表；文件缺失/损坏一律返回 {}（侦察是可选增强，不许挡主流程）。
 
     **单一映射表兜底**：侦察按导航路径命名文件（首页是 `index.json`），而生成
@@ -151,10 +156,10 @@ def load_page(project: str, path: str) -> dict:
     但命中 0 条」。所以：精确文件不存在、且该项目只有一张映射表时，用那一张。
     多张表时不做任何猜测（拿错页的表比没有更糟）。
     """
-    got = read_json(map_file(project, path))
+    got = read_json(map_file(project, path, root))
     if got:
         return got
-    base = os.path.join(MAP_ROOT, safe_project(project))
+    base = os.path.join(_base(root), safe_project(project))
     try:
         files = [f for f in os.listdir(base) if f.endswith(".json")]
     except OSError:
@@ -165,14 +170,14 @@ def load_page(project: str, path: str) -> dict:
 
 
 def save_page(project: str, path: str, table: dict, url: str = "",
-              groups: list | None = None) -> str:
+              groups: list | None = None, root: str = "") -> str:
     """写一页的映射表，返回文件路径。`_meta` 里的侦察时间/条数由这里统一维护。
 
     groups = 本次遍历到的上下文分组 [{context, label, count, skipped}]，
     只用于结果页展示（「实时位置 N 个 / 历史轨迹 M 个」）与缓存复用时的还原，
     查表不依赖它——条目自身带 context。
     """
-    dest = map_file(project, path)
+    dest = map_file(project, path, root)
     # 手工补的条目（manual=true）优先：重跑侦察 / 补侦察只更新实测条目，
     # 绝不拿本次采集结果覆盖人已经核对过的 role。手工条目要删就自己去掉该键。
     kept_manual = {k: v for k, v in entries_of(read_json(dest)).items()
@@ -214,9 +219,9 @@ def is_expired(meta: dict) -> bool:
     return age_days(meta) > ttl
 
 
-def project_files(project: str) -> list[str]:
+def project_files(project: str, root: str = "") -> list[str]:
     """该项目下所有映射表文件（按文件名排序，保证合并结果稳定）。"""
-    d = os.path.join(MAP_ROOT, safe_project(project))
+    d = os.path.join(_base(root), safe_project(project))
     try:
         names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
     except OSError:
@@ -224,14 +229,14 @@ def project_files(project: str) -> list[str]:
     return [os.path.join(d, n) for n in names]
 
 
-def load_project(project: str) -> tuple[dict, list[dict]]:
+def load_project(project: str, root: str = "") -> tuple[dict, list[dict]]:
     """合并项目的全部页面映射表：返回 (条目表, 各页 _meta 列表)。
 
     同名键以**先读到的那页**为准（侧边栏菜单每页都在，各页一致；冲突时不覆盖，
     避免后一页把前一页实测到的 role 改掉）。
     """
     table, metas = {}, []
-    for f in project_files(project):
+    for f in project_files(project, root):
         raw = read_json(f)
         meta = raw.get(META_KEY) if isinstance(raw.get(META_KEY), dict) else {}
         if meta:
@@ -241,10 +246,10 @@ def load_project(project: str) -> tuple[dict, list[dict]]:
     return table, metas
 
 
-def pages(project: str) -> list[dict]:
+def pages(project: str, root: str = "") -> list[dict]:
     """逐页返回 [{page, table, meta, file}]，供「复用缓存」时还原预览。"""
     out = []
-    for f in project_files(project):
+    for f in project_files(project, root):
         raw = read_json(f)
         meta = raw.get(META_KEY) if isinstance(raw.get(META_KEY), dict) else {}
         out.append({"page": str(meta.get("page") or page_name(f)),
@@ -283,10 +288,10 @@ def save_misses(project: str, report: dict) -> str:
     return dest
 
 
-def summary(project: str) -> dict:
+def summary(project: str, root: str = "") -> dict:
     """给页面用的一句话状态：有没有表、几页、几条、是否过期、几个上下文。"""
-    files = project_files(project)
-    table, metas = load_project(project)
+    files = project_files(project, root)
+    table, metas = load_project(project, root)
     expired = bool(metas) and all(is_expired(m) for m in metas)
     groups = []
     for m in metas:

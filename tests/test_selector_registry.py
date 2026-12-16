@@ -82,9 +82,35 @@ def test_to_selector_table_feeds_translator(tmp_path, monkeypatch):
     assert "context" not in table["查询"]
     # selectors.use 合并后翻译器 take() 能直接命中注册表条目
     monkeypatch.chdir(tmp_path)
-    with _sel.use("P"):
+    with _sel.use("P", root):
         got = _sel.take("查询", "click")
     assert got and got.get("source") == "registry"
+
+
+def test_use_pairs_selector_map_and_registry_under_same_root(tmp_path):
+    """selector_map 与注册表必须按同一个 root 读取，不能串到 cwd/全局 MAP_ROOT。"""
+    root = str(tmp_path)
+    reg.merge("P", reg.scan_page_dom(FakePage(ROWS)), source="scan", root=root)
+    _sel.save_page("P", "/v", {"页面按钮": {"role": "button", "name": "查询"}},
+                   root=root)
+    with _sel.use("P", root):
+        assert _sel.take("页面按钮", "click")["name"] == "查询"
+        assert _sel.take("查询", "click")["source"] == "registry"
+
+
+def test_registry_warning_uses_stable_relative_path(tmp_path):
+    import warnings
+    root = str(tmp_path)
+    path = reg.reg_file("P", root)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"bad": {"action": "click", "target": "x"}}, f)
+    with warnings.catch_warnings(record=True) as got:
+        warnings.simplefilter("always")
+        reg.load("P", root)
+    text = str(got[0].message)
+    assert "data/kb/selectors/P/selector_registry.json" in text
+    assert root not in text
 
 
 def test_attach_snapshot_records_reference(tmp_path):

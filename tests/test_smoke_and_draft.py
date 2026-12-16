@@ -46,6 +46,17 @@ def test_key_buttons_from_registry_ranked(tmp_path):
     assert smoke.key_buttons("P", root, limit=2) == ["人工按钮", "扫描按钮"]
 
 
+def test_key_buttons_tiebreak_is_deterministic(tmp_path):
+    root = str(tmp_path)
+    rows = [
+        {"path": "/z", "action": "click", "target": "乙", "tag": "button"},
+        {"path": "/a", "action": "click", "target": "甲", "tag": "button"},
+        {"path": "/a", "action": "fill", "target": "丙", "tag": "input"},
+    ]
+    reg.merge("P", rows, source="scan", root=root)
+    assert smoke.key_buttons("P", root, limit=5) == ["甲", "乙"]
+
+
 # --------------------------------------------------------------- 归类
 def test_categorize_maps_cls_and_root_to_five_cats():
     f = {"cls": ft.F, "root": "table-locator", "why": "元素未命中"}

@@ -41,17 +41,17 @@ _ACTIVE: contextvars.ContextVar = contextvars.ContextVar("ui_selectors", default
 
 
 @contextlib.contextmanager
-def use(project: str = ""):
+def use(project: str = "", root: str = ""):
     """生成脚本期间挂上该项目的映射表；退出时自动还原（不污染其它请求）。
 
     2026-10-28 起并一层**选择器注册表**（selector_registry.json）：表里没有的
     名字先用注册表补（source=registry），让翻译器「先查注册表、未命中才走降级
     链或 TODO」。侦察表已有同名条目时以侦察为准（它是带 context 的深度采集）。
     """
-    table, metas = load_project(project) if project else ({}, [])
+    table, metas = load_project(project, root) if project else ({}, [])
     if project:
         from core.ui.selector_registry import to_selector_table
-        for name, entry in to_selector_table(project).items():
+        for name, entry in to_selector_table(project, root).items():
             table.setdefault(name, entry)
     token = _ACTIVE.set(Tracker(table, project, metas))
     try:
