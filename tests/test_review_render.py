@@ -111,6 +111,23 @@ def test_render_points_records_invalid_repaired_key_by_default():
     assert out["invalid_repaired"] == 0
 
 
+def test_prompt_and_contract_block_enforce_contract_points(monkeypatch):
+    pt = {"id": "TP-01", "dim": "rule", "role": "用户", "precondition": "p",
+          "action": "点击提交", "expected": "页面显示成功提示，列表新增 1 条记录",
+          "source": "s"}
+    clauses = rr.contract_points(pt)
+    assert clauses == ["页面显示成功提示", "列表新增 1 条记录", "点击提交"]
+    _, user = rr._prompt([pt], "需求")
+    assert "不得自行增删断言范围" in user
+    assert all(c in user for c in clauses)
+    monkeypatch.setattr(rg, "current_points", lambda *a, **k: [pt])
+    monkeypatch.setattr(rg, "has_frozen", lambda project: True)
+    block = rg.contract_block("demo", full=True)
+    assert "契约预期要点清单" in block
+    assert "不得自行增删断言范围" in block
+    assert all(c in block for c in clauses)
+
+
 def test_observable_expected_rejects_echo_and_hollow():
     rule = {"id": "R01", "name": "追踪号格式", "source": "BR-1",
             "anchors": ["追踪号"], "must_all": [], "must_any": ["GJSQ"]}

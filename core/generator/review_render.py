@@ -65,17 +65,35 @@ def validate_case(case: dict) -> list[str]:
     return errs
 
 
+def contract_points(point: dict) -> list[str]:
+    """契约要点清单：按标点拆出该点预期/动作中必须逐条断言的要点。"""
+    raw = "，".join([str(point.get("expected") or ""), str(point.get("action") or "")])
+    out: list[str] = []
+    for part in re.split(r"[；;。.\n，,]+", raw):
+        t = part.strip()
+        if len(t) >= 2 and t not in out:
+            out.append(t)
+    return out
+
+
 def _prompt(points: list[dict], requirement_text: str) -> tuple[str, str]:
     lines = []
     for p in points:
+        clauses = contract_points(p)
         lines.append(
             f"- {p.get('id')} [{p.get('dim','')}] 角色：{p.get('role','')}；"
             f"前置：{p.get('precondition','')}；动作：{p.get('action','')}；"
             f"预期要点：{p.get('expected','')}；出处：{p.get('source','')}")
+        if clauses:
+            lines.append(
+                "  契约预期要点清单（必须逐条断言，不得自行增删断言范围）："
+                + "；".join(f"{i + 1}) {c}" for i, c in enumerate(clauses)))
     user = ("需求原文（只读，不得编造原文没有的值）：\n"
             + str(requirement_text or "")[:16000]
             + "\n\n本批冻结测试点（逐点至少 1 条用例，备注写对应 TP 编号）：\n"
             + "\n".join(lines)
+            + "\n\n硬约束：每个测试点的契约预期要点清单必须逐条写进「预期结果」，"
+              "不得自行增删断言范围；定向补渲染同样必须逐条覆盖该清单。"
             + "\n\n输出纯 JSON 数组。")
     return _SYSTEM, user
 
@@ -185,8 +203,11 @@ def _repair_prompt(point: dict, requirement_text: str, case: dict,
                    errs: list[str]) -> tuple[str, str]:
     """单例修复 prompt：回喂失败用例与 validate_case 错误原因。"""
     system, _ = _prompt([point], requirement_text)
+    clauses = contract_points(point)
     user = ("只重写这一个测试点的 1 条用例，严格修复下列校验错误：\n"
             + "；".join(str(x) for x in errs)
+            + "\n必须逐条断言契约预期要点清单，不得增删断言范围："
+            + ("；".join(clauses) if clauses else str(point.get("expected") or ""))
             + "\n上一次用例：\n"
             + json.dumps(case, ensure_ascii=False)
             + "\n参考测试点：\n"

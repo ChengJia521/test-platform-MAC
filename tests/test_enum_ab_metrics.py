@@ -14,7 +14,7 @@ eac = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(eac)
 
 from core.generator import review_gate as rg  # noqa: E402
-from scripts.enum_ab_drift import semantic_drift  # noqa: E402
+from scripts.enum_ab_drift import contract_drift_metrics  # noqa: E402
 
 
 def _case(tp="TP-01", dim="permission", role="普通用户", expected="提示无权限"):
@@ -41,22 +41,37 @@ def test_content_drift_nonzero_on_role_or_expected_change():
     assert rg.drift(eac.case_content_sig(r1), eac.case_content_sig(r3)) == 0.5
 
 
-def test_semantic_drift_rewording_is_zero_and_changes_fail():
-    r1 = [_case("TP-01", expected='页面提示“无权限”，列表保持 3 条'),
-          _case("TP-02", expected="状态为已禁用")]
-    r2 = [_case("TP-01", expected='弹出提示"无权限"，列表显示 3 条'),
-          _case("TP-02", expected="状态为已禁用")]
-    assert semantic_drift(r1, r2) == 0
-    assert semantic_drift(r1, r2) < 0.30
-    changed = [_case("TP-01", expected='页面提示“无权限”，列表保持 5 条'),
-               _case("TP-02", expected="状态为已禁用")]
-    assert semantic_drift(r1, changed) >= 0.30
-    status_changed = [_case("TP-01", expected='页面提示“无权限”，列表保持 3 条'),
-                      _case("TP-02", expected="状态变为已启用")]
-    assert semantic_drift(r1, status_changed) >= 0.30
-    missing = r1[:1]
-    d_missing = semantic_drift(r1, missing)
-    assert d_missing > 0 and d_missing > semantic_drift(r1, r2)
+def test_contract_drift_core_four_cases():
+    frozen = [{"id": "TP-01", "expected": '页面提示“无权限”，列表保持 3 条，状态为已禁用',
+               "action": "点击提交"},
+              {"id": "TP-02", "expected": '页面提示“无权限”，列表保持 3 条，状态为已禁用',
+               "action": "点击提交"}]
+    base = [_case("TP-01", expected='页面提示“无权限”，列表保持 3 条，状态为已禁用'),
+            _case("TP-02", expected='页面提示“无权限”，列表保持 3 条，状态为已禁用')]
+    # 同义改写措辞 → drift_core=0
+    reworded = [_case("TP-01", expected='弹出提示"无权限"，列表显示 3 条，状态变为已禁用'),
+                _case("TP-02", expected='弹出提示"无权限"，列表显示 3 条，状态变为已禁用')]
+    m = contract_drift_metrics(frozen, base, reworded)
+    assert m["drift_core"] == 0 and m["scope_variability"] == 0
+    # 一轮漏掉契约断言 → drift_core 超阈值（每点漏 1/3，平均 1/3）
+    missed = [_case("TP-01", expected='页面提示“无权限”，列表保持 3 条'),
+              _case("TP-02", expected='页面提示“无权限”，列表保持 3 条')]
+    m_missed = contract_drift_metrics(frozen, base, missed)
+    assert m_missed["drift_core"] >= 0.30
+    # 一轮仅多写额外断言 → drift_core 不变、scope_variability 上升
+    extra = [_case("TP-01", expected='页面提示“无权限”，列表保持 3 条，状态为已禁用，共 2 条'),
+             _case("TP-02", expected='页面提示“无权限”，列表保持 3 条，状态为已禁用，共 2 条')]
+    m_extra = contract_drift_metrics(frozen, base, extra)
+    assert m_extra["drift_core"] == 0
+    assert m_extra["scope_variability"] > 0
+    assert all(r and r > 1 for r in m_extra["point_scope_ratio"].values())
+    # 整点缺失 → drift_core 上升
+    missing_point = [_case("TP-01", expected='页面提示“无权限”，列表保持 3 条，状态为已禁用')]
+    m_missing = contract_drift_metrics(frozen, base, missing_point)
+    assert m_missing["drift_core"] > m_extra["drift_core"]
+    assert m_missing["drift_core"] >= 0.30
+    assert m_missing["scope_variability"] > 0
+    assert m_missing["point_scope_ratio"]["TP-02"] is None
 
 
 def test_contract_drift_real_compare_zero_nonzero_and_skip():

@@ -18,12 +18,11 @@ from collections import Counter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-
 from core.generator import review_gate as rg  # noqa: E402
 from core.generator import review_render as rr  # noqa: E402
 from core.generator import rule_ledger as rl  # noqa: E402
 from core.generator import scenario_enum as se  # noqa: E402
-from scripts.enum_ab_drift import semantic_drift  # noqa: E402
+from scripts.enum_ab_drift import contract_drift_metrics  # noqa: E402
 
 
 def _w(path: str, obj) -> None:
@@ -47,11 +46,7 @@ def _norm_text(text: str) -> str:
 
 
 def case_content_sig(cases: list[dict]) -> list[dict]:
-    """每轮落库用例的内容级签名：TP + 维度 + 角色 + 预期要点归一化哈希。
-
-    同一 TP 多条用例按内容哈希排序拼接，作为该 TP 的签名值；两轮用
-    rg.drift 对比时，哪怕 TP/维度不变，角色或预期实质变化也会被发现。
-    """
+    """每轮落库用例的内容级签名：TP+维度+角色+预期归一化哈希（措辞观察字段）。"""
     grouped: dict[str, list[str]] = {}
     dims: dict[str, str] = {}
     for c in cases or []:
@@ -71,10 +66,7 @@ def case_content_sig(cases: list[dict]) -> list[dict]:
 
 
 def contract_drift(frozen: list[dict], cases: list[dict]) -> dict:
-    """冻结契约点集 vs 落库用例备注反解 TP 集的真实对比。
-
-    无法真实对比（缺冻结点或缺 TP 集）时按 ci_gate 惯例标 SKIP，不输出恒 0。
-    """
+    """冻结契约点集 vs 落库备注 TP 集；无法真实对比时按 ci_gate 惯例标 SKIP。"""
     frozen_ids = sorted({str(p.get("id")) for p in (frozen or [])
                          if p.get("id")})
     case_tps = sorted({tp for c in (cases or [])
@@ -100,7 +92,7 @@ def diff_mechanism_ok(d: dict) -> bool:
 
 
 def journey_main_full(main: list[dict], flow_elements: list[dict]) -> bool:
-    """主路径与枚举自身一致：步数 == 枚举流程步骤数，且覆盖全部枚举步骤。"""
+    """主路径步数==枚举流程步骤数且覆盖全部枚举步骤。"""
     if not main or not flow_elements:
         return False
     steps = main[0].get("steps") or []
@@ -300,7 +292,9 @@ def main(argv=None) -> int:
                        "model": res.get("model"),
                        "file": res.get("file"),
                        "ok": res.get("ok")})
-    drift = semantic_drift(cases_by_round["r1"], cases_by_round["r2"])
+    dm = contract_drift_metrics(frozen, cases_by_round["r1"], cases_by_round["r2"])
+    drift_core = dm["drift_core"]
+    scope_variability = dm["scope_variability"]
     wording_variability = rg.drift(sigs[0], sigs[1])
     cd_rounds = {name: contract_drift(frozen, cases_by_round[name])
                  for name in ("r1", "r2")}
@@ -347,7 +341,7 @@ def main(argv=None) -> int:
         "strong_ge_30_of_36": rounds[0]["strong"] >= 30 and rounds[1]["strong"] >= 30,
         "both_rounds_ok": bool(rounds[0]["ok"] and rounds[1]["ok"]),
         "no_missing_points": not (rounds[0]["missing_points"] or rounds[1]["missing_points"]),
-        "drift_lt_30pct": drift < 0.30,
+        "drift_core_lt_30pct": drift_core < 0.30,
         "contract_drift_lt_30pct": (None if cd["status"] == "SKIP"
                                     else cd["value"] < 0.30),
         "unused_list_on_page": page_ok,
@@ -360,7 +354,11 @@ def main(argv=None) -> int:
         "permission": dict(perm_nat), "journey_main_steps": len(main[0]["steps"]) if main else 0,
         "journey_branches": len(branch), "points_draft": len(draft),
         "points_frozen": len(frozen), "review_diff": diff["counts"],
-        "rounds": rounds, "drift": drift, "wording_variability": wording_variability,
+        "rounds": rounds, "drift_core": drift_core,
+        "scope_variability": scope_variability,
+        "point_scope_ratio": dm["point_scope_ratio"],
+        "drift_core_details": dm["details"],
+        "wording_variability": wording_variability,
         "contract_drift": cd,
         "trace": tr["counts"], "page_has_unused_list": page_ok,
         "checks": checks, "passed": all(v is not False for v in checks.values()),
@@ -378,7 +376,10 @@ def main(argv=None) -> int:
              f"- 强覆盖（断言计，含防回声）：{rounds[0]['strong']}/{rounds[1]['strong']} /36（阈值≥24）",
              f"- 强覆盖定向提升后：{rounds[0]['strong_before']}→{rounds[0]['strong']} / "
              f"{rounds[1]['strong_before']}→{rounds[1]['strong']} /36（目标≥30，原底线≥24不动）",
-             f"- 两轮语义要点漂移：{drift}（阈值<0.30；措辞变化 {wording_variability} 仅作观察）",
+             f"- 两轮契约锚定漂移 drift_core：{drift_core}（阈值<0.30，门禁只看此值）",
+             f"- 断言范围变化 scope_variability：{scope_variability}；"
+             f"每 TP 要点数 max/min 比值：{dm['point_scope_ratio']}（观察字段）",
+             f"- 措辞变化 wording_variability：{wording_variability}（仅作观察，不影响门禁）",
              f"- 契约漂移（冻结点集 vs 落库备注 TP 集）：{cd['status']} "
              f"{cd.get('value') if cd['status'] == 'ok' else cd.get('note')}",
              f"- 追溯：{tr['counts']}；未处置未用元素数：{tr['counts'].get('undisposed_elements', 0)}；"
@@ -394,7 +395,5 @@ def main(argv=None) -> int:
     _w(os.path.join(out, "report.md"), "\n".join(lines) + "\n")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0 if summary["passed"] else 1
-
-
 if __name__ == "__main__":
     raise SystemExit(main())

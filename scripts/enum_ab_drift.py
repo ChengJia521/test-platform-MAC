@@ -80,19 +80,67 @@ def assertion_sig(cases: list[dict]) -> dict[str, set[str]]:
     return grouped
 
 
-def semantic_drift(a_cases: list[dict], b_cases: list[dict]) -> float:
-    """按 TP 要点集合 Jaccard 相似度汇总整体漂移，整点缺失记 0 相似。"""
+def contract_core(frozen: list[dict]) -> dict[str, set[str]]:
+    """冻结测试点的契约核心要点：取其预期与动作文本的通用可观察要点并集。"""
+    cores: dict[str, set[str]] = {}
+    for p in frozen or []:
+        tp = str(p.get("id") or "")
+        if not tp:
+            continue
+        pts = assertion_points(str(p.get("expected") or ""))
+        pts |= assertion_points(str(p.get("action") or ""))
+        cores[tp] = pts
+    return cores
+
+
+def contract_drift_metrics(frozen: list[dict], a_cases: list[dict],
+                           b_cases: list[dict]) -> dict:
+    """契约锚定漂移：只看两轮对固定契约核心要点集的断言覆盖对称差。
+
+    - drift_core：按 TP 平均 |(core∩A) △ (core∩B)| / |core|，额外断言不计入；
+      门禁只看此值（阈值 <0.30）。
+    - scope_variability：1 - 各 TP 两轮要点数的平均最小包含率
+      min(|A|,|B|)/max(|A|,|B|)，用于定位断言体量摆动。
+    - point_scope_ratio：每 TP 要点数 max/min 比值（任一轮为 0 记 None）。
+    """
+    cores = contract_core(frozen)
     a, b = assertion_sig(a_cases), assertion_sig(b_cases)
-    keys = set(a) | set(b)
-    if not keys:
-        return 0.0
+    drifts: list[float] = []
     sims: list[float] = []
-    for k in keys:
-        pa, pb = a.get(k, set()), b.get(k, set())
-        if not pa and not pb:
-            sims.append(1.0)
-        elif not pa or not pb:
-            sims.append(0.0)
+    ratios: dict[str, float | None] = {}
+    details: list[dict] = []
+    for tp in sorted(cores):
+        core = cores[tp]
+        pa, pb = a.get(tp, set()), b.get(tp, set())
+        ca, cb = len(pa), len(pb)
+        if core:
+            covered_a, covered_b = pa & core, pb & core
+            drift = len(covered_a ^ covered_b) / len(core)
         else:
-            sims.append(len(pa & pb) / len(pa | pb))
-    return round(1.0 - sum(sims) / len(sims), 4)
+            drift = 0.0
+        if max(ca, cb) == 0:
+            sim, ratio = 1.0, 1.0
+        elif min(ca, cb) == 0:
+            sim, ratio = 0.0, None
+        else:
+            sim = min(ca, cb) / max(ca, cb)
+            ratio = round(max(ca, cb) / min(ca, cb), 2)
+        drifts.append(drift)
+        sims.append(sim)
+        ratios[tp] = ratio
+        details.append({
+            "tp": tp, "core": sorted(core), "core_count": len(core),
+            "r1_points": sorted(pa), "r2_points": sorted(pb),
+            "r1_count": ca, "r2_count": cb, "drift": round(drift, 4),
+            "size_ratio": ratio,
+            "missing_r1": sorted(core - pa), "missing_r2": sorted(core - pb),
+        })
+    if not cores:
+        return {"drift_core": 0.0, "scope_variability": 0.0,
+                "point_scope_ratio": {}, "details": []}
+    return {
+        "drift_core": round(sum(drifts) / len(drifts), 4),
+        "scope_variability": round(1.0 - sum(sims) / len(sims), 4),
+        "point_scope_ratio": ratios,
+        "details": details,
+    }

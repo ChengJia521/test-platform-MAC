@@ -343,19 +343,26 @@ def freeze(project: str) -> dict:
 
 def contract_block(project: str, full: bool = False) -> str:
     """已冻结测试点 → prompt 契约块；未冻结返回空串（保持旧链路不变）。"""
+    from core.generator import review_render as rr
     pts = current_points(project, prefer_frozen=True)
     if not has_frozen(project) or not pts:
         return ""
     lines = ["## 测试点契约（已人工评审冻结；逐点至少 1 条用例，备注写对应 TP 编号）",
              "每个测试点都必须落到用例。步骤写具体操作，预期写可观察结果（状态/数量/字段/弹窗/文案/格式/跳转）；"
              "禁止在预期里只复述测试点关键词或写「必须包含XX」，禁止「正常展示/操作成功/符合预期」等空心句。",
-             "某点缺账号/缺信息无法测试时，备注写【待确认】：原因并保留该点编号。",
-             "用例标题前带【TP 编号】，自检按点核缺口。"]
+            "某点缺账号/缺信息无法测试时，备注写【待确认】：原因并保留该点编号。",
+            "硬约束：每个测试点的契约预期要点清单必须逐条断言，不得自行增删断言范围；"
+            "定向补渲染同样受该清单约束。",
+            "用例标题前带【TP 编号】，自检按点核缺口。"]
     for p in pts:
         pid = str(p.get("id") or "")
         lines.append(
             f"- {pid} [{p.get('dim','')}] {p.get('action','')} ｜预期：{p.get('expected','')}"
             f" ｜出处：{p.get('source','')}")
+        clauses = rr.contract_points(p)
+        if clauses:
+            lines.append("  契约预期要点清单（逐条断言，不得增删）："
+                         + "；".join(f"{i + 1}) {c}" for i, c in enumerate(clauses)))
     if full:
         lines.append("粒度：按冻结测试点逐点渲染，禁止把多个测试点合并成一条导致其余点无用例。")
     return "\n".join(lines)
