@@ -81,8 +81,10 @@ def _role_value(case: dict, project: str, requirement: str, default: str) -> str
     op = ops[0] if ops else ""
     text = " ".join(str(case.get(k) or "") for k in
                     "用例标题 前置条件 测试步骤 预期结果".split())
-    if _PERM_NEED.search(text) or (op and not allowed):
+    if _permission_denied(case, plan, text) or (op and not allowed):
         return f"需无「{op}」权限的受限账号登录" if op else "需无该操作权限的受限账号登录"
+    if any(str(r) not in allowed for r in (plan.get("extracted") or []) if r):
+        return default
     if not allowed:
         return default
     suffix = f"（执行「{op}」）" if op else ""
@@ -96,6 +98,40 @@ def _role_value(case: dict, project: str, requirement: str, default: str) -> str
 _PERM_DENY = re.compile(
     r"无权限|无权访问|无权操作|没有权限|无操作权限|无该模块|无此权限|无访问权限|"
     r"越权|未授权|权限不足|403|禁止访问|不允许访问")
+# 没写「权限」二字、但由矩阵受限角色叠加操作语境构成的明确拒绝表现。
+_DENY_ACT = re.compile(
+    r"无[^。；\n]{0,20}(?:入口|按钮)|"
+    r"(?:没有|不提供|未提供)[^。；\n]{0,20}(?:入口|按钮|操作)|"
+    r"(?:入口|按钮|操作|功能)[^。；\n]{0,12}"
+    r"(?:不可用|禁用|置灰|不可点击|无法点击|不显示|不展示|不可见)|"
+    r"(?:不可用|禁用|置灰|不可点击|无法点击|不可见|不显示|不展示)[^。；\n]{0,12}"
+    r"(?:入口|按钮|操作|功能)|"
+    r"(?:操作|点击|访问|请求)[^。；\n]{0,10}被拒绝|"
+    r"被拒绝[^。；\n]{0,6}(?:操作|访问|请求)|"
+    r"拒绝(?:操作|访问|请求)|不允许操作|禁止操作|无法操作|不可操作|无法执行")
+
+
+def _permission_denied(case: dict, plan: dict, text: str | None = None) -> bool:
+    """明确的权限拒绝意图：显式权限/受限措辞，或矩阵受限角色叠加拒绝语境。"""
+    if text is None:
+        text = " ".join(str(case.get(k) or "") for k in
+                        "用例标题 前置条件 测试步骤 预期结果".split())
+    if _PERM_DENY.search(text) or _PERM_NEED.search(text):
+        return True
+    rows = (plan or {}).get("rows") or []
+    present = {str(r) for r in (plan or {}).get("found") or []} | {
+        str(r) for r in (plan or {}).get("extracted") or []}
+    if not rows or not present or not _DENY_ACT.search(text):
+        return False
+    from core.generator import validity_guards as _vg
+    for op, role, cell in rows:
+        if role not in present:
+            continue
+        if cell.strip() not in _vg._DENY_CELL and not cell.strip().startswith("无"):
+            continue
+        if any(t in text for t in _vg._op_tokens(op)):
+            return True
+    return False
 # 角色词的操作者语境（账号/登录/身份…）与业务对象语境（列表/管理/详情…）。
 _ACTOR_CTX = re.compile(r"账号|登录|身份|角色|权限|操作人|执行人|操作者")
 _OBJECT_CTX = re.compile(r"列表|管理|详情|信息|数据|中心|模块|菜单|页面|配置|设置|档案|记录")
@@ -162,13 +198,13 @@ def reconcile(cases: list[dict], project: str, requirement: str = "") -> int:
         if not isinstance(c, dict):
             continue
         text = " ".join(str(c.get(k) or "") for k in "用例标题 前置条件 测试步骤 预期结果".split())
-        if _PERM_DENY.search(text):
-            continue
         plan = _vg.role_plan(c, requirement, project)
+        if _permission_denied(c, plan, text):
+            continue
         allowed = [str(r) for r in (plan.get("allowed") or []) if r]
         if not allowed:
             continue
-        present = [r for r in (plan.get("found") or []) + (plan.get("extracted") or []) if r]
+        present = [r for r in (plan.get("found") or []) if r]
         target = next((r for r in present if r in allowed), allowed[0])
         wrong = sorted({r for r in present if r not in allowed}, key=len, reverse=True)
         if not wrong:

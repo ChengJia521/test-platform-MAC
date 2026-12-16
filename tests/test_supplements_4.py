@@ -31,6 +31,57 @@ def test_pre_fill_reconcile_skips_negative_permission_case():
     assert "平台运营" in c["前置条件"]
 
 
+_DENY_REQ = ("| 操作/角色 | 角色甲 | 角色乙 |\n|---|---|---|\n"
+             "| 新增条目 | √ | — |\n")
+
+
+def test_reconcile_preserves_denied_actor_without_permission_keyword():
+    for title, step, expect in (
+        ("【异常】角色乙无新增条目入口",
+         "1、查找新增条目按钮并点击。",
+         "1、页面不提供新增条目入口，操作被拒绝且记录不新增。"),
+        ("【异常】角色乙新增条目按钮不可用",
+         "1、查找新增条目按钮并点击。",
+         "1、新增条目按钮置灰不可用，操作被拒绝且记录不新增。"),
+    ):
+        c = {"用例标题": title, "前置条件": "1. 角色乙账号已登录",
+             "测试步骤": step, "预期结果": expect}
+        before = dict(c)
+        assert pre_fill.reconcile([c], "p", _DENY_REQ) == 0
+        assert c == before
+
+
+def test_fill_preserves_denied_actor_with_profile():
+    from unittest import mock
+
+    c = {"用例标题": "【异常】角色乙无新增条目入口",
+         "前置条件": "1. 账号与角色：角色乙账号已登录\n2. 数据起始状态：已存在条目",
+         "测试步骤": "1、查找新增条目按钮并点击。",
+         "预期结果": "1、页面不提供新增条目入口，操作被拒绝且记录不新增。"}
+    profile = {"accounts": [{"role": "角色甲"}]}
+    with mock.patch.object(pre_fill._ep, "load", return_value=profile):
+        stat = pre_fill.fill([c], "p", _DENY_REQ)
+        assert stat["补全条数"] == 0 and stat["角色修正条数"] == 1
+        assert "角色甲权限" not in c["前置条件"]
+        assert "需无「新增条目」权限的受限账号登录" in c["前置条件"]
+        assert c["用例标题"] == "【异常】角色乙无新增条目入口"
+        assert c["测试步骤"] == "1、查找新增条目按钮并点击。"
+        assert "操作被拒绝且记录不新增" in c["预期结果"]
+        after = dict(c)
+        stat2 = pre_fill.fill([c], "p", _DENY_REQ)
+        assert stat2["补全条数"] == 0 and stat2["角色修正条数"] == 0
+        assert c == after
+
+
+def test_reconcile_preserves_unknown_role():
+    c = {"用例标题": "【异常】外部角色新增条目",
+         "前置条件": "1. 使用具备「外部审核员」权限的账号登录",
+         "测试步骤": "1、点击新增条目。", "预期结果": "1、提示校验失败。"}
+    before = dict(c)
+    assert pre_fill.reconcile([c], "p", _DENY_REQ) == 0
+    assert c == before
+
+
 _ROLE_MATRIX = ("| 操作/角色 | 企业用户 | 平台运营 |\n|---|---|---|\n"
                 "| 查询 | √ | — |\n")
 
