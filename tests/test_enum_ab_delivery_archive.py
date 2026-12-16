@@ -55,6 +55,8 @@ def test_duplicate_file_or_tamper_or_wrong_fp_fail(tmp_path):
     rounds2, frozen2 = _rounds(tmp_path / "fresh")
     dd.stamp_delivery(rounds2, fp)
     assert dd.archive_delivery_check(rounds2, frozen2, "b" * 64, str(tmp_path / "fresh")) is False
+    assert dd.archive_delivery_check(rounds2, frozen2, fp,
+                                     str(tmp_path / "outside")) is False
 
 
 def test_fp_must_match_frozen_contract(tmp_path):

@@ -304,7 +304,7 @@ def main(argv=None) -> int:
     metrics_counts = {name: len(cases_by_round[name]) for name in ("r1", "r2")}
     count_ok = case_count_consistent(delivered_counts, metrics_counts)
     stamp_delivery(rounds, fingerprint)
-    arch_ok = archive_delivery_check(rounds, frozen, fingerprint, archive_root)
+    arch_ok = archive_delivery_check(rounds, frozen, fingerprint, state_root)
     trace_ok, trace_per_round = traceability_by_round(frozen, rounds)
     # 5) 追溯 + 未用 PRD 元素清单 + 页面自检
     cases_r1 = cases_by_round["r1"]
