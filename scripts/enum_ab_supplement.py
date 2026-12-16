@@ -8,6 +8,7 @@ import os
 import re
 
 from core.generator import review_render as rr
+from scripts.enum_ab_delivery import read_xlsx_cases
 
 
 def weak_targeted_hints(rules: list[dict], cov: dict, frozen: list[dict]) -> dict:
@@ -172,35 +173,6 @@ def append_via_funnel(project: str, cases: list[dict],
             "file": out_file, "added": max(0, len(kept) - before)}
 
 
-def read_xlsx_cases(path: str) -> list[dict]:
-    """读回交付 xlsx 的用例行，作为指标与门禁的唯一交付口径。"""
-    import openpyxl
-    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    out: list[dict] = []
-    fields = ("用例标题", "前置条件", "测试步骤", "预期结果", "优先级", "备注")
-    try:
-        for ws in wb.worksheets:
-            rows = ws.iter_rows(values_only=True)
-            try:
-                header = next(rows)
-            except StopIteration:
-                continue
-            hdr = [str(x or "").strip() for x in header]
-            if "用例标题" not in hdr or "备注" not in hdr:
-                continue
-            pos = {k: hdr.index(k) for k in fields if k in hdr}
-            for row in rows:
-                if not row or not row[hdr.index("用例标题")]:
-                    continue
-                item = {k: (str(row[i]) if i < len(row) and row[i] is not None else "")
-                        for k, i in pos.items()}
-                item["模块"] = str(ws.title or "")
-                out.append(item)
-    finally:
-        wb.close()
-    return out
-
-
 def count_xlsx_rows(path: str) -> int:
     """实际打开交付 xlsx，统计用例行数（用于与指标参与用例数对账）。"""
     return len(read_xlsx_cases(path)) if path and os.path.exists(path) else 0
@@ -305,18 +277,22 @@ def contract_fingerprint(frozen: list[dict]) -> str:
 
 
 def classify_notes(notes, valid_ids) -> dict:
-    """按备注逐条分类：有效 TP 可溯源 / 仅 T 待澄清 / 不可溯源。"""
+    """按备注逐条分类：有效 TP / 专项补充（平台来源标识）/ 不可溯源（含仅 T-xx）。"""
+    from core.generator.special_source import SOURCE_PREFIX
     valid = {str(x) for x in (valid_ids or set())}
-    out = {"tp_traceable": 0, "t_only": 0, "untraceable": 0, "total": 0}
+    out = {"tp_traceable": 0, "special_supplement": 0,
+           "t_only": 0, "untraceable": 0, "total": 0}
     for note in notes or []:
         text = str(note or "")
         out["total"] += 1
         tps = set(_TP_NOTE_RE.findall(text)) & valid
-        if tps:
+        if text.startswith(SOURCE_PREFIX):
+            out["special_supplement"] += 1
+        elif tps:
             out["tp_traceable"] += 1
-        elif _T_NOTE_RE.search(text):
-            out["t_only"] += 1
         else:
+            if _T_NOTE_RE.search(text):
+                out["t_only"] += 1
             out["untraceable"] += 1
     return out
 

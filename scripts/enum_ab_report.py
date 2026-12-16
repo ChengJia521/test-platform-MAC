@@ -3,6 +3,14 @@
 from __future__ import annotations
 
 
+def _trace_text(trace):
+    rounds = (trace or {}).get("rounds") or {}
+    return "；".join(
+        f"{name}=有效TP {rec.get('tp_traceable', 0)} / 专项补充 "
+        f"{rec.get('special_supplement', 0)} / 不可溯源 {rec.get('untraceable', 0)}"
+        for name, rec in rounds.items()) or "—"
+
+
 def format_report(summary: dict) -> str:
     rounds = summary["rounds"]
     dm = {"point_scope_ratio": summary["point_scope_ratio"]}
@@ -56,9 +64,13 @@ def format_report(summary: dict) -> str:
              f"- 契约漂移（冻结点集 vs 落库备注 TP 集）："
              f"{summary['contract_drift']['status']} "
              f"{summary['contract_drift'].get('value') if summary['contract_drift']['status'] == 'ok' else summary['contract_drift'].get('note')}",
-             f"- 逐条溯源（交付 xlsx 备注）：{summary.get('traceability')}"
+             f"- 逐条溯源（交付 xlsx 备注，有效 TP / 专项补充 / 不可溯源）："
+             f"{_trace_text(summary.get('traceability'))}"
              f"（门禁：untraceable=0 "
              f"{'PASS' if (summary.get('traceability') or {}).get('passed') else 'FAIL'}）",
+             f"- 有效测试点在最终交付 xlsx 中缺失数（门禁=0）："
+             f"{summary.get('effective_points_missing')} "
+             f"{'PASS' if summary.get('checks', {}).get('effective_points_missing_zero') else 'FAIL'}",
              f"- 追溯：{summary['trace']}；未处置未用元素数："
              f"{summary['trace'].get('undisposed_elements', 0)}；"
              f"页面未用元素清单：{'在' if summary['page_has_unused_list'] else '缺失'}",

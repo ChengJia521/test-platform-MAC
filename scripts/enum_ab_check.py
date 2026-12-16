@@ -22,6 +22,7 @@ from core.generator import review_render as rr  # noqa: E402
 from core.generator import rule_ledger as rl  # noqa: E402
 from core.generator import scenario_enum as se  # noqa: E402
 from scripts.enum_ab_drift import contract_drift_metrics  # noqa: E402
+from scripts.enum_ab_delivery import repair_missing_deliveries  # noqa: E402
 from scripts.enum_ab_supplement import (  # noqa: E402,F401
     append_via_funnel, case_count_consistent, classify_notes, contract_fingerprint,
     contract_gap_hints, contract_gap_supplement, count_xlsx_rows,
@@ -268,13 +269,13 @@ def main(argv=None) -> int:
             "skipped": sup_gap.get("skipped"), "round": name,
             "target_points": sup_gap["hints"]["target_points"],
             "gaps": sup_gap["hints"]["gaps"]})
-        gap_round_info[name] = {
-            "skipped": sup_gap.get("skipped"),
-            "cases_added": len(gap_cases), "calls": sup_gap.get("calls"),
-            "target_points": sup_gap["hints"]["target_points"],
-            "errors": sup_gap.get("errors"),
-            "missing_points": sup_gap.get("missing_points"),
-        }
+        gap_round_info[name] = {"skipped": sup_gap.get("skipped"), "cases_added": len(gap_cases),
+            "calls": sup_gap.get("calls"), "target_points": sup_gap["hints"]["target_points"],
+            "errors": sup_gap.get("errors"), "missing_points": sup_gap.get("missing_points")}
+    missing_repair = repair_missing_deliveries(
+        args.project, frozen, rounds, cases_by_round, req, rules,
+        batch_size=args.batch_size, max_attempts=args.max_attempts, reader=read_xlsx_cases)
+    missing_final = {n: rec.get("missing_after") or [] for n, rec in missing_repair.items()}
     dm = contract_drift_metrics(frozen, cases_by_round["r1"], cases_by_round["r2"])
     gm = split_gate_metrics(dm_before, dm)
     drift_core, jointly_missing = gm["drift_core"], gm["jointly_missing"]
@@ -298,10 +299,8 @@ def main(argv=None) -> int:
                  for c in cases_by_round[name]
                  for tp in _TP_RE.findall(str(c.get("备注") or ""))}
     for r in rounds:
-        r["missing_points"] = sorted(frozen_ids - final_tps)
-        r["cases"] = len(cases_by_round[r["name"]])
-    delivered_counts = {name: count_xlsx_rows(str(rounds[0 if name == "r1" else 1].get("file") or ""))
-                        for name in ("r1", "r2")}
+        r["missing_points"], r["cases"] = sorted(frozen_ids - final_tps), len(cases_by_round[r["name"]])
+    delivered_counts = {n: count_xlsx_rows(str(rounds[0 if n == "r1" else 1].get("file") or "")) for n in ("r1", "r2")}
     metrics_counts = {name: len(cases_by_round[name]) for name in ("r1", "r2")}
     count_ok = case_count_consistent(delivered_counts, metrics_counts)
     trace_ok, trace_per_round = traceability_by_round(frozen, rounds)
@@ -343,6 +342,7 @@ def main(argv=None) -> int:
         "delivered_case_count_matches_metrics": count_ok,
         "project_roots_consistent": state_root == archive_root,
         "traceability_untraceable_zero": trace_ok,
+        "effective_points_missing_zero": not any(missing_final.values()),
         "contract_drift_lt_30pct": (None if cd["status"] == "SKIP"
                                     else cd["value"] < 0.30),
         "unused_list_on_page": page_ok,
@@ -357,8 +357,7 @@ def main(argv=None) -> int:
         "permission": dict(perm_nat), "journey_main_steps": len(main[0]["steps"]) if main else 0,
         "journey_branches": len(branch), "points_draft": len(draft),
         "points_frozen": len(frozen),
-        "points_frozen_effective": len(frozen) - len(
-            dm.get("placeholder_points") or []),
+        "points_frozen_effective": len(frozen) - len(dm.get("placeholder_points") or []),
         "placeholder_points": dm.get("placeholder_points") or [],
         "core_empty": dm.get("core_empty") or [],
         "review_diff": diff["counts"],
@@ -377,6 +376,7 @@ def main(argv=None) -> int:
         "project_roots_consistent": state_root == archive_root,
         "contract_fingerprint": fingerprint,
         "traceability": {"passed": trace_ok, "rounds": trace_per_round},
+        "effective_points_missing": missing_final, "missing_repair": missing_repair,
         "core_points": dm.get("core_points"),
         "jointly_missing_before_gap": dm_before.get("jointly_missing"),
         "core_coverage_r1_before_gap": dm_before.get("core_coverage_r1"),

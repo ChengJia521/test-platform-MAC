@@ -297,6 +297,8 @@ def _enum_main_stubs(monkeypatch, tmp_path, frozen, case_expected):
                         lambda frozen, cases: {"status": "ok", "value": 0.0})
     monkeypatch.setattr(eac, "count_xlsx_rows",
                         lambda path: len(pts))
+    monkeypatch.setattr(eac, "read_xlsx_cases",
+                        lambda path: list(fake_cases()))
     monkeypatch.setattr(eac, "traceability_by_round",
                         lambda frozen, rounds: (True, {
                             "r1": {"tp_traceable": len(pts), "t_only": 0,
@@ -324,8 +326,8 @@ def test_traceability_classifies_and_untraceable_fails_gate(monkeypatch, tmp_pat
     counts = eac.classify_notes(
         ["TP-01 正向", "T-02：待澄清", "无编号说明", "TP-99 占位"],
         {"TP-01"})
-    assert counts == {"tp_traceable": 1, "t_only": 1,
-                      "untraceable": 2, "total": 4}
+    assert counts == {"tp_traceable": 1, "special_supplement": 0,
+                      "t_only": 1, "untraceable": 3, "total": 4}
     frozen = [{"id": "TP-01", "dim": "rule", "role": "A",
                "action": "触发", "expected": "字段 order_no，状态失效",
                "source": "1.1"}]
@@ -532,3 +534,64 @@ def test_placeholder_point_excluded_from_denominator_and_freeze_warns(
     assert [p["id"] for p in st["frozen"]["points"]] == ["TP-01", "TP-26"]
     assert st["frozen"]["placeholder_points"] == ["TP-26"]
     assert st["frozen"]["warnings"]
+
+
+def _frozen_pair():
+    return [
+        {"id": "TP-01", "dim": "rule", "role": "用户", "precondition": "p",
+         "action": "点击保存", "expected": "列表新增 1 条记录", "source": "4.2"},
+        {"id": "TP-02", "dim": "rule", "role": "用户", "precondition": "p",
+         "action": "点击保存", "expected": "列表新增 1 条记录", "source": "4.2"},
+    ]
+
+
+def _pair_case(tp):
+    return {"用例标题": f"【正向】{tp}", "前置条件": "账号与角色：用户",
+            "测试步骤": "1、点击保存", "预期结果": "列表新增 1 条记录",
+            "备注": tp, "模块": "rule"}
+
+
+def test_effective_points_missing_gate_fails_when_delivery_lacks_point(monkeypatch, tmp_path):
+    frozen = _frozen_pair()
+    ns = _enum_main_stubs(monkeypatch, tmp_path, frozen, "列表新增 1 条记录")
+    rows_by_file = {"fake.xlsx": [_pair_case("TP-01")]}
+    monkeypatch.setattr(eac, "read_xlsx_cases", lambda path: list(rows_by_file.get(path, [])))
+    monkeypatch.setattr(eac, "count_xlsx_rows", lambda path: len(rows_by_file.get(path, [])))
+    rc = eac.main(ns.argv)
+    s = json.loads((tmp_path / "out" / "summary.json").read_text())
+    assert rc == 1
+    assert s["effective_points_missing"] == {"r1": ["TP-02"], "r2": ["TP-02"]}
+    assert s["checks"]["effective_points_missing_zero"] is False
+    assert s["contract_drift"]["value"] == 0.0
+
+
+def test_effective_points_missing_auto_supplements_and_passes(monkeypatch, tmp_path):
+    import scripts.enum_ab_supplement as eas
+    frozen = _frozen_pair()
+    ns = _enum_main_stubs(monkeypatch, tmp_path, frozen, "列表新增 1 条记录")
+    rows_by_file = {"fake.xlsx": [_pair_case("TP-01")]}
+    monkeypatch.setattr(eac, "read_xlsx_cases", lambda path: list(rows_by_file.get(path, [])))
+    monkeypatch.setattr(eac, "count_xlsx_rows", lambda path: len(rows_by_file.get(path, [])))
+    rendered_calls = []
+
+    def fake_render_points(points, req="", **kw):
+        rendered_calls.append([p["id"] for p in points])
+        return {"cases": [_pair_case("TP-02")], "calls": 1, "model": "stub",
+                "errors": [], "invalid": [], "missing_points": [], "invalid_repaired": 0}
+
+    def fake_funnel(project, cases, base_cases=None):
+        kept = list(base_cases or []) + list(cases)
+        rows_by_file["fixed.xlsx"] = kept
+        return {"ok": True, "file": "fixed.xlsx", "added": len(cases),
+                "kept": kept, "info": {}}
+
+    monkeypatch.setattr(eac.rr, "render_points", fake_render_points)
+    monkeypatch.setattr(eas, "append_via_funnel", fake_funnel)
+    monkeypatch.setattr(eac, "append_via_funnel", fake_funnel)
+    rc = eac.main(ns.argv)
+    s = json.loads((tmp_path / "out" / "summary.json").read_text())
+    assert rc == 0
+    assert rendered_calls == [["TP-02"], ["TP-02"]]
+    assert s["effective_points_missing"] == {"r1": [], "r2": []}
+    assert s["checks"]["effective_points_missing_zero"] is True
+    assert s["missing_repair"]["r1"]["cases_added"] == 1
