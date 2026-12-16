@@ -295,3 +295,133 @@ def test_round2_generation_and_gate_share_extract():
     assert cases
     sec = gate_sections.threshold_section(cases, upload)
     assert sec["ok"] and sec["full"] == 1
+
+
+# ---------------------------------------------------------------- 返工回归（真实PRD整行 + 13类）
+
+_COMMERCIAL_L7 = '| 模版下载 | .xlsx 文件 | 模板字段：车牌号（必填）、车牌颜色（必选）、查询开始时间（必填）、查询结束时间（必填）、停车时长阈值[分钟]（选填）； 模板上传控制：单次 ≤ 100行； 注意：若用户单次上传数据超100行，则上传后只解析前100行数据，并提示：模板上传数据超100行，当前仅成功解析前100行数据； |'
+_COMMERCIAL_L8 = '| 模板字段校验 | -- | 用户上传模板（已填充数据）后，由业务操作后端校验字段： （1）车牌号：省级简称+地市字母+5位/6位号；其余均为错误车牌号； （2）车牌颜色：蓝色/黄色/黄绿色；其余均为错误车牌颜色； （3）查询开始时间：年-月-日-时-分；满足当前自然月回溯6个月内； （4）查询结束时间：年-月-日-时-分；满足当前自然月回溯6个月内； （5）查询时段跨度：≤ 7天； （6）停车时长阈值[分钟]：用户未填写：为空；用户填写：5~10000；正整数校验； 字段校验页面展示模板字段信息并显示字段校验结果： （1）统计当前校验数据条数，区分字段校验通过条数与未通过条数： a.特别注意： 若当前上传的文件中无数据填充，则无法字段校验，提示：文件中未检测到查询对象信息，请重新上传； 若当前上传的文件数据字段校验均为未通过，则【开始查询】禁用（置灰显示）； （2）针对未通过字段校验的数据，以列表呈现字段详细信息并提示校验失败原因： a.行号：展示当前校验不通过信息位于用户上传模板（已填充数据）中的第几行（注：方便用户定位）； b.车牌号：当前行，用户上传的模板中所填写的“车牌号”信息； c.车牌颜色：当前行，用户上传的模板中所填写的该车牌对应的“车牌颜色”信息； d.开始时间/结束时间：当前行，用户上传的模板中所填写的该车牌对应的“查询时段”信息； e.停车时长阈值（分钟）：当前行，用户上传的模板中所填写的“停车时长阈值（分钟）”信息； f.校验失败原因：提示当前行字段校验不通过的原因； 车牌号字段：非法车牌号、车牌号为空； 车牌颜色字段：非法车牌颜色、车牌颜色为空、车牌颜色非中文； 开始时间字段：开始时间在6个月之前、时间格式错误、开始时间为空； 结束时间字段：结束时间在6个月之前、结束时间等于开始时间、结束时间早于开始时间、时间格式错误、查询时间跨度>7天、结束时间为空； 停车时长阈值字段：停车时长阈值<5、停车时长阈值>10000、停车时长阈值非正整数； 关于当前字段校验页面的跳转逻辑： （1）【重新上传】：返回“批量查询-历史轨迹”文件上传页面并调用本地文件选择窗口； （2）【开始查询】：触发批量查询请求，显示查询处理状态过渡页面，查询完成后显示“查询结果反馈”页面； （3）【X】&【取消】：返回“批量查询-历史轨迹”文件上传页面； |'
+_COMMERCIAL_L9 = '| 查询结果返回 | -- | 批量查询结果返回后，页面呈现查询结果反馈列表： （1）统计当前批量查询条数，区分查询成功、查询失败、查询无数据的条数： a.特别注意：若当前批量查询的结果返回均为异常，则【查看结果】禁用（置灰显示）； （2）针对查询失败和查询无数据的数据，以列表形式呈现详细信息： a.行号：展示当前查询异常的信息位于用户上传模板（已填充数据）中的第几行； b.车牌号：当前行，用户上传的模板中所填写的“车牌号”信息； c.车牌颜色：当前行，用户上传的模板中所填写的该车牌对应的“车牌颜色”信息； d.开始时间/结束时间：当前行，用户上传的模板中所填写的该车牌对应的“查询时段”信息； e.停车时长阈值（分钟）：当前行，用户上传的模板中所填写的“停车时长阈值（分钟）”信息； d.异常明细：提示当前查询条目的异常原因： 查询失败：指第三方接口查询报错； 无数据：指第三方接口查询正常但无数据返回； 基于查询结果，用户可选择【下载异常列表】、【查看结果】、【X】&【取消】： （1）【下载异常列表】支持下载当前展示的查询异常列表数据： a.导出文件类型：csv格式； b.导出文件名称： 名称结构：{查询对象类型名称}X{查询异常对象数量}历史轨迹查询异常明细_{文件生成日期时间戳}； 示例：车辆X3历史轨迹查询异常明细_20260624_1328； c.文件列表字段： 行号、车牌号、车牌颜色、开始时间、结束时间、停车时长阈值（分钟）、异常明细； （2）【查看结果】则关闭当前轨迹查询结果反馈列表页面，针对查询成功的车牌，支持逐一选中实现轨迹上图显示或至多5条轨迹同时上图显示； （3）【X】&【取消】：退出当前“查询结果反馈”页面； |'
+_COLDCHAIN_REMIND_ROW = '| 提醒用户 | 多选 | 是 | 所选被授权主体的启用用户 | 按所选主体加载 | 至少选择1位有效用户 | 按用户姓名及电话识别，个人主体同样适用 |'
+
+
+def _rew_items(text):
+    return [(i["kind"], i.get("value") if "value" in i else (i.get("lo"), i.get("hi")),
+             i["unit"], i["scope"]) for i in th.extract(text)]
+
+
+def test_rework_real_commercial_rows_scope_and_generation():
+    # 真实PRD完整行：模板上传容量 vs 模板字段校验 vs 查询结果展示。
+    assert _rew_items(_COMMERCIAL_L7) == [("upper", 100, "行", "模板上传")]
+    cases, _ = threshold_matrix.build(_COMMERCIAL_L7, "批量查询", "", {"action": "上传"})
+    titles = [c["用例标题"] for c in cases]
+    steps = "\n".join(c["测试步骤"] for c in cases)
+    expects = "\n".join(c["预期结果"] for c in cases)
+    assert any("模板上传-取上限（100行）" in t for t in titles)
+    assert any("模板上传-超过上限（101行）" in t for t in titles)
+    assert "准备 100行数据，点击【上传】" in steps
+    assert "准备 101行数据，点击【上传】" in steps
+    assert "超过需求写明的上限 100行" in expects
+    assert "模板字段" not in steps and "模板字段" not in expects
+
+    # 完整字段校验行：两个字段各自关联 scope/unit，不挂到行首「模板字段校验」。
+    assert _rew_items(_COMMERCIAL_L8) == [
+        ("range", (5, 10000), "分钟", "停车时长"),
+        ("upper", 7, "天", "查询时段"),
+    ]
+    cases, stat = threshold_matrix.build(_COMMERCIAL_L8, "批量查询", "", {"action": "查询"})
+    assert len(cases) == 6 and stat["pending"] == 0
+    by_scope = {}
+    for c in cases:
+        for sc in ("停车时长", "查询时段"):
+            if sc in c["用例标题"]:
+                by_scope.setdefault(sc, []).append(c)
+    assert len(by_scope["停车时长"]) == 4 and len(by_scope["查询时段"]) == 2
+    park = "\n".join(c["测试步骤"] for c in by_scope["停车时长"])
+    park_exp = "\n".join(c["预期结果"] for c in by_scope["停车时长"])
+    for minute in ("5分钟", "10000分钟", "4分钟", "10001分钟"):
+        assert f"停车时长」设置为 {minute}" in park
+    assert "低于需求写明的下限 5分钟" in park_exp
+    assert "超过需求写明的上限 10000分钟" in park_exp
+    span = "\n".join(c["测试步骤"] for c in by_scope["查询时段"])
+    assert "将「查询时段」的开始时间设为当前时刻" in span
+    assert "结束时间设为开始时间 + 7天" in span
+    assert "结束时间设为开始时间 + 8天" in span
+
+    # 查询结果展示行的干扰数字不得挂到导出标签当输入字段；无写路径转待澄清。
+    assert _rew_items(_COMMERCIAL_L9) == [("upper", 5, "条", "")]
+    cases, stat = threshold_matrix.build(_COMMERCIAL_L9, "批量查询", "", {"action": "查询"})
+    assert stat["pending"] == 1 and len(cases) == 1
+    assert "导出文件类型" not in cases[0]["用例标题"]
+    assert "导出文件类型" not in cases[0]["测试步骤"]
+
+
+def test_rework_real_coldchain_row_select_count_and_no_fake_format_boundary():
+    # 真实「提醒用户｜多选｜至少选择1位有效用户」：保留下限 1位，字段 scope 为提醒用户。
+    assert _rew_items(_COLDCHAIN_REMIND_ROW) == [("lower", 1, "位", "提醒用户")]
+    cases, stat = threshold_matrix.build(_COLDCHAIN_REMIND_ROW, "运踪授权", "",
+                                         {"action": "提交"})
+    assert stat["pending"] == 0 and len(cases) == 2
+    assert any("提醒用户-取下限（1位）" in c["用例标题"] for c in cases)
+    assert any("提醒用户-低于下限（0位）时被拦截" in c["用例标题"] for c in cases)
+    # 自动生成追踪号、截断/不截断语义不进入输入边界（含完整格式与业务句）。
+    text = ("追踪号由系统自动生成，格式为GJSQ+年月日（8位）+4位随机数字+至少6位流水号；"
+            "序号超出6位时不截断，生成后不可修改。")
+    assert _rew_items(text) == []
+    cases, stat = threshold_matrix.build(text, "运踪授权", "", {"action": "提交"})
+    assert cases == [] and stat["pending"] == 0
+
+
+def test_rework_single_cell_multiple_fields_units_and_bracket_dispersion():
+    # 同一格多字段、不同单位：各自取最近字段名 + 自己的单位，不串 scope/unit。
+    text = "| 计费规则 | -- | 间隔阈值[秒]：3~9；次数阈值[次]：1~5 |"
+    assert _rew_items(text) == [
+        ("range", (3, 9), "秒", "间隔"),
+        ("range", (1, 5), "次", "次数"),
+    ]
+    # 声明与取值之间夹用户填写/为空子句：仍取字段名和方括号单位，不取「用户填写」。
+    assert _rew_items("停车时长阈值[分钟]：用户未填写：为空；用户填写：5~10000；正整数校验。") == [
+        ("range", (5, 10000), "分钟", "停车时长")
+    ]
+
+
+def test_rework_category_rule_annotation_and_step_columns_not_fields():
+    # 分类/说明/步骤编号列不得当输入字段；无字段依据时 scope 为空。
+    assert _rew_items("| 功能分类 | -- | 单次 ≤ 7天 |") == [("upper", 7, "天", "")]
+    assert _rew_items("| 业务说明 | -- | 单次 ≤ 7天 |") == [("upper", 7, "天", "")]
+    assert _rew_items("| 规则分类 | -- | 查询时段跨度：≤ 7天 |") ==         [("upper", 7, "天", "查询时段")]
+    assert _rew_items("| 1.2 | -- | 查询时段跨度：≤ 7天 |") ==         [("upper", 7, "天", "查询时段")]
+
+
+def test_rework_multiselect_vs_numeric_and_upload_vs_inner_field():
+    # 多选数量 vs 数值输入：抽取出正确字段和单位，留给生成层按语义处理。
+    text = ("提醒用户：多选，至少选择1位有效用户；"
+            "停车时长：数值输入，范围5~10000分钟。")
+    assert _rew_items(text) == [
+        ("range", (5, 10000), "分钟", "停车时长"),
+        ("lower", 1, "位", "提醒用户"),
+    ]
+    # 模板内部字段 vs 模板上传容量：50字内不同约束不串字段。
+    text2 = "模板字段：停车时长阈值[分钟]：5~10000；模板上传控制：单次≤100行。"
+    assert _rew_items(text2) == [
+        ("range", (5, 10000), "分钟", "停车时长"),
+        ("upper", 100, "行", "模板上传"),
+    ]
+
+
+def test_rework_same_name_different_context_and_gate_consistency():
+    # 同名系统生成字段在他域仍不产输入边界；同名可编辑字段则保留。
+    text = ("| 凭证编号 | 系统 | 自动生成格式 PZ+8位数字+4位流水号 |\n"
+            "| 凭证编号 | 文本 | 可编辑，最多输入20位 |")
+    assert _rew_items(text) == [("upper", 20, "位", "凭证编号")]
+    # 生成与门禁共用同一 extract：真实时间跨度/区间覆盖一致。
+    req = "查询时段跨度：≤ 7天；停车时长阈值[分钟]：用户填写：5~10000。"
+    cases, _ = threshold_matrix.build(req, "查询", "", {"action": "查询"})
+    sec = gate_sections.threshold_section(cases, req)
+    assert sec["ok"] and sec["full"] == len(th.extract(req)) == 2 and sec["rate"] == 1.0
+
+
+def test_rework_exception_row_uses_trigger_field_not_row_id():
+    # 异常表首列是行编号时，从触发条件列取真实字段，不把「异常-3」当字段。
+    text = "| 异常-3 | 轨迹时间范围不合法 | 校验拦截 | 跨度不超过 168 小时（7天） |"
+    assert _rew_items(text) == [("upper", 168, "小时", "轨迹时间范围"), ("upper", 7, "天", "轨迹时间范围")]

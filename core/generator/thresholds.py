@@ -4,46 +4,36 @@
 from __future__ import annotations
 
 import re
+__all__ = ["extract", "values_of", "label", "unit_key", "count_hit", "required_points", "UPPER_WORDS", "LOWER_WORDS"]
 
-__all__ = ["extract", "values_of", "label", "unit_key", "count_hit",
-           "required_points", "UPPER_WORDS", "LOWER_WORDS"]
-
-# 计量单位（长的写前面，正则交替按顺序匹配）。
 _UNITS = ("个半月", "个?月", "小时", "分钟", "天", "日", "秒", "行", "条", "个", "项", "次", "位", "年", "H", "h")
 _UNIT_RE = re.compile(r"(" + "|".join(_UNITS) + r")")
 _ITEM = re.compile(r"(\d{1,6})\s*(" + "|".join(_UNITS) + r")")
 _RANGE = re.compile(r"(\d{1,6})\s*[~～\-—至到]\s*(\d{1,6})")
-# 「个/位」后面紧跟这些词 = 长度单位（个字符/位数字），不是计数阈值。
 _LEN_AFTER = re.compile(r"\s*(?:字符|汉字|数字|字母|字|数)")
 _LEN_AFTER_RANGE = re.compile(r"\s*位?\s*(?:字符|汉字|数字|字母|字|数)")
 _UNIT_AFTER = re.compile(r"\s*(" + "|".join(_UNITS) + r")")
 _DECLARED = re.compile(r"(?:单位|计量单位)\s*[:：]?\s*(" + "|".join(_UNITS) + r")")
 _BRACKET = re.compile(r"[\[（(【]\s*(" + "|".join(_UNITS) + r")\s*[\]）)】]")
 
-# 区间写法的边界词（「范围：5~10000」「取值 5 至 10」）——不写这些词的数字
-# 区间多半是耗时/等待/日期跨度，不是可测的取值边界。
 _RANGE_WORDS = ("范围", "区间", "介于", "取值", "限制", "阈值", "填写", "输入")
 UPPER_WORDS = ("≤", "<=", "不超过", "不多于", "最多", "至多", "上限", "最长",
                "以内", "以下", "超过", "超出", "封顶")
 LOWER_WORDS = ("≥", ">=", "不少于", "至少", "最少", "下限", "最短", "以上",
                "不低于", "多于", "起")
-# 小句边界：窗口不跨句，否则「上一句的最长」会被算到下一句的数字头上。
 _PUNC = "。；;|｜\n，,"
-# 元信息后缀：这类短语说的是「说明/规则」而不是字段，不能当作用域。
-_META_TAIL = ("控制", "限制", "规则", "说明", "要求", "校验", "备注", "注意", "逻辑", "规范", "约定", "区间", "范围")
-# 作用域清洗时要剥掉的前缀与边界词。
-# 位置/呈现类后缀：以它们结尾的短语不是可录入项。
+_META_TAIL = ("控制", "限制", "规则", "说明", "要求", "校验", "备注", "注意", "提示", "逻辑", "规范", "约定", "区间", "范围", "阈值", "跨度")
 _PLACE_TAIL = ("列表", "页面", "面板", "详情", "返回", "展示", "呈现", "反馈", "结果", "区域")
-# 片段里出现这些成分，说明它是一句话的残片而不是字段名（虚词/动词短语）。
-# 只收通用虚词与交互动词，不含任何业务名词。
 _NOISE = ("实现", "显示", "支持", "同时", "或者", "或", "和", "与", "的", "了", "可", "能", "被", "把", "将", "按", "由", "在", "对", "为", "以")
 _STRIP = ("可查询", "可设置", "可输入", "支持", "默认", "单次", "每次", "一次", "当前", "最长", "最短", "最多", "最少", "至多", "至少")
+_ROW_META_RE = re.compile(r"(?:校验|说明|规则|要求|限制|规范|分类|信息|步骤)$")
+_ROW_ID_RE = re.compile(r"^(?:[A-Za-z\u4e00-\u9fff]{1,8}[-－_]?\d+(?:\.\d+)*|\d+(?:\.\d+)*)$")
+_ROW_STOP_RE = re.compile(r"不合法|非法|无效|异常|超限|超出|不足|缺失|为空|重复|冲突|失败|错误|未通过|超过|早于|晚于|大于|小于|不可|不能")
+_FIELD_DECL_RE = re.compile(
+    r"(?<![\u4e00-\u9fffA-Za-z0-9_/])([A-Za-z\u4e00-\u9fff][A-Za-z0-9_/\u4e00-\u9fff]{1,19})\s*(?:[\[【(（][^\]】)）]{1,16}[\]】)）])?\s*[:：]")
 _ALIAS = {"日": "天", "h": "小时", "H": "小时", "分": "分钟", "个月": "月", "个半月": "月"}
-# 强动作动词（内联避免循环依赖）：动词在末尾的行名不能当字段作用域。
-_VERBS = ("查询", "搜索", "筛选", "查看", "预览", "下载", "上传", "导入", "导出", "保存", "提交", "新增", "添加", "删除", "编辑", "修改", "刷新", "发布")
+_VERBS = ("查询", "搜索", "筛选", "查看", "预览", "下载", "上传", "导入", "导出", "保存", "提交", "新增", "添加", "删除", "编辑", "修改", "刷新", "发布", "填写", "选择", "设置", "输入", "录入", "勾选")
 
-# ── 输入/输出语义（2026-12-16） ─────────────────────────────
-# 数值阈值只约束用户可输入/设置的边界；只收通用 UI/语义词，不写业务词。
 _OUT_RE = re.compile(r"自动(?:生成|产生|编号|创建|写入|计算|回填|带出|填充|赋值|刷新|判断|汇总|统计)|系统(?:自动)?(?:生成|产生|编号|创建|写入|计算|回填|带出|填充|赋值|刷新|判断|汇总|统计)|由系统|后台(?:生成|写入|计算|处理)|默认(?:生成|带出)|计算(?:得出|生成|结果)|(?<![不未])生成|只读|禁用|置灰|非可编辑|回显|(?:不可|不能|不允许|禁止|无法)(?:修改|编辑|更改|变更|输入|填写|改)|仅(?:展示|显示|查看|供展示|供查看)|只(?:展示|显示|查看)|仅供(?:展示|显示|查看)")
 _IN_RE = re.compile(r"(?:(?<![不无非未])(?:可|允许|支持|能)(?:输入|编辑|填写|修改|录入|设置|选择|多选|单选|勾选)|手动(?:输入|填写|录入|设置|修改)|用户(?:输入|填写|录入|选择)|输入框|录入项|(?<![不无非未])可(?:改|维护)|编辑(?:时|可))")
 _NEG_ACTION_RE = re.compile(r"(?:不可|不得|不能|禁止|无法|不允许|无需|不用)(?:输入|编辑|填写|修改|录入|设置|选择|上传|导入|查询|搜索|筛选|查看|删除|提交|保存|新增|添加|创建|勾选)")
@@ -65,9 +55,7 @@ def unit_key(unit: str) -> str:
     """同义单位归一（H/h→小时、日→天、个月→月），只用于比较，不改原文写法。"""
     return _ALIAS.get(str(unit or ""), str(unit or ""))
 
-def _window(body: str, start: int, end: int,
-            left: int = 14, right: int = 8) -> tuple[str, str]:
-    """数字前后的小句窗口（不跨标点）——边界词常在前面十几个字处。"""
+def _window(body: str, start: int, end: int, left: int = 14, right: int = 8) -> tuple[str, str]:
     seg = body[max(0, start - left):start]
     for p in _PUNC:
         k = seg.rfind(p)
@@ -81,7 +69,6 @@ def _window(body: str, start: int, end: int,
     return seg.strip(), tail.strip()
 
 def _kind(pre: str, post: str) -> str:
-    """上界 / 下界；判定不出返回空（调用方据此跳过）。"""
     both = pre + post
     up = any(w in both for w in UPPER_WORDS)
     low = any(w in both for w in LOWER_WORDS)
@@ -95,14 +82,13 @@ def _kind(pre: str, post: str) -> str:
     return ""
 
 def _clean_scope(text: str) -> str:
-    """名词短语 → 能直接写进用例的字段名；判不出来就返回空。"""
     s = str(text or "").strip(" ：:、-—·")
     for p in _STRIP:
         if s.startswith(p) and len(s) > len(p) + 1:
             s = s[len(p):]
     s = re.sub(r"^[）)】\]」』“”\s]+|[（(【\[「『“”\s]+$", "", s)
     s = re.sub(r"[≤≥<>＜＞=~～]", "", re.sub(r"\s+", "", s))
-    if re.search(r"[（(）)、，,+＋]", s):
+    if re.search(r"[（(）)、，,+＋；;。|｜]", s):
         return ""
     for seq in (_BOUNDARY_STRIP, _META_TAIL + _PLACE_TAIL):
         old = None
@@ -112,41 +98,50 @@ def _clean_scope(text: str) -> str:
                 if s.endswith(w) and len(s) > len(w):
                     s = s[:-len(w)]
                     break
-    if (any(w in s for w in _NOISE) or not 2 <= len(s) <= 14
-            or s in _META_WORDS or _ACTION_ONLY_RE.match(s)
-            or any(w in s for w in _BOUNDARY_STRIP if len(w) >= 2)):
+    if (any(w in s for w in _NOISE) or not 2 <= len(s) <= 14 or s in _META_WORDS
+            or _ACTION_ONLY_RE.match(s) or any(w in s for w in _BOUNDARY_STRIP if len(w) >= 2)):
         return ""
     return s
 
 def _is_action_name(name: str) -> bool:
-    """是不是动作名（动词在末尾）。动作名不能当字段，得另找作用域。"""
     s = str(name or "")
     return any(s.endswith(v) for v in _VERBS)
 
-def _scope_of(line: str, pre: str, fields: dict[str, str] | None = None,
-              start: int | None = None) -> str:
-    """阈值属于哪个字段：表格首格 / 本行已识别字段 / 冒号后短语 / 数字前短语。"""
+def _scope_of(line: str, pre: str, fields: dict[str, str] | None = None, start: int | None = None) -> str:
     raw = str(line or "").strip()
     row_name = ""
     if raw.startswith("|"):
-        cells = [c.strip() for c in raw.strip("|").split("|")
-                 if c.strip() and not re.fullmatch(r"[\s:\-—]+", c.strip())]
+        cells = [c.strip() for c in raw.strip("|").split("|") if c.strip() and not re.fullmatch(r"[\s:\-—]+", c.strip())]
         if len(cells) >= 2:
-            row_name = _clean_scope(re.sub(r"[【\[（(].*?[】\]）)]", "", cells[0]).strip("：:"))
-            if row_name and (not fields or row_name in fields) and not _is_action_name(row_name):
-                return row_name
+            cell0 = re.sub(r"[【\[（(].*?[】\]）)]", "", cells[0]).strip("：:")
+            cand = _clean_scope(cell0)
+            if _ROW_ID_RE.match(cell0.strip()):
+                trig = _ROW_STOP_RE.split(cells[1], 1)[0].strip(" ：:")
+                cand = trig if _clean_scope(trig) and 2 <= len(trig) <= 14 else _clean_scope(trig)
+            if cand and not _ROW_META_RE.search(cand) and not _ROW_META_RE.search(cell0) and not _is_action_name(cand):
+                row_name = cand
+    local = _local_field(raw, start)
+    if local:
+        return local
     if fields and start is not None:
-        hits = [(m.end(), n) for n in fields
-                for m in re.finditer(re.escape(n), raw[:start])]
+        hits = [(m.end(), n) for n in fields for m in re.finditer(re.escape(n), raw[:start])]
         if hits:
             return max(hits)[1]
     head = raw[:start] if start is not None else pre
-    for src in (head, pre):
-        if "：" in src or ":" in src:
-            parts = [_clean_scope(x) for x in re.split(r"[：:]", src) if x.strip()]
-            best = max((x for x in parts if x), key=len, default="")
-            if best:
-                return best
+    colons = list(re.finditer(r"[：:]", head))
+    if colons and start is not None and start - colons[-1].end() <= 40:
+        c = colons[-1]
+        before = head[:c.start()]
+        cut = max(before.rfind(x) for x in "。；;|｜")
+        parts = [_clean_scope(before[cut + 1:]), _clean_scope(head[c.end():])]
+        best = max((x for x in parts if x), key=len, default="")
+        if best:
+            return best
+    if "：" in pre or ":" in pre:
+        parts = [_clean_scope(x) for x in re.split(r"[：:]", pre) if x.strip()]
+        best = max((x for x in parts if x), key=len, default="")
+        if best:
+            return best
     if row_name and not _is_action_name(row_name):
         return row_name
     scope = _clean_scope(pre)
@@ -154,13 +149,33 @@ def _scope_of(line: str, pre: str, fields: dict[str, str] | None = None,
         return scope
     return _subject_of(raw[:start], fields or {})
 
+def _local_field(line: str, start: int | None) -> str:
+    if start is None:
+        return ""
+    head = str(line or "")[:start]
+    if "|" in head:
+        head = head.rsplit("|", 1)[-1]
+    found = ""
+    for m in _FIELD_DECL_RE.finditer(head):
+        raw_name = m.group(1)
+        if (_is_action_name(raw_name) or _ROW_META_RE.search(raw_name)
+                or raw_name.endswith("字段")):
+            continue
+        cand = _clean_scope(raw_name)
+        if cand and start - m.end() <= 80:
+            found = cand
+    return found
+
 def _declared_unit(line: str, span_end: int) -> str:
-    """区间写法常常把单位写在别处：「范围：5~10000 | 单位：分钟」「阈值[分钟]」。"""
     m = _UNIT_AFTER.match(line, span_end)     # 数字与单位之间允许空格
     if m:
         return unit_key(m.group(1))
-    m = _DECLARED.search(line) or _BRACKET.search(line)
-    return unit_key(m.group(1)) if m else ""
+    prior = line[:span_end].rsplit("|", 1)[-1]
+    for pat in (_BRACKET, _DECLARED):
+        found = list(pat.finditer(prior))
+        if found:
+            return unit_key(found[-1].group(1))
+    return ""
 
 def _add(out: list, seen: set, it: dict) -> None:
     key = (it["kind"], it["unit"], it.get("value"), it.get("lo"), it.get("hi"))
@@ -173,7 +188,6 @@ def _action_hit(text: str) -> bool:
     return bool(_IN_RE.search(text) or _ACTION_RE.search(_NEG_ACTION_RE.sub("", text)))
 
 def _field_modes(text: str) -> dict[str, str]:
-    """只复用 req_structure/boundary_spec 的既有字段解析。"""
     from core.generator import boundary_spec as _bs
     from core.generator import req_structure as _rs
     try:
@@ -228,7 +242,6 @@ def _subject_of(clause: str, fields: dict[str, str]) -> str:
 
 def _constraint_mode(line: str, start: int, end: int,
                      fields: dict[str, str], scope: str, row_mode: str) -> str:
-    """数值所在小句：out=系统输出/只读/格式，in=可编辑输入，unknown=未定。"""
     state = out_subject = ""
     for cs, ce, clause in _clause_spans(line):
         cur = cs <= start < ce
@@ -324,9 +337,7 @@ def extract(text: str) -> list[dict]:
         for m in _ITEM.finditer(line):
             if line[max(0, m.start() - 1):m.start()] in "-:.":
                 continue                       # 日期/时间的一部分
-            # 「不超过 20 个字符」「6 位数字」是**长度**约束，归 field_spec
-            # （它会出恰好/越界两条长度边界）。这里再当计数阈值抽一遍，
-            # 就会多出「阈值超限口径未定义：20个」这种假缺口。
+            # 长度约束归 field_spec；这里当计数会多出超限口径假缺口。
             if m.group(2) in ("个", "位") and _LEN_AFTER.match(line, m.end()):
                 continue
             v, unit = int(m.group(1)), unit_key(m.group(2))
@@ -348,7 +359,6 @@ def extract(text: str) -> list[dict]:
     return out
 
 def _clause(body: str, start: int, end: int) -> str:
-    """数字所在的小句（到最近的句读为止）——「动作与阈值相邻」的证据边界。"""
     left = max(body.rfind(p, 0, start) for p in _PUNC) if body[:start] else -1
     rights = [body.find(p, end) for p in _PUNC]
     right = min([r for r in rights if r >= 0], default=len(body))
