@@ -77,7 +77,7 @@ def load_state(project: str) -> dict:
     except (OSError, ValueError):
         pass
     return {"project": project, "scope": [], "draft": {"points": [], "scenarios": []},
-            "frozen": None, "history": []}
+            "frozen": None, "history": [], "dispositions": {}}
 
 
 def save_state(project: str, state: dict) -> str:
@@ -220,6 +220,31 @@ def delete_point(project: str, pid: str) -> dict:
     return update_points(project, pts, action="delete")
 
 
+DISPOSITION_STATES = ("add_point", "not_applicable", "pending")
+
+
+def set_disposition(project: str, element_id: str, status: str,
+                    reason: str = "") -> dict:
+    """未用 PRD 元素三态处置：add_point（补测试点）/ not_applicable（不适用+理由）/ pending（待确认）。"""
+    eid = str(element_id or "").strip()
+    status = str(status or "").strip()
+    reason = str(reason or "").strip()
+    if not eid:
+        raise ValueError("缺少 PRD 元素 ID")
+    if status not in DISPOSITION_STATES:
+        raise ValueError(f"非法处置状态: {status}")
+    if status == "not_applicable" and not reason:
+        raise ValueError("不适用必须填写理由")
+    st = load_state(project)
+    disps = st.setdefault("dispositions", {})
+    disps[eid] = {"status": status, "reason": reason[:500], "at": _now()}
+    st.setdefault("history", []).append(
+        {"action": "dispose", "at": _now(), "element_id": eid,
+         "status": status, "reason": reason[:500]})
+    save_state(project, st)
+    return st
+
+
 def diff_points(a: list[dict], b: list[dict]) -> dict:
     """评审前后测试点集 diff：added/removed/changed/unchanged + 可读行。"""
     ma = {str(p.get("id")): p for p in a or []}
@@ -253,8 +278,8 @@ def _golden_key(point: dict) -> str:
 
 
 def render_offline(points: list[dict]) -> list[dict]:
-    """离线确定性渲染（测试/验收用）：每点 1 条用例，模拟「照契约渲染」。
-    真实生成仍走既有模型链；本函数只保证冻结契约可被逐点落到用例并用于回归。"""
+    """离线确定性渲染（测试/验收用）：每点 1 条点契约引用（kind=contract_ref），
+    不是可执行用例；真实生成仍走既有模型链。"""
     cases: list[dict] = []
     for i, p in enumerate(points or [], 1):
         pid = str(p.get("id") or f"TP-{i:02d}")
@@ -268,12 +293,13 @@ def render_offline(points: list[dict]) -> list[dict]:
             "预期结果": expected,
             "优先级": "P0",
             "备注": pid,
+            "kind": "contract_ref",
         })
     return cases
 
 
 def _write_golden(project: str, points: list[dict]) -> dict:
-    """人工确认后的测试点渲染用例回流 golden_cases（同标题幂等，保留人工源）。"""
+    """人工确认后的测试点渲染用例回流 golden_cases（按测试点 ID 幂等）。"""
     from core import kb_store
     data = kb_store.load_own("golden_cases", project) or {}
     if not isinstance(data, dict):
@@ -283,11 +309,16 @@ def _write_golden(project: str, points: list[dict]) -> dict:
     for c in render_offline(points):
         bucket = data.setdefault(_golden_key({"dim": c.get("模块")}), {"cases": []})
         items = bucket.setdefault("cases", [])
-        if any(str(x.get("用例标题")) == c["用例标题"] for x in items):
+        tp = str(c.get("备注") or "")
+        if any(str(x.get("备注") or "") == tp or
+               str((x.get("env") or {}).get("tp_id") or "") == tp
+               for x in items):
             continue
-        items.append({"用例标题": c["用例标题"], "测试步骤": c["测试步骤"],
+        items.append({"用例编号": c.get("用例编号", ""),
+                      "用例标题": c["用例标题"], "测试步骤": c["测试步骤"],
                       "预期结果": c["预期结果"], "优先级": c["优先级"],
-                      "备注": c.get("备注", ""), "env": dict(stamp)})
+                      "备注": c.get("备注", ""), "kind": "contract_ref",
+                      "env": dict(stamp, tp_id=tp)})
         added += 1
     if added:
         kb_store.save_kb("golden_cases", project, data)
@@ -345,5 +376,3 @@ def load_golden_cases(project: str) -> list[dict]:
                     if isinstance(c, dict):
                         out.append(c)
     return out
-
-

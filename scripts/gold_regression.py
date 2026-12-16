@@ -23,12 +23,15 @@ import json
 import os
 import re
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-GOLD = os.path.join("data", "eval", "gold", "gold_cases.json")
-BASE = os.path.join("data", "eval", "gold", "baseline.json")
-NEG = os.path.join("data", "eval", "gold", "audit_negative.json")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GOLD = os.path.join(ROOT, "data", "eval", "gold", "gold_cases.json")
+BASE = os.path.join(ROOT, "data", "eval", "gold", "baseline.json")
+NEG = os.path.join(ROOT, "data", "eval", "gold", "audit_negative.json")
+RUNS = os.path.join(ROOT, "data", "eval", "gold", "runs")
 BATCH = 6
 
 
@@ -115,12 +118,56 @@ def audit_negative_check() -> tuple[bool, list[str]]:
     return ok, msgs
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--model", default="", help="同时跑模型尺（给模型名，如 glm:glm-4.7）")
-    ap.add_argument("--record", action="store_true", help="把本次结果写成基线")
-    args = ap.parse_args()
+def _metrics(res: dict, ids: list[str]) -> dict:
+    y_ids = [g for g in ids if res[g]["expect"] == "Y"]
+    n_ids = [g for g in ids if res[g]["expect"] == "N"]
+    rule_y = sum(1 for g in y_ids if res[g]["rule"] == "Y")
+    rule_n = sum(1 for g in n_ids if res[g]["rule"] == "N")
+    out = {
+        "size": len(ids), "y_total": len(y_ids), "n_total": len(n_ids),
+        "rule_y_pass": rule_y, "rule_y_rate": round(rule_y / max(1, len(y_ids)), 3),
+        "rule_n_caught": rule_n,
+    }
+    if any("model" in res[g] for g in ids):
+        out["model_y_pass"] = sum(1 for g in y_ids if res[g].get("model") == "Y")
+        out["model_n_caught"] = sum(1 for g in n_ids if res[g].get("model") == "N")
+    return out
 
+
+def _archive(payload: dict, args) -> str:
+    """本次运行结果落盘 data/eval/gold/runs/<时间戳>/，报告每个数字都可追溯。"""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    path = os.path.join(RUNS, stamp)
+    n = 2
+    while os.path.exists(path):
+        path = os.path.join(RUNS, f"{stamp}-{n}")
+        n += 1
+    os.makedirs(path, exist_ok=True)
+    payload = dict(payload, evidence_dir=path)
+    with open(os.path.join(path, "result.json"), "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=1)
+    lines = [f"command: {payload.get('command')}",
+             f"exit_code: {payload.get('exit_code')}",
+             f"ruler: {payload.get('ruler')}"]
+    c = payload.get("counts") or {}
+    if c:
+        lines.append(f"rule: Y {c.get('rule_y_pass')}/{c.get('y_total')} "
+                     f"N {c.get('rule_n_caught')}/{c.get('n_total')}")
+    for name, m in (payload.get("sample_sets") or {}).items():
+        lines.append(f"sample[{name}]: size={m.get('size')} "
+                     f"Y={m.get('rule_y_pass')}/{m.get('y_total')} "
+                     f"N={m.get('rule_n_caught')}/{m.get('n_total')} "
+                     f"model_Y={m.get('model_y_pass')} model_N={m.get('model_n_caught')}")
+    bs = payload.get("blind_spots") or {}
+    lines.append(f"blind_spots: rule={bs.get('rule_blind')} model={bs.get('model_blind')}")
+    for m in payload.get("messages") or []:
+        lines.append(str(m))
+    with open(os.path.join(path, "log.txt"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    return path
+
+
+def run(args) -> tuple[int, dict]:
     items = load()
     res: dict[str, dict] = {}
     for it in items:
@@ -138,23 +185,59 @@ def main() -> int:
     rule_y = sum(1 for g in y_ids if res[g]["rule"] == "Y")
     rule_n = sum(1 for g in n_ids if res[g]["rule"] == "N")
     rate = rule_y / max(1, len(y_ids))
-    print(f"规则尺：Y 标通过 {rule_y}/{len(y_ids)} = {rate:.0%}；"
-          f"N 标判住 {rule_n}/{len(n_ids)}")
+    msgs = [f"规则尺：Y 标通过 {rule_y}/{len(y_ids)} = {rate:.0%}；N 标判住 {rule_n}/{len(n_ids)}"]
     bad = [(g, res[g]) for g in y_ids if res[g]["rule"] != "Y"]
     for g, r in bad:
-        print(f"  ✗ {g}({r['domain']}) {r['rule_why'][:2]}")
+        msgs.append(f"  ✗ {g}({r['domain']}) {r['rule_why'][:2]}")
     if args.model:
         m_y = sum(1 for g in y_ids if res[g].get("model") == "Y")
         m_n = sum(1 for g in n_ids if res[g].get("model") == "N")
-        print(f"模型尺（{args.model}）：Y 标通过 {m_y}/{len(y_ids)}；"
-              f"N 标判住 {m_n}/{len(n_ids)}")
+        msgs.append(f"模型尺（{args.model}）：Y 标通过 {m_y}/{len(y_ids)}；N 标判住 {m_n}/{len(n_ids)}")
 
     neg_ok, neg_msgs = audit_negative_check()
-    for m in neg_msgs:
-        print(("✅ " if neg_ok else "❌ ") + m)
+    msgs.extend(("✅ " if neg_ok else "❌ ") + m for m in neg_msgs)
+
+    base = {}
+    if os.path.exists(BASE):
+        with open(BASE, encoding="utf-8") as f:
+            base = json.load(f)
+    base_ids = sorted((base.get("detail") or {}).keys())
+    all_ids = [it["id"] for it in items]
+    bm = _metrics(res, base_ids) if base_ids else {"size": 0}
+    cm = _metrics(res, all_ids)
+    sample_sets = {
+        f"baseline_N{bm.get('n_total', 0)}": bm,
+        f"candidate_N{cm.get('n_total', 0)}": cm,
+    }
+    ruler = "规则尺" + (f"+模型尺({args.model})" if args.model else "")
+    rule_blind = [g for g in n_ids if res[g]["rule"] != "N"]
+    model_blind = ([g for g in n_ids if res[g].get("model") != "N"]
+                   if args.model else [])
+    payload = {
+        "command": " ".join([sys.executable] + sys.argv),
+        "exit_code": 0, "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "args": vars(args), "ruler": ruler,
+        "counts": {"total": len(res), "y_total": len(y_ids), "n_total": len(n_ids),
+                   "rule_y_pass": rule_y, "rule_n_caught": rule_n,
+                   "rule_y_rate": round(rate, 3),
+                   "model_y_pass": sum(1 for g in y_ids if res[g].get("model") == "Y")
+                   if args.model else None,
+                   "model_n_caught": sum(1 for g in n_ids if res[g].get("model") == "N")
+                   if args.model else None},
+        "sample_sets": sample_sets,
+        "blind_spots": {"rule_blind": rule_blind, "model_blind": model_blind,
+                        "rule_note": "规则尺未判住的 N 标（尺子盲区，非用例合格）"},
+        "negative_check": {"ok": neg_ok, "messages": neg_msgs},
+        "baseline": {"exists": bool(base), "rate": base.get("rate"),
+                     "n_caught": base.get("n_caught"),
+                     "sample_size": len(base_ids)},
+        "detail": res,
+    }
+    payload["messages"] = list(msgs)
     if not neg_ok:
-        print("❌ 审计器负样本未被检出（防假绿失败）")
-        return 1
+        payload["messages"].append("❌ 审计器负样本未被检出（防假绿失败）")
+        payload["exit_code"] = 1
+        return 1, payload
 
     if args.record:
         os.makedirs(os.path.dirname(BASE), exist_ok=True)
@@ -162,23 +245,38 @@ def main() -> int:
             json.dump({"model": args.model, "rate": round(rate, 3),
                        "n_caught": rule_n, "detail": res}, f,
                       ensure_ascii=False, indent=1)
-        print(f"基线已写 {BASE}")
-        return 0
+        payload["recorded"] = True
+        payload["messages"].append(f"基线已写 {BASE}")
+        return 0, payload
     if not os.path.exists(BASE):
-        print("无基线（先跑 --record 定基线）")
-        return 0
-    with open(BASE, encoding="utf-8") as f:
-        base = json.load(f)
+        payload["messages"].append("无基线（先跑 --record 定基线）")
+        return 0, payload
     floor = float(base.get("rate", 0))
     n_floor = int(base.get("n_caught", 0))
     if rate + 1e-9 < floor:
-        print(f"❌ 退化：{rate:.0%} < 基线 {floor:.0%}")
-        return 1
+        payload["messages"].append(f"❌ 退化：{rate:.0%} < 基线 {floor:.0%}")
+        payload["exit_code"] = 1
+        return 1, payload
     if rule_n < n_floor:
-        print(f"❌ N 标判住数下降：{rule_n} < 基线 {n_floor}（判宽容了）")
-        return 1
-    print(f"✅ 未退化（基线 {floor:.0%}）")
-    return 0
+        payload["messages"].append(
+            f"❌ N 标判住数下降：{rule_n} < 基线 {n_floor}（判宽容了）")
+        payload["exit_code"] = 1
+        return 1, payload
+    payload["messages"].append(f"✅ 未退化（基线 {floor:.0%}）")
+    return 0, payload
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default="", help="同时跑模型尺（给模型名，如 glm:glm-4.7）")
+    ap.add_argument("--record", action="store_true", help="把本次结果写成基线")
+    args = ap.parse_args()
+    code, payload = run(args)
+    path = _archive(payload, args)
+    for m in payload.get("messages") or []:
+        print(m)
+    print(f"证据已归档：{path}")
+    return code
 
 
 if __name__ == "__main__":

@@ -263,6 +263,15 @@ class Handler(BaseHTTPRequestHandler):
                 def getfirst(self, k, d=None):
                     return flat_first.get(k, d)
 
+                def get(self, k, d=None):
+                    return flat_first.get(k, d)
+
+                def __contains__(self, k):
+                    return k in flat_first
+
+                def __getitem__(self, k):
+                    return flat_first[k]
+
                 def getlist(self, k):
                     """All values for a repeated field (e.g. several chapters)."""
                     return flat.get(k, [])

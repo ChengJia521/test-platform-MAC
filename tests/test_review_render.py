@@ -51,6 +51,66 @@ def test_render_points_names_missing_point():
     assert out2["missing_points"] == ["TP-02"]
 
 
+def test_invalid_case_repaired_by_feeding_errors_back():
+    pts = [{"id": "TP-01", "dim": "rule", "role": "用户", "precondition": "p",
+            "action": "a", "expected": "e", "source": "s"}]
+    bad = _good()
+    bad["测试步骤"] = "1、验证关键词 2、提交"
+    bad["预期结果"] = "1、正常展示\n2、符合预期"
+    good = _good()
+    calls = []
+
+    def fake(prompt):
+        calls.append(prompt)
+        if "只重写这一个测试点" in prompt[1]:
+            assert "回声" in prompt[1]  # 错误原因已回喂
+            return {"ok": True, "cases": [{"用例标题": "【正向】修复后的授权提交",
+                                           "前置条件": "账号与角色：普通用户，已登录",
+                                           "测试步骤": "1、进入授权页面\n2、提交授权",
+                                           "预期结果": "1、页面显示授权页签\n2、列表新增一条授权记录",
+                                           "优先级": "P0", "备注": "TP-01", "模块": "rule"}],
+                    "model": "fake"}
+        return {"ok": True, "cases": [bad, good], "model": "fake"}
+
+    out = rr.render_points(pts, "需求", batch_size=1, max_attempts=1,
+                           generate_func=fake, repair_attempts=1)
+    assert out["invalid_repaired"] == 1
+    assert out["invalid"] == []
+    assert out["missing_points"] == []
+    assert len(out["cases"]) == 2
+    assert len(calls) == 2
+
+
+def test_invalid_repair_still_failing_is_dropped_and_named():
+    pts = [{"id": "TP-01", "dim": "rule", "role": "用户", "precondition": "p",
+            "action": "a", "expected": "e", "source": "s"}]
+    bad = _good()
+    bad["测试步骤"] = "1、验证关键词 2、提交"
+    bad["预期结果"] = "1、正常展示\n2、符合预期"
+    good = _good()
+
+    def fake(prompt):
+        if "只重写这一个测试点" in prompt[1]:
+            return {"ok": True, "cases": [bad], "model": "fake"}
+        return {"ok": True, "cases": [good, bad], "model": "fake"}
+
+    out = rr.render_points(pts, "需求", batch_size=1, max_attempts=1,
+                           generate_func=fake, repair_attempts=1)
+    assert out["invalid_repaired"] == 0
+    assert out["invalid"] and out["invalid"][0]["points"] == ["TP-01"]
+    assert out["missing_points"] == []
+
+
+def test_render_points_records_invalid_repaired_key_by_default():
+    pts = [{"id": "TP-01", "dim": "rule", "role": "用户", "precondition": "p",
+            "action": "a", "expected": "e", "source": "s"}]
+    out = rr.render_points(pts, "需求", batch_size=1, max_attempts=1,
+                           generate_func=lambda p: {"ok": True,
+                                                   "cases": [_good()],
+                                                   "model": "fake"})
+    assert out["invalid_repaired"] == 0
+
+
 def test_observable_expected_rejects_echo_and_hollow():
     rule = {"id": "R01", "name": "追踪号格式", "source": "BR-1",
             "anchors": ["追踪号"], "must_all": [], "must_any": ["GJSQ"]}

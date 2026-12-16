@@ -90,6 +90,8 @@ def candidates(project: str = "") -> list[dict]:
         for case in ((bucket or {}).get("cases") or []):
             if not isinstance(case, dict):
                 continue
+            if case.get("kind") == "contract_ref":  # 点契约引用，非可执行金样例
+                continue
             title = str(case.get("用例标题") or "").strip()
             expect = str(case.get("预期结果") or "").strip()
             # 只有标题没预期的条目对齐不了写法（历史导入数据里就有这种），跳过

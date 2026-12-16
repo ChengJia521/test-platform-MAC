@@ -71,16 +71,20 @@ def save_case_file(project: str, src: str, kind: str = "ui",
 
     dest_path 给定时覆盖写该文件：同一轮生成里 Agent 可能多次落库
     （生成 → 质量门 → 修补），只留最新版，不要把中间版本堆成 -2、-3。
-    不给 dest_path 时同名也直接覆盖——自动名只有「项目-类型-日期」，
-    同一天反复保存就是同一份东西（2026-11-18 清掉 108 份内容近乎相同的草稿）。
+    不给 dest_path 时文件名追加时分秒 + 轮次后缀，同一天多轮并存不互相覆盖。
     """
     date = today()
     if dest_path and os.path.exists(dest_path):
         dest = dest_path
         shutil.copy(src, dest)
     else:
-        dest = os.path.join(sub_dir(project, f"cases/{kind}"),
-                            case_filename(project, date, kind) + ".xlsx")
+        folder = sub_dir(project, f"cases/{kind}")
+        stem = f"{case_filename(project, date, kind)}-{time.strftime('%H%M%S')}"
+        dest = os.path.join(folder, stem + ".xlsx")
+        n = 2
+        while os.path.exists(dest):
+            dest = os.path.join(folder, f"{stem}-{n}.xlsx")
+            n += 1
         shutil.copy(src, dest)
     # 导出用的是 data/exports 下的临时文件（带 run_id 后缀防串批），复制完即删，
     # 否则每保存一次就往 exports/ 里堆一份垃圾。

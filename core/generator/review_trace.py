@@ -44,6 +44,15 @@ def trace(project: str, cases: list[dict] | None = None,
             point_to_cases.setdefault(tp, []).append(
                 str(c.get("用例标题") or c.get("用例编号") or ""))
     unused = unused_elements(elements, pts)
+    st = load_state(project)
+    disps = st.get("dispositions") or {}
+    unused_ids = {str(e["id"]) for e in unused}
+    undisposed = [e for e in unused if str(e["id"]) not in disps]
+    by_state = {k: 0 for k in ("add_point", "not_applicable", "pending")}
+    for eid in unused_ids:
+        d = disps.get(eid) or {}
+        if d.get("status") in by_state:
+            by_state[d["status"]] += 1
     missing_points = [pid for pid, cs in point_to_cases.items() if not cs]
     return {
         "project": project,
@@ -54,11 +63,18 @@ def trace(project: str, cases: list[dict] | None = None,
         "element_to_points": {k: v for k, v in elem_to_points.items() if v},
         "point_to_cases": point_to_cases,
         "unused_elements": unused,
+        "undisposed_elements": undisposed,
+        "dispositions": {k: v for k, v in disps.items() if k in unused_ids},
         "points_without_cases": missing_points,
         "counts": {"elements": len(elements), "used_elements": len(elements) - len(unused),
                    "unused_elements": len(unused), "points": len(pts),
                    "cases": len(cases or []),
-                   "points_without_cases": len(missing_points)},
+                   "points_without_cases": len(missing_points),
+                   "undisposed_elements": len(undisposed),
+                   "disposed_elements": len(unused) - len(undisposed),
+                   "disposition_add_point": by_state["add_point"],
+                   "disposition_not_applicable": by_state["not_applicable"],
+                   "disposition_pending": by_state["pending"]},
     }
 
 

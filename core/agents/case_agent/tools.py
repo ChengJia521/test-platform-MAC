@@ -282,6 +282,8 @@ def _search_golden(kws: list[str], project: str = "") -> list[dict]:
     hits: list[dict] = []
     for sheet, payload in data.items():
         for case in (payload.get("cases") or []):
+            if case.get("kind") == "contract_ref":  # 点契约引用，非可执行金样例
+                continue
             if _hit(f"{sheet} {case.get('用例标题','')} {case.get('测试步骤','')}", kws):
                 hits.append({"sheet": sheet,
                              "用例标题": case.get("用例标题", ""),

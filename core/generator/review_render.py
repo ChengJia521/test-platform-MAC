@@ -95,7 +95,7 @@ def _coerce(obj, fallback_dim: str = "") -> dict:
 
 def render_points(points: list[dict], requirement_text: str = "",
                   batch_size: int = 4, max_attempts: int = 2,
-                  generate_func=None) -> dict:
+                  generate_func=None, repair_attempts: int = 1) -> dict:
     """逐点渲染：批渲染 + 缺失/无效点单点重试，最终点名缺口。"""
     from core.generator import case_generator
     call = generate_func or (lambda prompt: case_generator.generate(prompt))
@@ -104,6 +104,7 @@ def render_points(points: list[dict], requirement_text: str = "",
     accepted: list[dict] = []
     covered: set[str] = set()
     invalid: list[dict] = []
+    invalid_repaired = 0
     errors: list[str] = []
     calls = 0
     model = ""
@@ -122,6 +123,7 @@ def render_points(points: list[dict], requirement_text: str = "",
             raws = res.get("cases") or []
             if isinstance(raws, dict):
                 raws = raws.get("cases") or [raws]
+            batch_invalid: list[tuple[dict, list[str], list[str]]] = []
             for raw in raws:
                 c = _coerce(raw, str(batch[0].get("dim") if batch else ""))
                 if not c.get("用例标题"):
@@ -132,22 +134,76 @@ def render_points(points: list[dict], requirement_text: str = "",
                     continue
                 errs = validate_case(c)
                 if errs:
-                    invalid.append({"case": c.get("用例标题"), "points": tps, "why": errs})
+                    batch_invalid.append((c, tps, errs))
                     continue
                 accepted.append(c)
                 covered.update(tps)
+            # 校验失败但点已被同批兄弟用例覆盖：把错误原因回喂模型做单例重试，
+            # 仍失败才丢弃并点名。未覆盖的点仍走下一轮 missing 单点重试。
+            for c, tps, errs in batch_invalid:
+                repaired = False
+                for tp in [t for t in tps if t in covered]:
+                    p = by_id[tp]
+                    for _ in range(max(0, int(repair_attempts))):
+                        calls += 1
+                        r2 = call(_repair_prompt(p, requirement_text, c, errs))
+                        if not isinstance(r2, dict) or not r2.get("ok"):
+                            errors.append(str((r2 or {}).get("errors") or (r2 or {}).get("error") or "修复调用失败")[:160])
+                            continue
+                        model = str(r2.get("model") or model)
+                        raws2 = r2.get("cases") or []
+                        if isinstance(raws2, dict):
+                            raws2 = raws2.get("cases") or [raws2]
+                        for raw2 in raws2:
+                            c2 = _coerce(raw2, str(p.get("dim") or ""))
+                            if not c2.get("用例标题"):
+                                continue
+                            tps2 = [t for t in _TP_RE.findall(c2.get("备注", "")) if t in by_id]
+                            if tp not in tps2:
+                                continue
+                            if validate_case(c2):
+                                continue
+                            accepted.append(c2)
+                            covered.update(tps2)
+                            invalid_repaired += 1
+                            repaired = True
+                            break
+                        if repaired:
+                            break
+                    if repaired:
+                        break
+                if not repaired:
+                    invalid.append({"case": c.get("用例标题"), "points": tps, "why": errs})
         pending = [p for p in points if str(p.get("id")) not in covered]
     missing = [str(p.get("id")) for p in points if str(p.get("id")) not in covered]
     return {"cases": accepted, "missing_points": missing, "invalid": invalid,
+            "invalid_repaired": invalid_repaired,
             "calls": calls, "model": model, "errors": errors[-10:]}
+
+
+def _repair_prompt(point: dict, requirement_text: str, case: dict,
+                   errs: list[str]) -> tuple[str, str]:
+    """单例修复 prompt：回喂失败用例与 validate_case 错误原因。"""
+    system, _ = _prompt([point], requirement_text)
+    user = ("只重写这一个测试点的 1 条用例，严格修复下列校验错误：\n"
+            + "；".join(str(x) for x in errs)
+            + "\n上一次用例：\n"
+            + json.dumps(case, ensure_ascii=False)
+            + "\n参考测试点：\n"
+            + json.dumps(point, ensure_ascii=False)
+            + "\n\n需求原文片段（不得编造原文没有的值）：\n"
+            + str(requirement_text or "")[:8000]
+            + "\n\n只输出纯 JSON 数组。")
+    return system, user
 
 
 def render_and_write(project: str, points: list[dict], requirement_text: str = "",
                      doc: str = "", scope_keys: list[str] | None = None,
                      batch_size: int = 4, max_attempts: int = 2,
-                     generate_func=None) -> dict:
+                     generate_func=None, repair_attempts: int = 1) -> dict:
     """渲染后统一走 write_cases 漏斗，返回落库信息与落库后缺口。"""
-    rendered = render_points(points, requirement_text, batch_size, max_attempts, generate_func)
+    rendered = render_points(points, requirement_text, batch_size, max_attempts,
+                             generate_func, repair_attempts=repair_attempts)
     cases = rendered["cases"]
     out = dict(rendered)
     out.update({"ok": False, "count": 0, "file": "", "kept": []})

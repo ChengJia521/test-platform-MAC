@@ -94,19 +94,43 @@ def view_review(params) -> str:
     d = rg.diff_points((fz or {}).get("points") or [], pts)
     trace = rg.trace(project)
     unused = trace["unused_elements"]
-    unused_rows = "".join(
-        f'<tr><td>{app.esc(e["id"])}</td><td>{app.esc(e["kind"])}</td>'
-        f'<td>{app.esc(e["source"])}</td><td>{app.esc(e["text"][:120])}</td></tr>'
-        for e in unused) or '<tr><td colspan="4">无（全部 PRD 元素已挂到测试点）</td></tr>'
+    disps = st.get("dispositions") or {}
+    _states = (("", "未处置"), ("add_point", "补测试点"),
+               ("not_applicable", "不适用"), ("pending", "待确认"))
+    unused_rows = []
+    for i, e in enumerate(unused):
+        disp = disps.get(str(e["id"])) or {}
+        opts = "".join(
+            f'<option value="{val}"{" selected" if disp.get("status", "") == val else ""}>{lbl}</option>'
+            for val, lbl in _states)
+        unused_rows.append(
+            f'<tr><td>{app.esc(e["id"])}</td><td>{app.esc(e["kind"])}</td>'
+            f'<td>{app.esc(e["source"])}</td><td>{app.esc(e["text"][:120])}</td>'
+            f'<td><input type="hidden" name="disp_id_{i}" value="{app.esc(str(e["id"]))}">'
+            f'<select name="disp_status_{i}">{opts}</select></td>'
+            f'<td><input name="disp_reason_{i}" value="{app.esc(str(disp.get("reason") or ""))}" size="18"></td></tr>')
+    if unused_rows:
+        unused_block = f"""
+<form action="/cases/review" method="post">
+<input type="hidden" name="project" value="{app.esc(project)}">
+<table class="tbl"><thead><tr><th>元素ID</th><th>类型</th><th>出处</th><th>内容</th>
+<th>处置</th><th>理由（不适用必填）</th></tr></thead>
+<tbody>{''.join(unused_rows)}</tbody></table>
+<div class="row" style="margin-top:8px"><button class="btn" name="act" value="dispose" type="submit">保存未用元素处置</button></div>
+</form>"""
+    else:
+        unused_block = ('<table class="tbl"><tbody><tr><td>无（全部 PRD 元素已挂到测试点）</td></tr></tbody></table>')
     no_cases = "、".join(trace["points_without_cases"]) or "无"
     rows = _rows_html(app, pts, bool(fz))
     q = urllib.parse.quote(project)
+    err = (params.get("err") or [""])[0]
+    err_html = f'<div class="err" style="margin-bottom:8px">{app.esc(err)}</div>' if err else ""
     return app.page("测试点评审", "/cases", f"""
 <h1>测试点评审 · {app.esc(project)}</h1>
 <div class="sub">枚举场景 → 人工评审编辑确认 → 冻结为生成契约 → 模型逐点渲染用例。
 场景枚举：{app.esc(scene_line)}；draft {len(pts)} 点，冻结 {len((fz or {}).get('points') or [])} 点；
 与冻结差异：新增 {d['counts']['added']} / 删除 {d['counts']['removed']} / 修改 {d['counts']['changed']}。</div>
-<div class="card"><form action="/cases/review" method="post">
+<div class="card">{err_html}<form action="/cases/review" method="post">
 <input type="hidden" name="project" value="{app.esc(project)}">
 <input type="hidden" name="nrows" value="{len(pts)}">
 <table class="tbl"><thead><tr><th>ID</th><th>维度</th><th>角色</th><th>前置</th>
@@ -129,11 +153,10 @@ def view_review(params) -> str:
 </form></div>
 <div class="card"><h3>物尽其用追溯（自检）</h3>
 <div>PRD 元素 {trace['counts']['elements']} / 已用 {trace['counts']['used_elements']} /
-未用 {trace['counts']['unused_elements']}；测试点 {trace['counts']['points']}；
+未用 {trace['counts']['unused_elements']}（未处置 {trace['counts']['undisposed_elements']}：待补点 {trace['counts']['disposition_add_point']} / 不适用 {trace['counts']['disposition_not_applicable']} / 待确认 {trace['counts']['disposition_pending']}）；测试点 {trace['counts']['points']}；
 用例 {trace['counts']['cases']}；无用例测试点：{app.esc(no_cases)}</div>
 <h4>未用 PRD 元素清单</h4>
-<table class="tbl"><thead><tr><th>元素ID</th><th>类型</th><th>出处</th><th>内容</th></tr></thead>
-<tbody>{unused_rows}</tbody></table></div>
+{unused_block}</div>
 <div class="hint">落盘：data/projects/{app.esc(project)}/review/testpoints.json；
 CLI：python3 scripts/review_testpoints.py；scope 过滤可在 CLI gen 用 --scope 指定章节。</div>""")
 
@@ -177,4 +200,24 @@ def view_review_post(form) -> str:
                 new["id"] = f"TP-{len(pts) + 1:02d}"
             pts.append(new)
         rg.update_points(project, pts, action=act)
+    elif act == "dispose":
+        errors = []
+        if "element_id" in form:
+            pairs = [(get("element_id"), get("status"), get("reason"))]
+        else:
+            pairs = []
+            i = 0
+            while f"disp_id_{i}" in form:
+                pairs.append((get(f"disp_id_{i}"), get(f"disp_status_{i}"),
+                              get(f"disp_reason_{i}")))
+                i += 1
+        for eid, status, reason in pairs:
+            if not status:
+                continue
+            try:
+                rg.set_disposition(project, eid, status, reason)
+            except ValueError as exc:
+                errors.append(str(exc))
+        if errors:
+            return view_review({"project": [project], "err": ["；".join(errors)]})
     return view_review({"project": [project]})

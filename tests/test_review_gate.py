@@ -41,7 +41,11 @@ def test_scenarios_cover_dimensions_and_are_stable():
     assert any(s["transition"] == "illegal" for s in st)
     jn = [s for s in a if s["dim"] == "journey"]
     main = [s for s in jn if s["path"] == "main"]
-    assert main and len(main[0]["steps"]) == 11
+    flow = [e for e in se.prd_elements(ch) if e["kind"] == "flow_step"]
+    assert main and flow
+    assert len(main[0]["steps"]) == len(flow)
+    assert all(str(s).strip() for s in main[0]["steps"])
+    assert all(e["id"] in (main[0].get("element_ids") or []) for e in flow)
     assert any(s["path"] == "branch" for s in jn)
     bound = [s for s in a if s["dim"] == "boundary"]
     labels = {s["boundary_label"] for s in bound}
@@ -101,3 +105,25 @@ def test_boundary_parser_min_max():
     bs = se.parse_bounds(ch)
     vals = {(b["kind"], b["value"]) for b in bs}
     assert ("max", 168.0) in vals and ("min", 6.0) in vals
+
+
+def test_golden_writeback_idempotent_by_tp_and_title_collision(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEST_PLATFORM_PROJECTS_DIR", str(tmp_path))
+    from core import kb_store
+    monkeypatch.setattr(kb_store, "KB_DIR", str(tmp_path / "kb"))
+    long_action = "进入页面后依次执行相同的很长很长很长很长很长很长很长很长很长很长很长的操作步骤说明"
+    pts = [
+        {"id": "TP-01", "dim": "rule", "role": "用户", "precondition": "p",
+         "action": long_action, "expected": "列表新增一条记录", "source": "s"},
+        {"id": "TP-02", "dim": "rule", "role": "用户", "precondition": "p",
+         "action": long_action, "expected": "列表新增一条记录", "source": "s"},
+    ]
+    first = rg._write_golden("_eval_gen_upgrade", pts)
+    assert first["added"] == 2  # 标题截断后相同，但按 TP ID 不同都能写入
+    golden = rg.load_golden_cases("_eval_gen_upgrade")
+    assert {c["备注"] for c in golden} == {"TP-01", "TP-02"}
+    assert all(c.get("kind") == "contract_ref" for c in golden)
+    assert all((c.get("env") or {}).get("tp_id") == c["备注"] for c in golden)
+    second = rg._write_golden("_eval_gen_upgrade", pts)
+    assert second["added"] == 0
+    assert len(rg.load_golden_cases("_eval_gen_upgrade")) == 2
