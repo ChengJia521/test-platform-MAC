@@ -5,7 +5,7 @@
   "base_url": "",
   "run_id": "",
   "min_run_cover": 0.8,
-  "min_passed": 2552,
+  "min_passed": 3196,
   "max_violations": 0,
   "min_judgeable": 0.7,
   "min_pass_rate": 0.75,
