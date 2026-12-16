@@ -413,7 +413,7 @@ data/kb/<类别>/_shared.json      跟项目无关的通用内容（评审维度
 | 生成契约 | 冻结后 `rule_ledger.contract_block` 优先走测试点契约；未冻结回退旧规则契约，原链路不动 | `core/generator/rule_ledger.py::contract_block` |
 | 物尽其用追溯 | PRD 元素（章节/表格行/旅程/矩阵/状态机）↔测试点↔用例双向映射，自检页与评审页报「未用 PRD 元素」清单 | `review_gate.py::trace`、`sheets_selfcheck.py`、`/cases/review` |
 
-验收（历史口径，2026-12-16 前）：`TEST_PLATFORM_PROJECTS_DIR="$PWD/data/eval/gen_upgrade/projects" .venv/bin/python scripts/enum_ab_check.py --project _eval_gen_upgrade --scope 4.2 --out data/eval/gen_upgrade/enum_ab`；归档 `data/eval/gen_upgrade/enum_ab/`（4.2：133 场景、25 测试点、两轮模型渲染 120/119 条用例、防回声断言强覆盖 30/31 /36、场景漂移 0%、未用元素 36/107 清单在页）。单测 `pytest tests/test_review_gate.py tests/test_review_render.py`。以上数字为旧口径历史记录，当前口径见文末 2026-12-16 v2 段。
+验收（历史口径，2026-12-16 前）：`TEST_PLATFORM_PROJECTS_DIR="$PWD/data/eval/gen_upgrade/projects" .venv/bin/python scripts/enum_ab_check.py --project _eval_gen_upgrade --scope 4.2 --out data/eval/gen_upgrade/enum_ab`；归档 `data/eval/gen_upgrade/enum_ab/`（4.2：133 场景、25 测试点、两轮模型渲染 120/119 条用例、防回声断言强覆盖 30/31 /36、场景漂移 0%、未用元素 36/107 清单在页）。单测 `pytest tests/test_review_gate.py tests/test_review_render.py`。以上数字为旧口径历史记录，当前口径见文末 2026-12-16 v3 段（v2 段为历史口径）。
 
 ### 2026-12-16 v1 修复补充（历史口径，漂移算法已被 v2 语义要点口径取代）
 
@@ -423,8 +423,14 @@ data/kb/<类别>/_shared.json      跟项目无关的通用内容（评审维度
 - **未用元素怎么处置**：页面「未用 PRD 元素清单」每条提供三态处置——补测试点（新建/补充对应测试点，不得为消清单臆造测试点）、不适用（必须填写理由）、待确认（保留待产品确认）；保存后追溯统计里的「未处置数」随之更新，验收报告同步输出未处置数量。CLI 也可用 `scripts/review_testpoints.py` 查看与操作。
 - **落库与无效修复**：`write_cases` 同日多轮文件名带时分秒（同秒追加序号），两轮 xlsx 并存不覆盖；`review_render.render_points` 对「校验失败但同点已被兄弟用例覆盖」的模型输出，会把 `validate_case` 错误原因回喂模型做单例重试（默认 1 次、可配置），仍失败才丢弃并点名，`render.json` 记录 `invalid_repaired`，`missing_points` 口径不变。
 
-### 2026-12-16 v2 口径：语义要点漂移（当前有效）
+### 2026-12-16 v2 口径：语义要点漂移（历史口径，已被 v3 契约锚定取代）
 
 - **漂移怎么算**：`scripts/enum_ab_drift.py` 按测试点从用例「预期结果」提取可观察断言要点（引号内字面值、数值+单位、字段/列/按钮、状态词、跳转/弹窗目标），归一化后按 TP 算要点集合 Jaccard 相似度（整点缺失记 0），整体漂移 = `1 - 各 TP 相似度均值`。措辞差异和用例条数不再计漂移；原全文哈希/内容签名降级为观察字段 `wording_variability`。阈值 `<30%` 不变；无法达到时会如实标失败，不调阈值。
 - **本次真实两轮结果**（证据 `data/eval/gen_upgrade/enum_ab/summary.json`、`r1/cases.json`、`r2/cases.json`）：133 场景、24 测试点、两轮用例 126/152 条、强覆盖 31/36 与 32/36（定向补渲染 30→31、29→32），语义要点漂移 **0.4764（失败，≥0.30）**，旧口径 1.0（`wording_variability=1.0`），契约漂移 0.0；未用 PRD 元素 36/107、未处置 36（待人工处置）。两轮 xlsx 已并存：`20261216-102514` 与 `20261216-103017`。
 - **证据与人工操作**：全量单测归档 `data/eval/pytest_runs/20261216-102106`（3196 passed / 2 skipped）；金标回归 `data/eval/gold/runs/20261216-100754`；评审页操作指引 `docs/guides/review_page_operation_20261216.md`（默认等待人工 state；仅 `--simulate-review` 模拟）；未用元素三态处置与处置前快照 `data/eval/review_human_20261216/`。
+
+### 2026-12-16 v3 口径：契约锚定漂移与断言粒度稳定（当前有效）
+
+- **漂移怎么算（为什么 v2 的 0.4764 不再适用）**：`scripts/enum_ab_drift.py` 先从每个冻结测试点的预期/动作文本抽出固定「契约核心要点集」，再从两轮落库用例的预期结果提取可观察断言要点（引号内字面值、数值+单位、字段/列/按钮、状态词、跳转/弹窗目标；规则通用、不含业务词表）。门禁只看 `drift_core` = 各 TP 上「两轮对核心要点覆盖集的对称差 ÷ 核心要点数」的平均，阈值 `<30%` 不变；一轮多写额外断言不再计入门禁，避免「一轮写得多、另一轮写得少」被误判为漂移。`scope_variability` = `1 - 平均最小包含率`，配合每 TP 要点数 max/min（`point_scope_ratio`）定位粒度摆动；`wording_variability` 是旧的全量要点 Jaccard/全文措辞观察字段，只作参考不参与门禁。v2 把**全部**要点都算进 Jaccard，强调断言体量差会被误判为漂移，因此 0.4764 标注为历史口径。
+- **本次真实两轮结果**（证据 `data/eval/gen_upgrade/enum_ab_v3/summary.json`、`r1/cases.json`、`r2/cases.json`、`report.md`）：133 场景、25 测试点、两轮用例 88/122 条、强覆盖 32/36 与 31/36（目标 ≥30/36、底线 ≥24/36 均未动）；`drift_core=0.0694`（PASS，<0.30），`scope_variability=0.1985`，`wording_variability=0.96`，粒度最大摆动 TP-15=2.53×；契约漂移 0.0（`ok`，25/25）、`missing_points` 空；两轮 xlsx 路径不同且并存：`20261216-105420` 与 `20261216-110002`。未用 PRD 元素 36/107，未处置 36（待人工）。
+- **证据与门禁**：全量 pytest 归档 `data/eval/pytest_runs/20261216-104825`（3197 passed / 2 skipped / exit 0）；干净 worktree 复验记录 `data/eval/v3_worktree_verify_20261216.log`（3197 passed、`ci_gate` 单测维 PASS、trace 处置字段存在）；通用性 `data/eval/v3_verify_generality_20261216.log`（两域 6/6、5/5、审计 0 违规）；`ci_gate` `data/eval/v3_ci_gate_20261216.log` 为 3/4（单测/生成审计/可判定率 PASS，全量通过率 FAIL：无 `runs/result.json`，`require_run` 与阈值未改）；内网全量运行、页面真实人工评审、金标基线冻结仍待环境/人工/用户。

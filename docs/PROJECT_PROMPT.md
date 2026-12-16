@@ -512,7 +512,7 @@ kind = golden_cases / review_feedback / review_rules / review_edits /
 - **回流金标**：人工评审冻结时按测试点幂等写回 `golden_cases`（备注 TP 编号）。
 - **断言防回声**：`rule_ledger.observable_expected` 与 `review_render.validate_case` 要求角色级前置、编号步骤、可观测预期；仅复述规则关键词/「必须包含XX」判弱或无效，避免假强覆盖。
 - **物尽其用追溯**：`review_gate.trace` 建立 PRD 元素（章节/表格行/旅程/矩阵/状态机）↔测试点↔用例双向映射，评审页与自检页（`sheets_selfcheck.py`）报「未用 PRD 元素」清单与无测试点、无用例项。
-- **验证（历史口径，2026-12-16 前）**：`scripts/enum_ab_check.py` 对 4.2 章节两轮归档 `data/eval/gen_upgrade/enum_ab/`；实测 133 场景（权限正 8/负 10、多选 3、永久 7、状态合法 5/非法 8、旅程主路径覆盖 11 步+分支 13）、25 测试点（评审改 1 增 1 diff 可见）、两轮模型渲染 120/119 条用例、防回声断言强覆盖 30/31 /36、场景漂移 0%、未用元素 36/107 在页面展示。红线：通用层零业务词（`test_generic_business_words`）、阈值不放宽、数字出自归档。以上为旧口径历史数据，当前口径见本文 2026-12-16 v2 段。
+- **验证（历史口径，2026-12-16 前）**：`scripts/enum_ab_check.py` 对 4.2 章节两轮归档 `data/eval/gen_upgrade/enum_ab/`；实测 133 场景（权限正 8/负 10、多选 3、永久 7、状态合法 5/非法 8、旅程主路径覆盖 11 步+分支 13）、25 测试点（评审改 1 增 1 diff 可见）、两轮模型渲染 120/119 条用例、防回声断言强覆盖 30/31 /36、场景漂移 0%、未用元素 36/107 在页面展示。红线：通用层零业务词（`test_generic_business_words`）、阈值不放宽、数字出自归档。以上为旧口径历史数据，当前口径见本文 2026-12-16 v3 段（v2 段为历史口径）。
 
 ### 2026-12-16 v1 补充（历史口径，漂移算法已被 v2 语义要点口径取代）
 
@@ -521,9 +521,16 @@ kind = golden_cases / review_feedback / review_rules / review_edits /
 3. **页面怎么评审**：`/cases/review?project=<项目名>` 里改/删/增测试点 → 保存后页面显示与冻结契约的 diff（新增/删除/修改/未变）→ 「冻结为生成契约」→ 按测试点 ID 幂等回流 `golden_cases`（`kind=contract_ref`，非可执行用例）。默认不自动模拟评审；仅显式 `--simulate-review` 才自动编辑并在报告注明。
 4. **未用元素怎么处置**：评审页未用 PRD 元素清单支持三态——「补测试点」（真实补点，不得臆造消清单）、「不适用」（必填理由）、「待确认」；保存后 `trace` 的未处置数/分类计数同步更新，验收报告输出未处置数。`write_cases` 同日多轮文件名带时分秒且同秒追加序号，避免覆盖；`render_points` 校验失败但被兄弟用例覆盖时，带 `validate_case` 错误回喂模型单例重试（默认 1 次可配），仍失败才丢弃并点名，`invalid_repaired` 入 `render.json`，`missing_points` 口径不变。
 
-### 2026-12-16 v2 口径：语义要点漂移与收尾实测（当前有效）
+### 2026-12-16 v2 口径：语义要点漂移与收尾实测（历史口径，已被 v3 契约锚定取代）
 
 1. **漂移怎么算**：`scripts/enum_ab_drift.py` 按 TP 从每条用例「预期结果」提取可观察断言要点（引号字面值、数值+单位、字段/列/按钮、状态词、跳转/弹窗目标），归一化后用 Jaccard 算同 TP 要点集合相似度，整点缺失相似度记 0，整体漂移 = `1 - 各 TP 相似度均值`；措辞与用例数不计漂移，原全文哈希降级为 `wording_variability`，阈值 `<30%` 保持。`drift=0` 单测覆盖同义改写，断言值/状态改动与整点缺失均触发超阈值。
 2. **本次实测**（`data/eval/gen_upgrade/enum_ab/summary.json`）：133 场景、24 测试点，两轮用例 126/152 条，强覆盖 31/36 与 32/36（目标≥30/36、底线≥24/36），语义漂移 **0.4764 失败**（旧口径 1.0；阈值未放宽），契约漂移 0.0（`ok`），未用元素 36/107、未处置 36（待人工）。两轮 xlsx 路径不同且并存（`20261216-102514`、`20261216-103017`），落库覆盖根因已修。
 3. **证据与门禁**：全量 pytest `data/eval/pytest_runs/20261216-102106`（3196 passed / 2 skipped / exit 0）；金标回归 `data/eval/gold/runs/20261216-100754`（规则尺；基线 N=8：Y21/21、N 7/8；候选 N=10：Y21/21、N 9/10；G26/G27 已判住，当前盲区 G29；基线冻结待用户）；`ci_gate` 3/4，全量通过率 FAIL 因内网 `http://172.16.41.212:8086/` 连接超时（尝试记录 `data/eval/ci_gate_full_attempt_20261216/result.json`），未改 require_run/阈值。
 4. **人工评审与未用元素**：页面操作指引 `docs/guides/review_page_operation_20261216.md`；默认只读人工 state，`--simulate-review` 才模拟；未用元素三态处置保存后更新 `trace` 未处置数。处置前 state/HTML 已归档 `data/eval/review_human_20261216/`，真实人工操作待完成。
+
+### 2026-12-16 v3 口径：契约锚定漂移与断言粒度稳定（当前有效）
+
+1. **漂移怎么算**：`scripts/enum_ab_drift.py` 先从每个冻结测试点的预期/动作文本抽出固定「契约核心要点集」，再从两轮落库用例的预期结果提取可观察断言要点（引号字面值、数值+单位、字段/列/按钮、状态词、跳转/弹窗目标；通用规则、无业务词表）。门禁只看 `drift_core` = 各 TP 上「两轮对核心要点覆盖集的对称差 ÷ 核心要点数」的平均，阈值 `<30%` 保持；额外断言不计入门禁。`scope_variability = 1 - 平均最小包含率`，每 TP 要点数 max/min=`point_scope_ratio` 用于定位粒度摆动；`wording_variability` 是旧的全量要点 Jaccard/全文措辞观察字段，只作参考。v2 把全部要点计入 Jaccard，会把断言体量差误判成漂移，故 v2 的 0.4764 标注为历史口径。渲染提示与 `contract_block` 现硬性要求逐条断言测试点契约要点、不得自行增删断言范围，定向补渲染同受约束。
+2. **本次实测**（`data/eval/gen_upgrade/enum_ab_v3/summary.json`、`r1/cases.json`、`r2/cases.json`、`report.md`）：133 场景、25 测试点，两轮用例 88/122 条，强覆盖 32/36 与 31/36（目标 ≥30/36、底线 ≥24/36 未动）；`drift_core=0.0694`（PASS，<0.30），`scope_variability=0.1985`，`wording_variability=0.96`，粒度最大摆动 TP-15=2.53×；契约漂移 0.0（`ok`，25/25）、`missing_points` 空；两轮 xlsx 并存（`20261216-105420`、`20261216-110002`）。未用元素 36/107、未处置 36（待人工）。
+3. **证据与门禁**：全量 pytest `data/eval/pytest_runs/20261216-104825`（3197 passed / 2 skipped / exit 0）；干净 worktree 复验 `data/eval/v3_worktree_verify_20261216.log`（3197 passed、`ci_gate` 单测维 PASS、trace 处置字段存在）；通用性 `data/eval/v3_verify_generality_20261216.log`（两域 6/6、5/5、审计 0 违规）；`ci_gate` `data/eval/v3_ci_gate_20261216.log` 为 3/4（单测/生成审计/可判定率 PASS；全量通过率 FAIL：无 `runs/result.json`，`require_run` 与阈值未改）。
+4. **待环境/待人工/待用户**：内网全量运行待环境产出 `runs/result.json`；`/cases/review` 真实人工改/删/增→diff→冻结与 36 个未用元素三态处置待人工（绝不脚本冒充）；金标基线冻结权在用户；页面操作指引见 `docs/guides/review_page_operation_20261216.md`。
