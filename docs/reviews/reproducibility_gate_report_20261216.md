@@ -45,7 +45,7 @@
   - 每次执行 `pytest tests -q -p no:cacheprovider --junitxml=run_N.xml`，解析 passed/failed/skipped 与失败用例名/traceback；从 `warnings summary` 提取告警集合；比对计数与告警集合。
   - 任一轮退出码非 0、有失败、计数不一致或告警集合不一致 → `FAIL`，退出码 1，`result.json` 保留 `mismatches`、`failing_tests`、`errors` 与每轮日志路径；同时在 `result.json` 记录被验证的 `head`（git HEAD）。
 - 单测：`tests/test_reproducibility_gate.py`（4 passed）：3 次一致 PASS、计数不一致 FAIL、告警文案不一致 FAIL、失败用例名与 Traceback 保存并退出 1。
-- 实跑（代码 HEAD `c3ed53d`；实际运行 HEAD 见 `result.json.head`）：`data/eval/p0_repro_20261216/result.json`。
+- 实跑（最终 HEAD `cf3e43b`；`result.json.head` 同值）：`data/eval/p0_repro_20261216/result.json`。
 
 | run | returncode | passed | failed | skipped | pytest warnings | 参与比对的去重告警记录 |
 |---|---|---|---|---|---|---|
@@ -86,7 +86,7 @@
 | 契约漂移 | PASS | 漂移接口 ≤0 | 自动发现最新 enum 归档，指纹 `0b0abb9c274b` 与 live frozen 对比一致，0 个测试点漂移 |
 
 - 通用性：`data/eval/v8_verify_generality_final_20261216.log`：电商订单 6/6、支付交易 5/5，审计违规 0，两个域均通过。
-- 干净 worktree：`data/eval/v8_worktree_verify_20261216.log`：在临时 worktree（HEAD 见日志，代码 HEAD `c3ed53d`+文档提交）执行全量 pytest 3230 passed、`ci_gate` 单测维 PASS；验证后 worktree 已移除。
+- 干净 worktree：`data/eval/v8_worktree_verify_20261216.log`：在临时 worktree（HEAD `cf3e43b`，路径以 `test-platform` 结尾；仅合并运行时 `config`、`data`，跟踪文件为干净检出）执行全量 pytest 3230 passed / 2 skipped，`ci_gate` 单测维 PASS（整体 4/5，同主仓）；验证后 worktree 已移除。
 - 交付归档校验：`data/eval/v8_archive_check_20261216.txt`：真实 v7 归档 `rounds.file` 两 xlsx 行数 150/197、文件 SHA-256 前缀 `83d2b22533030817` / `5d089a21e0c76400`、`contract_fingerprint=0b0abb9c...b2651e5`，`archive_delivery_check(..., state_root)=True`（历史 v7 归档未带 stamp 字段，实跑时在内存按现行规则 stamp 后校验，不改归档文件）。
 
 ## ⑦ 未达标与风险
@@ -132,4 +132,4 @@
 - 预检阶段曾复现失败（pytest 8.1.1 的 `test_ui_collect_counts`），不是“从未失败”；该失败已定位并修复，修复后 5 次全量均 0 failed。
 - `ci_gate` 全维未全绿（4/5）：全量通过率维因环境缺 `runs/result.json` FAIL，`require_run` 与阈值未放宽。
 - 未在真实模型两轮重跑 enum 枚举（本轮任务不涉及模型链/指标口径），v7 的归档数字仅用于核验七条不变量未回退；v8 新增归档校验在真实 v7 xlsx 上以内存 stamp 实跑，未改写历史归档。
-- worktree 复验的完整日志见 `data/eval/v8_worktree_verify_20261216.log`；若该日志与最终文档提交存在 HEAD 顺序差，以日志记录的提交为准。
+- worktree 复验的完整日志见 `data/eval/v8_worktree_verify_20261216.log`，记录 HEAD `cf3e43b` 与 3230 passed / 2 skipped。
