@@ -201,3 +201,97 @@ def test_unknown_over_limit_goes_pending():
     for c in cases:
         if "超过" in c["用例标题"]:
             assert "被拒绝" not in c["预期结果"]
+
+
+# ---- 第2轮：统一输入/输出字段语义（系统生成/只读不是用户输入边界） --------------
+
+def _sig(text: str) -> list[tuple]:
+    return [(i["kind"], i.get("value") if "value" in i else (i["lo"], i["hi"]),
+             i["unit"], i["scope"]) for i in th.extract(text)]
+
+
+def test_generated_identifier_is_not_an_input_boundary():
+    # 1/2/3：系统自动生成的编号、格式描述、不可修改/不截断，都不是可输入边界。
+    assert _sig("追踪号由系统自动生成，格式为GJSQ+年月日（8位）+4位随机数字+至少6位流水号，生成后不可修改。") == []
+    assert _sig("追踪号：系统生成，只读，不可编辑；序号超过6位时不截断，生成后不可修改。") == []
+    assert _sig("订单号自动生成，格式 ORD+8位数字+4位流水号，仅展示。") == []   # 12 其他领域同理
+    assert _sig("| 追踪号 | 文本 | 系统 | GJSQ+年月日（8位）+4位随机数字+至少6位流水号 | 自动生成 | 不可改 |") == []
+    assert _sig("订单号：创建时系统自动生成，查询时允许输入，最多输入32位。") == \
+        [("upper", 32, "位", "订单号")]
+    # 11/14：只读输出字段 + 未说明输入方式/无 scope 的模糊阈值不造边界。
+    assert _sig("编号最多20位。") == []
+    # 13：示例、版本号、日期、默认值不抽。
+    assert _sig("示例：编号 ABC123456；版本 V2.1.0；日期 2026-05-25；默认填充近24H。") == []
+
+
+def test_round2_input_format_and_length_belong_to_field_spec():
+    # 4/5：输入格式与字段长度约束不走计数阈值（由 field_spec/boundary_spec 管）。
+    assert _sig("验证码：必填，必须为6位数字。") == []
+    assert _sig("昵称：可编辑，长度5至20个字符。") == []
+
+
+def test_round2_keeps_real_input_span_capacity_and_range():
+    # 6/7/8：时间跨度、上传容量、数值范围仍是真正的用户输入边界。
+    assert _sig("查询时段：单次查询跨度不得超过168小时。") == \
+        [("upper", 168, "小时", "查询时段")]
+    assert _sig("批量上传：最多上传100行，超过100行的仅处理前100行。") == \
+        [("upper", 100, "行", "批量上传")]
+    assert _sig("停车时长：范围5~10000分钟。") == \
+        [("range", (5, 10000), "分钟", "停车时长")]
+    # 11：纯叙述、无表格结构也保留。
+    assert _sig("单次查询时段≤ 7天。") == [("upper", 7, "天", "查询时段")]
+
+
+def test_round2_same_sentence_and_same_field_context():
+    # 9/15：同一句里前半句是生成格式、后半句是查询可输入，只保留可输入限制。
+    assert _sig("订单号由系统自动生成（格式 ORD+年月日8位+4位随机数字），"
+                "查询时允许用户手动输入订单号，最多输入32位。") == \
+        [("upper", 32, "位", "订单号")]
+    assert _sig("追踪号：创建时由系统自动生成（格式 GJSQ+8位日期+4位数字+6位流水号），"
+                "不可修改；查询时允许输入追踪号，最多输入32位。") == \
+        [("upper", 32, "位", "追踪号")]
+    assert _sig("追踪号：创建时由系统自动生成（格式 GJSQ+8位日期+4位数字+6位流水号），不可修改。") == []
+
+
+def test_round2_table_readonly_and_editable_rows():
+    # 10/16：混合表只保留可编辑行；同名展示表/字段表并存时，任一可编辑即认可输入。
+    text = ("| 字段 | 类型 | 说明 |\n|---|---|---|\n"
+            "| 订单号 | 系统 | 自动生成，格式 SO+8位数字 |\n"
+            "| 备注 | 文本 | 可编辑，最多100条 |")
+    assert _sig(text) == [("upper", 100, "条", "备注")]
+    text2 = ("| 字段 | 类型 | 说明 |\n|---|---|---|\n"
+             "| 订单号 | 系统 | 自动生成，格式 SO+8位数字 |\n"
+             "| 订单号 | 文本 | 可编辑，最多32位 |")
+    assert _sig(text2) == [("upper", 32, "位", "订单号")]
+    text3 = ("| 字段 | 展示 |\n|---|---|\n"
+             "| 订单号 | 只读，最多显示20位 |\n"
+             "| 备注 | 可编辑，最多输入100条 |")
+    assert _sig(text3) == [("upper", 100, "条", "备注")]
+
+
+def test_round2_no_project_config_and_multiple_projects_independent():
+    # 17/18/19：抽取是纯文本通用能力，不读项目配置；两个项目文本互不污染。
+    a = "查询时段：单次查询跨度不得超过168小时。"
+    b = "批量上传：最多上传100行。"
+    assert _sig(a) == [("upper", 168, "小时", "查询时段")]
+    assert _sig(b) == [("upper", 100, "行", "批量上传")]
+    assert _sig(a) == [("upper", 168, "小时", "查询时段")]
+
+
+def test_round2_generation_and_gate_share_extract():
+    # 20：生成端与门禁端共用 thresholds.extract，生成结果能被同一门禁判为完整覆盖。
+    span = "查询时段：单次查询跨度不得超过168小时，超过168小时则拒绝查询。"
+    cases, _ = threshold_matrix.build(span, "模块", "", {"action": "查询"})
+    sec = gate_sections.threshold_section(cases, span)
+    assert sec["ok"] and sec["full"] == 1 and sec["rate"] == 1.0
+
+    rng = "停车时长：范围5~10000分钟。"
+    cases, _ = threshold_matrix.build(rng, "模块", "", {"action": "填写"})
+    assert len(cases) == 4
+    assert gate_sections.threshold_section(cases, rng)["ok"]
+
+    upload = "批量上传：最多上传100行，超过100行的仅处理前100行。"
+    cases, _ = threshold_matrix.build(upload, "模块", "", {"action": "上传"})
+    assert cases
+    sec = gate_sections.threshold_section(cases, upload)
+    assert sec["ok"] and sec["full"] == 1
