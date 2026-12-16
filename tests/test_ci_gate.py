@@ -182,7 +182,7 @@ def test_main_exit_codes_and_json_output(tmp_path):
 def test_collect_drift_skips_without_contract_and_reports_no_baseline(
         tmp_path, monkeypatch):
     """没给本轮契约 → SKIP（不冒充通过）；给了但没基线 → no_baseline（红）。"""
-    assert cg.collect_drift(_cfg(contract_current=""))["skip"] is True
+    assert cg.collect_drift(_cfg(contract_current="", _root=str(tmp_path)))["skip"] is True
 
     cur = tmp_path / "cur.json"
     cur.write_text(json.dumps({"spec": {"paths": {
