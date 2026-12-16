@@ -56,6 +56,7 @@ def test_gate_passes_when_three_runs_match(tmp_path):
     assert code == 0
     data = _result(tmp_path)
     assert data["status"] == "PASS" and data["runs"] == 3
+    assert data["head"]
     assert data["mismatches"] == [] and data["failing_tests"] == []
     assert data["run_details"][0]["passed"] == 2
     assert data["run_details"][0]["warnings"] == ["UserWarning: same warning"]

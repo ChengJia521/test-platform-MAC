@@ -90,6 +90,12 @@ def _run(cmd: list[str], cwd: str, timeout: int):
     return r.returncode, r.stdout or "", r.stderr or ""
 
 
+def _head(cwd: str) -> str:
+    r = subprocess.run(["git", "rev-parse", "HEAD"], cwd=cwd,
+                       capture_output=True, text=True)
+    return (r.stdout or "").strip() if r.returncode == 0 else ""
+
+
 def run_check(py: str, target: str, runs: int, out_dir: str,
               timeout: int = 1800, runner=None, cwd: str = ROOT,
               extra: list[str] | None = None) -> dict:
@@ -127,7 +133,8 @@ def run_check(py: str, target: str, runs: int, out_dir: str,
     ok = (not mismatches and not all_failures and not errors
           and all(r["returncode"] == 0 for r in records))
     return {"status": "PASS" if ok else "FAIL", "target": target,
-            "python": py, "runs": runs, "time": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "head": _head(cwd), "python": py, "runs": runs,
+            "time": time.strftime("%Y-%m-%d %H:%M:%S"),
             "mismatches": mismatches, "failing_tests": all_failures,
             "errors": errors, "run_details": records}
 
