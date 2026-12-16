@@ -53,9 +53,10 @@ def clean_contract_points(points) -> set[str]:
 
 
 def is_placeholder_point(point: dict) -> bool:
-    """脚本 e2e 占位点（不计入 points≤25 与门禁分母）。"""
+    """占位点：dim=custom 且三类关联 ID 均为空（不计 points≤25 与门禁分母）。"""
     return (str(point.get("dim") or "") == "custom"
-            or "验收" in str(point.get("source") or ""))
+            and not any(point.get(k) for k in
+                        ("element_ids", "rule_ids", "scenario_ids")))
 
 
 def assertion_points(expected: str) -> set[str]:

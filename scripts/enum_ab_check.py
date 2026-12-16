@@ -15,7 +15,6 @@ import os
 import re
 import sys
 from collections import Counter
-
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from core.generator import review_gate as rg  # noqa: E402
@@ -24,10 +23,11 @@ from core.generator import rule_ledger as rl  # noqa: E402
 from core.generator import scenario_enum as se  # noqa: E402
 from scripts.enum_ab_drift import contract_drift_metrics  # noqa: E402
 from scripts.enum_ab_supplement import (  # noqa: E402,F401
-    contract_gap_hints, contract_gap_supplement, diff_mechanism_ok,
-    journey_main_full, targeted_supplement, weak_targeted_hints)
-
-
+    append_via_funnel, case_count_consistent, classify_notes, contract_fingerprint,
+    contract_gap_hints, contract_gap_supplement, count_xlsx_rows,
+    diff_mechanism_ok, journey_main_full, project_roots, read_xlsx_cases,
+    split_gate_metrics, targeted_supplement, traceability_by_round,
+    weak_targeted_hints)
 def _w(path: str, obj) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
@@ -98,7 +98,7 @@ def main(argv=None) -> int:
     out = args.out if os.path.isabs(args.out) else os.path.join(ROOT, args.out)
     scope = [x.strip() for x in args.scope.split(",") if x.strip()]
     rules = rl.load_rules(args.project)
-
+    state_root, archive_root = project_roots(args.project)
     # 1) 枚举草稿 + 场景统计
     # 默认关闭模拟评审：已有 state（人工评审过）直接读取；没有则枚举草稿并
     # 停下等人工在 /cases/review 评审冻结。只有 --simulate-review 才自动改/增。
@@ -121,7 +121,6 @@ def main(argv=None) -> int:
     branch = [s for s in journey if s["path"] == "branch"]
     _w(os.path.join(out, "scenarios.json"), scenes)
     _w(os.path.join(out, "points_draft.json"), draft)
-
     # 2) 评审 diff：默认读取已有人工评审 state；仅显式 --simulate-review 时
     #    才用夹具做模拟改/增（业务样例只在 data/eval 夹具里，不进共享层）。
     st0 = rg.load_state(args.project)
@@ -140,7 +139,6 @@ def main(argv=None) -> int:
         frozen0 = (st0.get("frozen") or {}).get("points") or []
         diff = rg.diff_points(frozen0, draft)
     _w(os.path.join(out, "review_diff.json"), diff)
-
     # 3) 冻结契约 + 回流 golden_cases
     if (not args.simulate_review and not draft
             and (st0.get("frozen") or {}).get("points")):
@@ -148,24 +146,25 @@ def main(argv=None) -> int:
     else:
         st_f = rg.freeze(args.project)
     frozen = st_f["frozen"]["points"]
+    fingerprint = contract_fingerprint(frozen)
     _w(os.path.join(out, "points_frozen.json"), frozen)
     _w(os.path.join(out, "contract.txt"), rg.contract_block(args.project, full=True))
-
     from core.generator import chapter_scope
     chapters = rg.scoped_chapters(args.project, scope,
                                   chapter_scope.load_chapters(args.project) or {})
     req = "\n".join(
         f"### {k} {v.get('title', '')}\n{v.get('text', '')}" for k, v in chapters.items())
-
     # 4) 冻结后两轮模型逐点渲染（同章节同契约，走既有模型链）
     rounds = []
     sigs = []
     cases_by_round = {}
     for name in ("r1", "r2"):
         res = rr.render_and_write(args.project, frozen, req, doc="PRD 4.2",
-                                  scope_keys=scope, batch_size=args.batch_size,
-                                  max_attempts=args.max_attempts)
-        cases = res.pop("kept", []) or []
+                                  scope_keys=scope, batch_size=args.batch_size, max_attempts=args.max_attempts)
+        cases = res.pop("kept", []) or []; initial_file = str(res.get("file") or "")
+        files = [initial_file] if initial_file else []
+        if initial_file and os.path.exists(initial_file):
+            cases = read_xlsx_cases(initial_file)
         cov = rl.link_atomic(rules, cases)
         strong_before = cov["counts"]["strong"]
         # P2-1：从 coverage.json 的 weak/uncovered 原因生成定向补渲染提示，
@@ -173,13 +172,24 @@ def main(argv=None) -> int:
         sup = targeted_supplement(rules, frozen, cov, req,
                                   batch_size=args.batch_size,
                                   max_attempts=args.max_attempts)
+        weak_funnel = {"ok": True, "file": initial_file, "added": 0}
         if sup.get("cases"):
-            cases = cases + list(sup["cases"])
+            weak_funnel = append_via_funnel(args.project,
+                                            list(sup["cases"]))
+            if not weak_funnel.get("ok"):
+                raise RuntimeError("弱覆盖补渲染落库失败："
+                                   + json.dumps(weak_funnel.get("info"),
+                                                ensure_ascii=False))
+            cases = list(weak_funnel.get("kept") or [])
+            if weak_funnel.get("file"):
+                files.append(str(weak_funnel["file"]))
             cov = rl.link_atomic(rules, cases)
         _w(os.path.join(out, name, "targeted.json"),
            {"strong_before": strong_before,
             "strong_after": cov["counts"]["strong"],
             "cases_added": len(sup.get("cases") or []),
+            "funnel_added": weak_funnel.get("added"),
+            "funnel_file": weak_funnel.get("file"),
             "calls": sup.get("calls"), "model": sup.get("model"),
             "errors": sup.get("errors"), "invalid": sup.get("invalid"),
             "missing_points": sup.get("missing_points"),
@@ -203,8 +213,10 @@ def main(argv=None) -> int:
                        "calls": res.get("calls"),
                        "targeted_calls": sup.get("calls"),
                        "targeted_added": len(sup.get("cases") or []),
+                       "funnel_added": weak_funnel.get("added"),
                        "model": res.get("model"),
-                       "file": res.get("file"),
+                       "file": files[-1] if files else "",
+                       "files": list(files),
                        "ok": res.get("ok")})
     dm_before = contract_drift_metrics(frozen, cases_by_round["r1"],
                                        cases_by_round["r2"])
@@ -214,33 +226,48 @@ def main(argv=None) -> int:
     for name in ("r1", "r2"):
         sup_gap = contract_gap_supplement(frozen, dm_before, req,
                                           batch_size=args.batch_size,
-                                          max_attempts=args.max_attempts)
+                                          max_attempts=args.max_attempts,
+                                          round_name=name)
         gap_cases = list(sup_gap.get("cases") or [])
+        idx = 0 if name == "r1" else 1
+        r = rounds[idx]
+        r["strong_before_gap"] = r.get("strong")
+        gap_funnel = {"ok": True, "file": r.get("file") or "", "added": 0}
         if gap_cases:
-            cases_by_round[name] = list(cases_by_round[name]) + gap_cases
+            gap_funnel = append_via_funnel(args.project, gap_cases)
+            if not gap_funnel.get("ok"):
+                raise RuntimeError("契约缺口补渲染落库失败："
+                                   + json.dumps(gap_funnel.get("info"),
+                                                ensure_ascii=False))
+            cases_by_round[name] = list(gap_funnel.get("kept") or [])
             cov = rl.link_atomic(rules, cases_by_round[name])
             _w(os.path.join(out, name, "cases.json"), cases_by_round[name])
             _w(os.path.join(out, name, "coverage.json"), cov)
-            for r in rounds:
-                if r.get("name") == name:
-                    r["cases"] = len(cases_by_round[name])
-                    r["strong_before_gap"] = r.get("strong")
-                    r["strong"] = cov["counts"]["strong"]
-                    r["weak"] = cov["counts"]["weak"]
-                    r["uncovered"] = cov["counts"]["uncovered"]
-                    r["no_page"] = cov["counts"]["no_page"]
-                    r["gap_calls"] = sup_gap.get("calls")
-                    r["gap_added"] = len(gap_cases)
+            r["cases"] = len(cases_by_round[name])
+            r["strong"] = cov["counts"]["strong"]
+            r["weak"] = cov["counts"]["weak"]
+            r["uncovered"] = cov["counts"]["uncovered"]
+            r["no_page"] = cov["counts"]["no_page"]
+            r["gap_calls"] = sup_gap.get("calls")
+            r["gap_added"] = len(gap_cases)
+            r["gap_funnel_added"] = gap_funnel.get("added")
+            if gap_funnel.get("file"):
+                r["files"] = list(r.get("files") or []) + [str(gap_funnel["file"])]
+                r["file"] = str(gap_funnel["file"])
         _w(os.path.join(out, name, "joint_gap.json"),
-           {"strong_before": rounds[0 if name == "r1" else 1].get("strong_before_gap",
-                                                                 rounds[0 if name == "r1" else 1].get("strong")),
-            "strong_after": rounds[0 if name == "r1" else 1].get("strong"),
-            "cases_added": len(gap_cases), "calls": sup_gap.get("calls"),
+           {"strong_before": r.get("strong_before_gap"),
+            "strong_after": r.get("strong"),
+            "cases_added": len(gap_cases),
+            "funnel_added": gap_funnel.get("added"),
+            "funnel_file": gap_funnel.get("file"),
+            "calls": sup_gap.get("calls"),
             "model": sup_gap.get("model"), "errors": sup_gap.get("errors"),
             "invalid": sup_gap.get("invalid"),
             "missing_points": sup_gap.get("missing_points"),
             "invalid_repaired": sup_gap.get("invalid_repaired"),
-            "skipped": sup_gap.get("skipped"), "gaps": sup_gap["hints"]["gaps"]})
+            "skipped": sup_gap.get("skipped"), "round": name,
+            "target_points": sup_gap["hints"]["target_points"],
+            "gaps": sup_gap["hints"]["gaps"]})
         gap_round_info[name] = {
             "skipped": sup_gap.get("skipped"),
             "cases_added": len(gap_cases), "calls": sup_gap.get("calls"),
@@ -249,10 +276,11 @@ def main(argv=None) -> int:
             "missing_points": sup_gap.get("missing_points"),
         }
     dm = contract_drift_metrics(frozen, cases_by_round["r1"], cases_by_round["r2"])
-    drift_core = dm["drift_core"]
-    jointly_missing = dm["jointly_missing"]
-    core_coverage_r1 = dm["core_coverage_r1"]
-    core_coverage_r2 = dm["core_coverage_r2"]
+    gm = split_gate_metrics(dm_before, dm)
+    drift_core, jointly_missing = gm["drift_core"], gm["jointly_missing"]
+    drift_core_after = gm["drift_core_after_supplement"]
+    core_coverage_r1, core_coverage_r2 = (
+        gm["core_coverage_r1"], gm["core_coverage_r2"])
     scope_variability = dm["scope_variability"]
     wording_variability = rg.drift(sigs[0], sigs[1])
     cd_rounds = {name: contract_drift(frozen, cases_by_round[name])
@@ -264,8 +292,19 @@ def main(argv=None) -> int:
               "rounds": cd_rounds}
     else:
         cd = {"status": "SKIP", "value": None,
-              "note": "至少一轮无法真实对比（缺 TP 集）", "rounds": cd_rounds}
-
+            "note": "至少一轮无法真实对比（缺 TP 集）", "rounds": cd_rounds}
+    frozen_ids = {str(p.get("id")) for p in frozen if p.get("id")}
+    final_tps = {tp for name in ("r1", "r2")
+                 for c in cases_by_round[name]
+                 for tp in _TP_RE.findall(str(c.get("备注") or ""))}
+    for r in rounds:
+        r["missing_points"] = sorted(frozen_ids - final_tps)
+        r["cases"] = len(cases_by_round[r["name"]])
+    delivered_counts = {name: count_xlsx_rows(str(rounds[0 if name == "r1" else 1].get("file") or ""))
+                        for name in ("r1", "r2")}
+    metrics_counts = {name: len(cases_by_round[name]) for name in ("r1", "r2")}
+    count_ok = case_count_consistent(delivered_counts, metrics_counts)
+    trace_ok, trace_per_round = traceability_by_round(frozen, rounds)
     # 5) 追溯 + 未用 PRD 元素清单 + 页面自检
     cases_r1 = cases_by_round["r1"]
     tr = rg.trace(args.project, cases=cases_r1, scope_keys=scope)
@@ -284,7 +323,6 @@ def main(argv=None) -> int:
     _ch = rg.scoped_chapters(args.project, scope,
                              _cs.load_chapters(args.project) or {})
     flow_els = [e for e in se.prd_elements(_ch) if e.get("kind") == "flow_step"]
-
     checks = {
         "permission_positive": perm_nat.get("positive", 0) >= 1,
         "permission_negative": perm_nat.get("negative", 0) >= 1,
@@ -302,6 +340,9 @@ def main(argv=None) -> int:
         "no_missing_points": not (rounds[0]["missing_points"] or rounds[1]["missing_points"]),
         "jointly_missing_le_25pct": jointly_missing <= 0.25,
         "drift_core_lt_30pct": drift_core < 0.30,
+        "delivered_case_count_matches_metrics": count_ok,
+        "project_roots_consistent": state_root == archive_root,
+        "traceability_untraceable_zero": trace_ok,
         "contract_drift_lt_30pct": (None if cd["status"] == "SKIP"
                                     else cd["value"] < 0.30),
         "unused_list_on_page": page_ok,
@@ -322,9 +363,20 @@ def main(argv=None) -> int:
         "core_empty": dm.get("core_empty") or [],
         "review_diff": diff["counts"],
         "rounds": rounds, "drift_core": drift_core,
+        "drift_core_after_supplement": drift_core_after,
+        "drift_core_measured_set": "contract_gap_supplement 之前（弱覆盖补渲染落库后）",
+        "jointly_missing_measured_set": "最终落库交付集（write_cases 漏斗 returned kept）",
         "jointly_missing": jointly_missing,
         "core_coverage_r1": core_coverage_r1,
         "core_coverage_r2": core_coverage_r2,
+        "delivered_case_count": delivered_counts,
+        "metrics_case_count": metrics_counts,
+        "delivered_case_count_consistent": count_ok,
+        "project_state_root": state_root,
+        "project_archive_root": archive_root,
+        "project_roots_consistent": state_root == archive_root,
+        "contract_fingerprint": fingerprint,
+        "traceability": {"passed": trace_ok, "rounds": trace_per_round},
         "core_points": dm.get("core_points"),
         "jointly_missing_before_gap": dm_before.get("jointly_missing"),
         "core_coverage_r1_before_gap": dm_before.get("core_coverage_r1"),
@@ -340,43 +392,8 @@ def main(argv=None) -> int:
         "checks": checks, "passed": all(v is not False for v in checks.values()),
     }
     _w(os.path.join(out, "summary.json"), summary)
-    lines = ["# enum_ab 验收报告", "",
-             f"- 项目/范围：{args.project} / {','.join(scope)}",
-             f"- 场景数：{len(scenes)}（{dict(dim_counts)}）",
-             f"- 权限场景：{len(perm)}（正向 {perm_nat.get('positive',0)} / 负向 {perm_nat.get('negative',0)}）",
-             f"- 多选/永久/状态/旅程：{dict(dim_counts)}",
-             f"- 旅程主路径步数：{summary['journey_main_steps']}；分支路径：{len(branch)}",
-             f"- 评审 diff：{diff['counts']}",
-             f"- 测试点：草稿 {len(draft)} → 冻结 {len(frozen)}",
-             f"- 两轮模型渲染：{rounds}",
-             f"- 强覆盖（断言计，含防回声）：{rounds[0]['strong']}/{rounds[1]['strong']} /36（阈值≥24）",
-             f"- 强覆盖定向提升后：{rounds[0]['strong_before']}→{rounds[0]['strong']} / "
-             f"{rounds[1]['strong_before']}→{rounds[1]['strong']} /36（目标≥30，原底线≥24不动）",
-             f"- 契约核心覆盖（jointly_missing 门禁 ≤0.25）："
-             f"{jointly_missing}（两轮共同缺失核心点 / 全部核心点；补渲染前 "
-             f"{dm_before.get('jointly_missing')}）",
-             f"- 核心覆盖 core_coverage_r1={core_coverage_r1}（补渲染前 "
-             f"{dm_before.get('core_coverage_r1')}）；r2={core_coverage_r2}"
-             f"（补渲染前 {dm_before.get('core_coverage_r2')}）；核心点数 "
-             f"{dm.get('core_points')}；空核 {dm.get('core_empty')}；"
-             f"占位点 {dm.get('placeholder_points')}",
-             f"- 两轮契约锚定漂移 drift_core：{drift_core}（阈值<0.30，门禁只看此值）",
-             f"- 断言范围变化 scope_variability：{scope_variability}；"
-             f"每 TP 要点数 max/min 比值：{dm['point_scope_ratio']}（观察字段）",
-             f"- 措辞变化 wording_variability：{wording_variability}（仅作观察，不影响门禁）",
-             f"- 契约漂移（冻结点集 vs 落库备注 TP 集）：{cd['status']} "
-             f"{cd.get('value') if cd['status'] == 'ok' else cd.get('note')}",
-             f"- 追溯：{tr['counts']}；未处置未用元素数：{tr['counts'].get('undisposed_elements', 0)}；"
-             f"页面未用元素清单：{'在' if page_ok else '缺失'}",
-             "", "## 验收项", ""]
-    for k, v in checks.items():
-        mark = "SKIP" if v is None else ("x" if v else " ")
-        lines.append(f"- [{mark}] {k}")
-    lines += ["", "说明：两轮渲染走 review_render.render_and_write → 既有模型链 "
-              "case_generator.generate（模型链未改）→ write_cases 漏斗；断言口径为 "
-              "rule_ledger.link_atomic + observable_expected 防回声校验。",
-              "未用 PRD 元素为 4.2 范围内未挂到测试点的章节/字段行/流程步骤等，完整清单见 trace.json 与 page.html。"]
-    _w(os.path.join(out, "report.md"), "\n".join(lines) + "\n")
+    from scripts.enum_ab_report import format_report
+    _w(os.path.join(out, "report.md"), format_report(summary))
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0 if summary["passed"] else 1
 if __name__ == "__main__":

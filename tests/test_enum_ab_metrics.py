@@ -5,6 +5,7 @@ diff 机制（0 编辑 / 纯删 / 纯增）、旅程主路径与枚举自身一�
 """
 
 import importlib.util
+import json
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -216,7 +217,8 @@ def test_contract_gap_hints_and_supplement(monkeypatch):
          "missing_points": [], "invalid_repaired": 0})[1])
     sup = eac.contract_gap_supplement(frozen, dm, "需求原文")
     assert sup["skipped"] is False and len(sup["cases"]) == 1
-    assert calls and "jointly_missing" in calls[0][1]
+    assert calls and "本轮 r1 缺失核心要点" in calls[0][1]
+    assert "两轮共同缺失" in calls[0][1]
     ok_dm = contract_drift_metrics(
         frozen, [_case("TP-01", expected="字段 order_no，状态失效")],
         [_case("TP-01", expected="字段 order_no，状态失效")])
@@ -293,9 +295,72 @@ def _enum_main_stubs(monkeypatch, tmp_path, frozen, case_expected):
                         lambda params: "未用 PRD 元素清单：无")
     monkeypatch.setattr(eac, "contract_drift",
                         lambda frozen, cases: {"status": "ok", "value": 0.0})
+    monkeypatch.setattr(eac, "count_xlsx_rows",
+                        lambda path: len(pts))
+    monkeypatch.setattr(eac, "traceability_by_round",
+                        lambda frozen, rounds: (True, {
+                            "r1": {"tp_traceable": len(pts), "t_only": 0,
+                                   "untraceable": 0, "total": len(pts)},
+                            "r2": {"tp_traceable": len(pts), "t_only": 0,
+                                   "untraceable": 0, "total": len(pts)}}))
+    monkeypatch.setattr(eac, "project_roots",
+                        lambda project: (str(tmp_path / "proj"),
+                                         str(tmp_path / "proj")))
     return SimpleNamespace(
         argv=["--project", "stubproj", "--scope", "4.2",
               "--out", str(tmp_path / "out")])
+
+
+def test_contract_fingerprint_sorts_effective_ids_and_ignores_placeholder():
+    a = [{"id": "TP-02"}, {"id": "TP-01"}, {"id": "TP-99", "dim": "custom"}]
+    b = [{"id": "TP-01"}, {"id": "TP-02"}, {"id": "TP-98", "dim": "custom"}]
+    c = [{"id": "TP-01"}, {"id": "TP-03"}, {"id": "TP-99", "dim": "custom"}]
+    fp_a = eac.contract_fingerprint(a)
+    assert fp_a == eac.contract_fingerprint(b)
+    assert fp_a != eac.contract_fingerprint(c)
+
+
+def test_traceability_classifies_and_untraceable_fails_gate(monkeypatch, tmp_path):
+    counts = eac.classify_notes(
+        ["TP-01 正向", "T-02：待澄清", "无编号说明", "TP-99 占位"],
+        {"TP-01"})
+    assert counts == {"tp_traceable": 1, "t_only": 1,
+                      "untraceable": 2, "total": 4}
+    frozen = [{"id": "TP-01", "dim": "rule", "role": "A",
+               "action": "触发", "expected": "字段 order_no，状态失效",
+               "source": "1.1"}]
+    ns = _enum_main_stubs(monkeypatch, tmp_path / "bad", frozen,
+                          "字段 order_no，状态失效")
+    monkeypatch.setattr(eac, "traceability_by_round", lambda frozen, rounds: (
+        False, {"r1": {"tp_traceable": 0, "t_only": 0,
+                       "untraceable": 1, "total": 1}}))
+    rc = eac.main(ns.argv)
+    s = json.load(open(tmp_path / "bad" / "out" / "summary.json"))
+    assert s["checks"]["traceability_untraceable_zero"] is False
+    assert rc != 0
+    ns2 = _enum_main_stubs(monkeypatch, tmp_path / "okpass", frozen,
+                           "字段 order_no，状态失效")
+    rc2 = eac.main(ns2.argv)
+    s2 = json.load(open(tmp_path / "okpass" / "out" / "summary.json"))
+    assert s2["checks"]["traceability_untraceable_zero"] is True
+    assert rc2 == 0
+
+
+def test_project_roots_mismatch_fails_gate(monkeypatch, tmp_path):
+    frozen = [{"id": "TP-01", "dim": "rule", "role": "A",
+               "action": "触发", "expected": "字段 order_no，状态失效",
+               "source": "1.1"}]
+    ns = _enum_main_stubs(monkeypatch, tmp_path / "roots", frozen,
+                          "字段 order_no，状态失效")
+    monkeypatch.setattr(eac, "project_roots",
+                        lambda project: ("/tmp/state_root", "/tmp/archive_root"))
+    rc = eac.main(ns.argv)
+    s = json.load(open(tmp_path / "roots" / "out" / "summary.json"))
+    assert s["project_state_root"] == "/tmp/state_root"
+    assert s["project_archive_root"] == "/tmp/archive_root"
+    assert s["checks"]["project_roots_consistent"] is False
+    assert s["contract_fingerprint"]
+    assert rc != 0
 
 
 def test_jointly_missing_fails_exit_code_and_passes_when_compliant(
@@ -318,3 +383,135 @@ def test_jointly_missing_fails_exit_code_and_passes_when_compliant(
     ok_summary = json.load(open(tmp_path / "ok" / "out" / "summary.json"))
     assert ok_summary["checks"]["jointly_missing_le_25pct"] is True
     assert rc_ok == 0
+
+
+def test_delivered_case_count_mismatch_fails_gate(monkeypatch, tmp_path):
+    frozen = [{"id": "TP-01", "dim": "rule", "role": "A",
+               "action": "触发", "expected": "字段 order_no，状态失效",
+               "source": "1.1"}]
+    ns = _enum_main_stubs(monkeypatch, tmp_path / "mismatch", frozen,
+                          "字段 order_no，状态失效")
+    monkeypatch.setattr(eac, "count_xlsx_rows", lambda path: 999)
+    rc = eac.main(ns.argv)
+    import json
+    summary = json.load(open(tmp_path / "mismatch" / "out" / "summary.json"))
+    assert summary["checks"]["delivered_case_count_matches_metrics"] is False
+    assert summary["delivered_case_count"] == {"r1": 999, "r2": 999}
+    assert summary["delivered_case_count_consistent"] is False
+    assert rc != 0
+
+
+def test_split_gate_metrics_keep_pre_and_final_sets():
+    frozen = [
+        {"id": "TP-01", "expected": "字段 order_no，状态失效"},
+        {"id": "TP-02", "expected": "状态只读"},
+    ]
+    r1_only = [_case("TP-01", expected="字段 order_no，状态失效")]
+    r2_only = [_case("TP-02", expected="状态只读")]
+    dm_before = contract_drift_metrics(frozen, r1_only, r2_only)
+    both = [_case("TP-01", expected="字段 order_no，状态失效"),
+            _case("TP-02", expected="状态只读")]
+    dm_final = contract_drift_metrics(frozen, both, both)
+    assert dm_before["drift_core"] == 1.0
+    assert dm_final["drift_core"] == 0.0
+    g = eac.split_gate_metrics(dm_before, dm_final)
+    assert g["drift_core"] == 1.0
+    assert g["drift_core_after_supplement"] == 0.0
+    assert g["jointly_missing"] == 0.0
+    assert g["jointly_missing_before_gap"] == 0.0
+    fake_before = {"drift_core": 0.2, "jointly_missing": 0.5,
+                   "core_coverage_r1": 0.1, "core_coverage_r2": 0.2}
+    fake_final = {"drift_core": 0.05, "jointly_missing": 0.1,
+                  "core_coverage_r1": 0.9, "core_coverage_r2": 0.8}
+    g2 = eac.split_gate_metrics(fake_before, fake_final)
+    assert (g2["drift_core"], g2["drift_core_after_supplement"],
+            g2["jointly_missing"], g2["jointly_missing_before_gap"]) == (
+                0.2, 0.05, 0.1, 0.5)
+
+
+def test_per_round_gap_hints_independent():
+    frozen = [
+        {"id": "TP-01", "expected": "字段 order_no，状态失效"},
+        {"id": "TP-02", "expected": "状态只读"},
+    ]
+    r1_cases = [_case("TP-01", expected="字段 order_no，状态失效")]
+    r2_cases = [_case("TP-02", expected="状态只读")]
+    dm = contract_drift_metrics(frozen, r1_cases, r2_cases)
+    h1 = eac.contract_gap_hints(dm, frozen, round_name="r1")
+    h2 = eac.contract_gap_hints(dm, frozen, round_name="r2")
+    assert h1["target_points"] == ["TP-02"]
+    assert h2["target_points"] == ["TP-01"]
+    assert h1["target_points"] != h2["target_points"]
+    assert "TP-02" in h1["hints"] and "TP-02" not in h2["hints"]
+    assert "TP-01" in h2["hints"] and "TP-01" not in h1["hints"]
+    assert h1["gaps"][0]["round"] == "r1"
+    assert h2["gaps"][0]["round"] == "r2"
+
+
+def test_append_via_funnel_dedup_and_xlsx_rows(tmp_path, monkeypatch):
+    import json
+    from core import store
+    from core.agents.case_agent import tools
+    monkeypatch.setattr(store, "PROJECTS_DIR", str(tmp_path / "projects"))
+    monkeypatch.setattr(store, "DATA", str(tmp_path / "data"))
+    tools.reset_pending()
+    tools.set_context(project="合成项目", kind="ui")
+    c1 = {"用例标题": "【正向】轨迹授权提交后列表新增记录",
+          "前置条件": "账号与角色：企业用户，已登录并具备新增授权权限",
+          "测试步骤": "1、进入运踪授权页面\n2、选择轨迹授权并提交",
+          "预期结果": "1、页面显示轨迹授权页签\n2、列表新增一条授权记录，状态变为生效中",
+          "优先级": "P0", "备注": "TP-01", "模块": "rule"}
+    try:
+        r1 = json.loads(tools.write_cases.invoke({
+            "cases_json": json.dumps([c1], ensure_ascii=False),
+            "mode": "generate", "project": "合成项目", "kind": "ui"}))
+        assert r1["ok"] and os.path.exists(r1["file"])
+        dup = dict(c1)
+        new = dict(c1)
+        new["用例标题"] = "【正向】轨迹授权补充校验"
+        res = eac.append_via_funnel("合成项目", [dup, new])
+        assert res["ok"] is True
+        assert res["added"] == 1 and len(res["kept"]) == 2
+        assert res["file"] != r1["file"]
+        assert os.path.exists(res["file"]) and os.path.exists(r1["file"])
+        assert eac.count_xlsx_rows(r1["file"]) == 1
+        assert eac.count_xlsx_rows(res["file"]) == 2
+        assert eac.case_count_consistent({"r1": 2}, {"r1": 2})
+        assert not eac.case_count_consistent({"r1": 2}, {"r1": 3})
+    finally:
+        tools.reset_pending()
+
+
+def test_placeholder_point_excluded_from_denominator_and_freeze_warns(
+        tmp_path, monkeypatch, capsys):
+    from core import kb_store
+    monkeypatch.setenv("TEST_PLATFORM_PROJECTS_DIR", str(tmp_path / "projects"))
+    monkeypatch.setattr(kb_store, "KB_DIR", str(tmp_path / "kb"))
+    ph = {"id": "TP-26", "dim": "custom", "source": "评审验收",
+          "action": "占位", "expected": "验收占位"}
+    real = {"id": "TP-01", "dim": "rule", "role": "A", "precondition": "p",
+            "action": "触发", "expected": "字段 order_no，状态失效",
+            "source": "1.1", "element_ids": [], "rule_ids": ["R01"],
+            "scenario_ids": []}
+    assert eac.contract_gap_hints is not None
+    from scripts.enum_ab_drift import is_placeholder_point
+    assert is_placeholder_point(ph) and rg.is_placeholder_point(ph)
+    assert not is_placeholder_point({**ph, "element_ids": ["EL-1"]})
+    assert not is_placeholder_point({**real, "dim": "custom"})
+    c = [_case("TP-01", expected="字段 order_no，状态失效")]
+    m_ph = contract_drift_metrics([real, ph], c, c)
+    m_no = contract_drift_metrics([real], c, c)
+    assert m_ph["placeholder_points"] == ["TP-26"]
+    for k in ("core_points", "drift_core", "jointly_missing",
+              "core_coverage_r1", "core_coverage_r2", "scope_variability"):
+        assert m_ph[k] == m_no[k]
+    rg.save_state("占位测试", {
+        "project": "占位测试", "scope": ["4.2"],
+        "draft": {"points": [real, ph], "scenarios": []},
+        "frozen": None, "history": [], "dispositions": {}})
+    st = rg.freeze("占位测试")
+    err = capsys.readouterr().err
+    assert "TP-26" in err and "占位" in err
+    assert [p["id"] for p in st["frozen"]["points"]] == ["TP-01", "TP-26"]
+    assert st["frozen"]["placeholder_points"] == ["TP-26"]
+    assert st["frozen"]["warnings"]

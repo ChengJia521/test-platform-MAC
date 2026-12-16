@@ -22,7 +22,8 @@ from core.generator import scenario_enum as _se
 __all__ = ["generate", "load_state", "save_state", "current_points", "update_points",
            "freeze", "contract_block", "has_frozen", "diff_points", "drift",
            "trace", "render_offline", "edit_point", "add_point", "delete_point",
-           "unused_elements", "scoped_chapters", "review_path"]
+           "unused_elements", "scoped_chapters", "review_path",
+           "is_placeholder_point", "placeholder_points"]
 
 _STATE_NAME = "testpoints.json"
 
@@ -120,7 +121,7 @@ def _join_scenarios(scenes: list[dict], limit: int = 0) -> tuple[str, str, list[
     return "；".join(act), "；".join(exp), els, ids
 
 
-from core.generator.review_build import build_points, _point, _join_scenarios  # noqa: F401
+from core.generator.review_build import build_points, _point, _join_scenarios, is_placeholder_point, placeholder_points  # noqa: F401
 from core.generator.review_trace import trace, unused_elements, _case_tps  # noqa: F401
 
 
@@ -332,11 +333,21 @@ def freeze(project: str) -> dict:
     pts = list(draft.get("points") or [])
     if not pts:
         raise ValueError("没有可冻结的测试点，请先生成/编辑 draft")
+    placeholders = placeholder_points(pts)
+    warnings = []
+    if placeholders:
+        warnings.append(
+            "占位点（dim=custom 且无 element_ids/rule_ids/scenario_ids）不计入 "
+            "points≤25 与任何门禁分母：" + "、".join(placeholders))
+        import sys
+        print("警告：" + warnings[-1], file=sys.stderr)
     st["frozen"] = {"points": pts, "scenarios": list(draft.get("scenarios") or []),
-                    "frozen_at": _now()}
+                    "frozen_at": _now(), "placeholder_points": placeholders,
+                    "warnings": warnings}
     gold = _write_golden(project, pts)
     st.setdefault("history", []).append(
-        {"action": "freeze", "at": _now(), "points": len(pts), "golden": gold})
+        {"action": "freeze", "at": _now(), "points": len(pts), "golden": gold,
+         "placeholder_points": placeholders, "warnings": warnings})
     save_state(project, st)
     return st
 
@@ -353,7 +364,11 @@ def contract_block(project: str, full: bool = False) -> str:
             "某点缺账号/缺信息无法测试时，备注写【待确认】：原因并保留该点编号。",
             "硬约束：每个测试点的契约预期要点清单必须逐条断言，不得自行增删断言范围；"
             "定向补渲染同样受该清单约束。",
-            "用例标题前带【TP 编号】，自检按点核缺口。"]
+             "用例标题前带【TP 编号】，自检按点核缺口。"]
+    ph = placeholder_points(pts)
+    if ph:
+        lines.append("警告：以下占位点（dim=custom 且无关联 ID）不计入 points≤25 "
+                     "与门禁分母，仅保留在契约中：" + "、".join(ph))
     for p in pts:
         pid = str(p.get("id") or "")
         lines.append(

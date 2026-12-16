@@ -2,6 +2,11 @@
 """枚举验收定向补渲染辅助：弱覆盖提示 + 契约核心缺口提示。"""
 from __future__ import annotations
 
+import json
+import hashlib
+import os
+import re
+
 from core.generator import review_render as rr
 
 
@@ -74,28 +79,32 @@ def targeted_supplement(rules: list[dict], frozen: list[dict], cov: dict,
             "invalid_repaired": repaired_all, "skipped": False}
 
 
-def contract_gap_hints(dm: dict, frozen: list[dict]) -> dict:
-    """按 jointly_missing 的按 TP 缺口清单生成核心要点补渲染提示。"""
+def contract_gap_hints(dm: dict, frozen: list[dict],
+                       round_name: str = "r1") -> dict:
+    """按本轮缺失的核心要点生成补渲染提示（r1/r2 缺口独立，不共用）。"""
     hints: dict[str, str] = {}
     gaps: list[dict] = []
+    miss_key = "missing_r2" if str(round_name) == "r2" else "missing_r1"
+    other_key = "missing_r1" if miss_key == "missing_r2" else "missing_r2"
     for d in dm.get("details") or []:
         tp = str(d.get("tp") or "")
         if not tp or d.get("core_empty") or d.get("is_placeholder"):
             continue
-        missing_r1 = list(d.get("missing_r1") or [])
-        missing_r2 = list(d.get("missing_r2") or [])
-        if not missing_r1 and not missing_r2:
+        missing = list(d.get(miss_key) or [])
+        other = list(d.get(other_key) or [])
+        if not missing:
             continue
-        common = sorted(set(missing_r1) & set(missing_r2))
-        core = list(d.get("core") or [])
-        gaps.append({"tp": tp, "missing_r1": missing_r1,
-                     "missing_r2": missing_r2,
+        common = sorted(set(missing) & set(other))
+        gaps.append({"tp": tp, "round": round_name,
+                     "round_missing": missing,
+                     "missing_r1": list(d.get("missing_r1") or []),
+                     "missing_r2": list(d.get("missing_r2") or []),
                      "jointly_missing_points": common,
                      "jointly_missing": d.get("jointly_missing")})
         hints[tp] = (
-            "\n\n【契约核心缺口定向补渲染提示（jointly_missing 按 TP 清单）】\n"
-            f"测试点 {tp}：两轮共同缺失核心要点 {common}；"
-            f"r1 缺失 {missing_r1}；r2 缺失 {missing_r2}。\n"
+            "\n\n【契约核心缺口定向补渲染提示（本轮自身缺失清单）】\n"
+            f"测试点 {tp}：本轮 {round_name} 缺失核心要点 {missing}；"
+            f"两轮共同缺失 {common}。\n"
             "请为该测试点补充至少 1 条用例，备注写对应 TP 编号；预期结果必须"
             "逐条显式覆盖全部契约核心要点，尤其补齐以上缺失要点对应的可观察断言；"
             "不得自行增删既有契约断言范围，不得复述关键词当成断言。")
@@ -105,9 +114,10 @@ def contract_gap_hints(dm: dict, frozen: list[dict]) -> dict:
 
 def contract_gap_supplement(frozen: list[dict], dm: dict,
                             requirement_text: str, batch_size: int = 4,
-                            max_attempts: int = 2) -> dict:
+                            max_attempts: int = 2,
+                            round_name: str = "r1") -> dict:
     """按 jointly_missing 缺口定向补渲染（只补渲染，不改模型链）。"""
-    info = contract_gap_hints(dm, frozen)
+    info = contract_gap_hints(dm, frozen, round_name=round_name)
     by_id = {str(p.get("id")): p for p in (frozen or [])}
     targets = [by_id[tp] for tp in info["target_points"] if tp in by_id]
     if not targets:
@@ -128,6 +138,117 @@ def contract_gap_supplement(frozen: list[dict], dm: dict,
             "skipped": False}
 
 
+def append_via_funnel(project: str, cases: list[dict]) -> dict:
+    """把补渲染用例追加进 write_cases 漏斗并返回最终落库用例集。"""
+    from core.agents.case_agent import tools as agent_tools
+    if not cases:
+        return {"ok": True, "info": {}, "kept": agent_tools.current_cases() or [],
+                "file": "", "added": 0}
+    prev_file = str(agent_tools.last_archive() or "")
+    before = (len(read_xlsx_cases(prev_file))
+              if prev_file and os.path.exists(prev_file)
+              else len(agent_tools.current_cases() or []))
+    try:
+        raw = agent_tools.write_cases.invoke({
+            "cases_json": json.dumps(cases, ensure_ascii=False),
+            "mode": "update", "project": project, "kind": "ui"})
+        info = json.loads(raw)
+    except Exception as e:  # noqa: BLE001 落库异常交由调用方判失败
+        return {"ok": False, "info": {"error": f"{type(e).__name__}: {e}"},
+                "kept": agent_tools.current_cases() or [], "file": "", "added": 0}
+    out_file = str(info.get("file") or "")
+    # 交付漏斗会回写待澄清备注、合并同模板用例；指标与复核必须以实际写盘
+    # xlsx 的行对象为准，而不是 write_cases 进漏斗前的内存列表。
+    kept = (read_xlsx_cases(out_file) if out_file and os.path.exists(out_file)
+            else (agent_tools.current_cases() or []))
+    return {"ok": bool(info.get("ok")), "info": info, "kept": kept,
+            "file": out_file,
+            "added": max(0, len(kept) - before)}
+
+
+def read_xlsx_cases(path: str) -> list[dict]:
+    """读回交付 xlsx 的用例行，作为指标与门禁的唯一交付口径。"""
+    import openpyxl
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    out: list[dict] = []
+    fields = ("用例标题", "前置条件", "测试步骤", "预期结果", "优先级", "备注")
+    try:
+        for ws in wb.worksheets:
+            rows = ws.iter_rows(values_only=True)
+            try:
+                header = next(rows)
+            except StopIteration:
+                continue
+            hdr = [str(x or "").strip() for x in header]
+            if "用例标题" not in hdr or "备注" not in hdr:
+                continue
+            pos = {k: hdr.index(k) for k in fields if k in hdr}
+            for row in rows:
+                if not row or not row[hdr.index("用例标题")]:
+                    continue
+                item = {k: (str(row[i]) if i < len(row) and row[i] is not None else "")
+                        for k, i in pos.items()}
+                item["模块"] = str(ws.title or "")
+                out.append(item)
+    finally:
+        wb.close()
+    return out
+
+
+def count_xlsx_rows(path: str) -> int:
+    """实际打开交付 xlsx，统计用例行数（用于与指标参与用例数对账）。"""
+    return len(read_xlsx_cases(path)) if path and os.path.exists(path) else 0
+
+
+def count_xlsx_tp_rows(path: str) -> int:
+    """实际打开交付 xlsx，按「备注」列统计含 TP 编号的用例行数。"""
+    import openpyxl
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    total = 0
+    try:
+        for ws in wb.worksheets:
+            rows = ws.iter_rows(values_only=True)
+            try:
+                header = next(rows)
+            except StopIteration:
+                continue
+            hdr = [str(x or "").strip() for x in header]
+            if "备注" not in hdr or "用例标题" not in hdr:
+                continue
+            idx = hdr.index("备注")
+            for row in rows:
+                if idx < len(row) and re.search(
+                        r"TP-\d+", str(row[idx] or "")):
+                    total += 1
+    finally:
+        wb.close()
+    return total
+
+
+def case_count_consistent(delivered: dict, metrics: dict) -> bool:
+    """交付 xlsx 实际 TP 行数 == 指标参与用例数（可逐轮或汇总比较）。"""
+    if isinstance(delivered, dict) and isinstance(metrics, dict):
+        return (set(delivered) == set(metrics)
+                and all(int(delivered[k]) == int(metrics[k]) for k in delivered))
+    if isinstance(delivered, dict) or isinstance(metrics, dict):
+        return False
+    return int(delivered) == int(metrics)
+
+
+def split_gate_metrics(dm_before: dict, dm_final: dict) -> dict:
+    """门禁口径隔离：drift_core 取补渲染前原始集，jointly_missing 取最终落库集。"""
+    return {
+        "drift_core": dm_before.get("drift_core"),
+        "jointly_missing": dm_final.get("jointly_missing"),
+        "drift_core_after_supplement": dm_final.get("drift_core"),
+        "jointly_missing_before_gap": dm_before.get("jointly_missing"),
+        "core_coverage_r1": dm_final.get("core_coverage_r1"),
+        "core_coverage_r2": dm_final.get("core_coverage_r2"),
+        "core_coverage_r1_before_gap": dm_before.get("core_coverage_r1"),
+        "core_coverage_r2_before_gap": dm_before.get("core_coverage_r2"),
+    }
+
+
 def diff_mechanism_ok(d: dict) -> bool:
     """diff 结构自洽：各计数与明细列表长度一致。"""
     counts = d.get("counts") or {}
@@ -146,3 +267,61 @@ def journey_main_full(main: list[dict], flow_elements: list[dict]) -> bool:
     return (len(steps) == len(flow_elements)
             and all(str(s).strip() for s in steps)
             and all(e.get("id") in covered for e in flow_elements))
+
+
+_TP_NOTE_RE = re.compile(r"TP-\d+")
+_T_NOTE_RE = re.compile(r"(?<![A-Za-z])T-\d+")
+
+
+def project_roots(project: str, files=()) -> tuple[str, str]:
+    """本次验收的 state 项目根与落库项目根（绝对路径）。"""
+    from core.generator import review_gate as _rg
+    from core import store as _store
+    state_root = os.path.abspath(
+        os.path.dirname(os.path.dirname(_rg.review_path(project))))
+    roots = sorted({
+        os.path.abspath(os.path.dirname(os.path.dirname(os.path.dirname(
+            str(path)))))
+        for path in files if path and os.path.exists(str(path))})
+    if len(roots) == 1:
+        return state_root, roots[0]
+    if roots:
+        return state_root, "|".join(roots)
+    return state_root, os.path.abspath(_store.project_dir(project))
+
+
+def contract_fingerprint(frozen: list[dict]) -> str:
+    """冻结契约指纹：有效（非占位）测试点 ID 排序后的 SHA-256。"""
+    from scripts.enum_ab_drift import is_placeholder_point
+    ids = sorted(str(p.get("id")) for p in (frozen or [])
+                 if p.get("id") and not is_placeholder_point(p))
+    return hashlib.sha256("\n".join(ids).encode("utf-8")).hexdigest()
+
+
+def classify_notes(notes, valid_ids) -> dict:
+    """按备注逐条分类：有效 TP 可溯源 / 仅 T 待澄清 / 不可溯源。"""
+    valid = {str(x) for x in (valid_ids or set())}
+    out = {"tp_traceable": 0, "t_only": 0, "untraceable": 0, "total": 0}
+    for note in notes or []:
+        text = str(note or "")
+        out["total"] += 1
+        tps = set(_TP_NOTE_RE.findall(text)) & valid
+        if tps:
+            out["tp_traceable"] += 1
+        elif _T_NOTE_RE.search(text):
+            out["t_only"] += 1
+        else:
+            out["untraceable"] += 1
+    return out
+
+
+def traceability_by_round(frozen: list[dict], rounds: list[dict]):
+    """交付 xlsx 逐条溯源统计；任一轮 untraceable>0 则门禁失败。"""
+    from scripts.enum_ab_drift import is_placeholder_point
+    valid = {str(p.get("id")) for p in (frozen or [])
+             if p.get("id") and not is_placeholder_point(p)}
+    per = {}
+    for r in rounds or []:
+        notes = [c.get("备注") for c in read_xlsx_cases(str(r.get("file") or ""))]
+        per[str(r.get("name"))] = classify_notes(notes, valid)
+    return (all(v["untraceable"] == 0 for v in per.values()), per)

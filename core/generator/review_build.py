@@ -14,6 +14,18 @@ def _point(pid: str, dim: str, role: str, precondition: str, action: str,
     return rec
 
 
+def is_placeholder_point(point: dict) -> bool:
+    """占位点：dim=custom 且 element_ids/rule_ids/scenario_ids 均为空。"""
+    return (str(point.get("dim") or "") == "custom"
+            and not any(point.get(k) for k in
+                        ("element_ids", "rule_ids", "scenario_ids")))
+
+
+def placeholder_points(points: list[dict]) -> list[str]:
+    return [str(p.get("id")) for p in (points or [])
+            if p.get("id") and is_placeholder_point(p)]
+
+
 def _join_scenarios(scenes: list[dict], limit: int = 0) -> tuple[str, str, list[str], list[str]]:
     act: list[str] = []
     exp: list[str] = []
@@ -163,5 +175,4 @@ def build_points(chapters: dict, rules: list[dict] | None = None) -> tuple[list[
         rest = [p for p in points if p not in keep]
         points = (keep + rest)[:25]
     return points, scenes
-
 
