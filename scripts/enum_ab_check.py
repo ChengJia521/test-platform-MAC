@@ -21,7 +21,7 @@ from core.generator import review_gate as rg  # noqa: E402
 from core.generator import review_render as rr  # noqa: E402
 from core.generator import rule_ledger as rl  # noqa: E402
 from core.generator import scenario_enum as se  # noqa: E402
-from scripts.enum_ab_drift import contract_drift_metrics  # noqa: E402
+from scripts.enum_ab_drift import contract_drift_metrics, is_placeholder_point  # noqa: E402
 from scripts.enum_ab_delivery import repair_missing_deliveries  # noqa: E402
 from scripts.enum_ab_supplement import (  # noqa: E402,F401
     append_via_funnel, case_count_consistent, classify_notes, contract_fingerprint,
@@ -294,7 +294,7 @@ def main(argv=None) -> int:
     else:
         cd = {"status": "SKIP", "value": None,
             "note": "至少一轮无法真实对比（缺 TP 集）", "rounds": cd_rounds}
-    frozen_ids = {str(p.get("id")) for p in frozen if p.get("id")}
+    frozen_ids = {str(p.get("id")) for p in frozen if p.get("id") and not is_placeholder_point(p)}
     final_tps = {tp for name in ("r1", "r2")
                  for c in cases_by_round[name]
                  for tp in _TP_RE.findall(str(c.get("备注") or ""))}
