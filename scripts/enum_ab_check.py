@@ -22,7 +22,7 @@ from core.generator import review_render as rr  # noqa: E402
 from core.generator import rule_ledger as rl  # noqa: E402
 from core.generator import scenario_enum as se  # noqa: E402
 from scripts.enum_ab_drift import contract_drift_metrics, is_placeholder_point  # noqa: E402
-from scripts.enum_ab_delivery import repair_missing_deliveries  # noqa: E402
+from scripts.enum_ab_delivery import archive_delivery_check, repair_missing_deliveries, stamp_delivery  # noqa: E402
 from scripts.enum_ab_supplement import (  # noqa: E402,F401
     append_via_funnel, case_count_consistent, classify_notes, contract_fingerprint,
     contract_gap_hints, contract_gap_supplement, count_xlsx_rows,
@@ -303,6 +303,8 @@ def main(argv=None) -> int:
     delivered_counts = {n: count_xlsx_rows(str(rounds[0 if n == "r1" else 1].get("file") or "")) for n in ("r1", "r2")}
     metrics_counts = {name: len(cases_by_round[name]) for name in ("r1", "r2")}
     count_ok = case_count_consistent(delivered_counts, metrics_counts)
+    stamp_delivery(rounds, fingerprint)
+    arch_ok = archive_delivery_check(rounds, frozen, fingerprint, archive_root)
     trace_ok, trace_per_round = traceability_by_round(frozen, rounds)
     # 5) 追溯 + 未用 PRD 元素清单 + 页面自检
     cases_r1 = cases_by_round["r1"]
@@ -339,7 +341,7 @@ def main(argv=None) -> int:
         "no_missing_points": not (rounds[0]["missing_points"] or rounds[1]["missing_points"]),
         "jointly_missing_le_25pct": jointly_missing <= 0.25,
         "drift_core_lt_30pct": drift_core < 0.30,
-        "delivered_case_count_matches_metrics": count_ok,
+        "delivered_case_count_matches_metrics": count_ok, "delivery_archive_consistent": arch_ok,
         "project_roots_consistent": state_root == archive_root,
         "traceability_untraceable_zero": trace_ok,
         "effective_points_missing_zero": not any(missing_final.values()),
@@ -368,11 +370,9 @@ def main(argv=None) -> int:
         "jointly_missing": jointly_missing,
         "core_coverage_r1": core_coverage_r1,
         "core_coverage_r2": core_coverage_r2,
-        "delivered_case_count": delivered_counts,
-        "metrics_case_count": metrics_counts,
-        "delivered_case_count_consistent": count_ok,
-        "project_state_root": state_root,
-        "project_archive_root": archive_root,
+        "delivered_case_count": delivered_counts, "metrics_case_count": metrics_counts,
+        "delivered_case_count_consistent": count_ok, "delivery_archive_consistent": arch_ok,
+        "project_state_root": state_root, "project_archive_root": archive_root,
         "project_roots_consistent": state_root == archive_root,
         "contract_fingerprint": fingerprint,
         "traceability": {"passed": trace_ok, "rounds": trace_per_round},

@@ -9,6 +9,55 @@ from core.generator import review_render as rr
 _TP_NOTE_RE = re.compile(r"TP-\d+")
 
 
+def _sha256(path: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def stamp_delivery(rounds: list[dict], fingerprint: str) -> None:
+    """给每轮交付 xlsx 绑定本轮契约指纹与文件哈希。"""
+    for r in rounds or []:
+        path = str(r.get("file") or "")
+        r["contract_fingerprint"] = fingerprint
+        r["file_sha256"] = _sha256(path) if path and _exists(path) else ""
+
+
+def archive_delivery_check(rounds: list[dict], frozen: list[dict],
+                           fingerprint: str, root: str) -> bool:
+    """两份 xlsx ↔ rounds.file ↔ 契约指纹/行数/哈希一一对应。"""
+    import os
+    from scripts.enum_ab_supplement import contract_fingerprint, count_xlsx_rows
+    if not fingerprint or fingerprint != contract_fingerprint(frozen):
+        return False
+    if len(rounds or []) != 2:
+        return False
+    files = []
+    for r in rounds:
+        path = str(r.get("file") or "")
+        if not path or not os.path.isfile(path):
+            return False
+        if str(r.get("contract_fingerprint") or "") != fingerprint:
+            return False
+        if str(r.get("file_sha256") or "") != _sha256(path):
+            return False
+        if count_xlsx_rows(path) != r.get("cases"):
+            return False
+        files.append(os.path.realpath(path))
+    if len(set(files)) != 2:
+        return False
+    base = os.path.realpath(root)
+    return all(f == base or f.startswith(base + os.sep) for f in files)
+
+
+def _exists(path: str) -> bool:
+    import os
+    return os.path.isfile(path)
+
+
 def read_xlsx_cases(path: str) -> list[dict]:
     """读回交付 xlsx 的用例行，作为指标与门禁的唯一交付口径。"""
     import openpyxl

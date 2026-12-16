@@ -299,6 +299,8 @@ def _enum_main_stubs(monkeypatch, tmp_path, frozen, case_expected):
                         lambda path: len(pts))
     monkeypatch.setattr(eac, "read_xlsx_cases",
                         lambda path: list(fake_cases()))
+    monkeypatch.setattr(eac, "archive_delivery_check",
+                        lambda *a, **k: True)
     monkeypatch.setattr(eac, "traceability_by_round",
                         lambda frozen, rounds: (True, {
                             "r1": {"tp_traceable": len(pts), "t_only": 0,
