@@ -36,12 +36,10 @@ def _w(path: str, obj) -> None:
         else:
             json.dump(obj, fh, ensure_ascii=False, indent=2)
 
-
 _TP_RE = re.compile(r"TP-\d+")
 _ROLE_LINE = re.compile(r"账号与角色[:：]\s*([^。；;\n]+)")
 _PUNCT = re.compile(
     r"[\s，,。.；;、：:！!？?「」『』【】\[\]\"'“”‘’（）()《》<>—\-/]+")
-
 
 def _norm_text(text: str) -> str:
     """归一化：去空白与常见标点，只留下语义要点比较。"""
@@ -175,7 +173,8 @@ def main(argv=None) -> int:
         weak_funnel = {"ok": True, "file": initial_file, "added": 0}
         if sup.get("cases"):
             weak_funnel = append_via_funnel(args.project,
-                                            list(sup["cases"]))
+                                            list(sup["cases"]),
+                                            base_cases=list(cases or []))
             if not weak_funnel.get("ok"):
                 raise RuntimeError("弱覆盖补渲染落库失败："
                                    + json.dumps(weak_funnel.get("info"),
@@ -234,7 +233,8 @@ def main(argv=None) -> int:
         r["strong_before_gap"] = r.get("strong")
         gap_funnel = {"ok": True, "file": r.get("file") or "", "added": 0}
         if gap_cases:
-            gap_funnel = append_via_funnel(args.project, gap_cases)
+            gap_funnel = append_via_funnel(args.project, gap_cases,
+                                           base_cases=list(cases_by_round.get(name) or []))
             if not gap_funnel.get("ok"):
                 raise RuntimeError("契约缺口补渲染落库失败："
                                    + json.dumps(gap_funnel.get("info"),

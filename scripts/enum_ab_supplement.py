@@ -138,32 +138,38 @@ def contract_gap_supplement(frozen: list[dict], dm: dict,
             "skipped": False}
 
 
-def append_via_funnel(project: str, cases: list[dict]) -> dict:
-    """把补渲染用例追加进 write_cases 漏斗并返回最终落库用例集。"""
+def append_via_funnel(project: str, cases: list[dict],
+                      base_cases: list[dict] | None = None) -> dict:
+    """把补渲染用例追加进 write_cases 漏斗并返回最终落库用例集。
+
+    base_cases 指定本轮已交付用例；mode=update 会合并进程内 _pending 的
+    current_cases，追加前先 reset_pending 并把本轮基线一并提交，避免把
+    另一轮的用例串进本轮交付文件（跨轮污染）。
+    """
     from core.agents.case_agent import tools as agent_tools
+    if base_cases is None:
+        base = list(agent_tools.current_cases() or [])
+    else:
+        base = list(base_cases or [])
     if not cases:
-        return {"ok": True, "info": {}, "kept": agent_tools.current_cases() or [],
-                "file": "", "added": 0}
-    prev_file = str(agent_tools.last_archive() or "")
-    before = (len(read_xlsx_cases(prev_file))
-              if prev_file and os.path.exists(prev_file)
-              else len(agent_tools.current_cases() or []))
+        return {"ok": True, "info": {}, "kept": base, "file": "", "added": 0}
+    before = len(base)
+    agent_tools.reset_pending()
     try:
         raw = agent_tools.write_cases.invoke({
-            "cases_json": json.dumps(cases, ensure_ascii=False),
+            "cases_json": json.dumps(base + list(cases), ensure_ascii=False),
             "mode": "update", "project": project, "kind": "ui"})
         info = json.loads(raw)
     except Exception as e:  # noqa: BLE001 落库异常交由调用方判失败
         return {"ok": False, "info": {"error": f"{type(e).__name__}: {e}"},
-                "kept": agent_tools.current_cases() or [], "file": "", "added": 0}
+                "kept": base, "file": "", "added": 0}
     out_file = str(info.get("file") or "")
     # 交付漏斗会回写待澄清备注、合并同模板用例；指标与复核必须以实际写盘
     # xlsx 的行对象为准，而不是 write_cases 进漏斗前的内存列表。
     kept = (read_xlsx_cases(out_file) if out_file and os.path.exists(out_file)
             else (agent_tools.current_cases() or []))
     return {"ok": bool(info.get("ok")), "info": info, "kept": kept,
-            "file": out_file,
-            "added": max(0, len(kept) - before)}
+            "file": out_file, "added": max(0, len(kept) - before)}
 
 
 def read_xlsx_cases(path: str) -> list[dict]:

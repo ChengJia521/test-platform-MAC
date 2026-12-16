@@ -478,6 +478,23 @@ def test_append_via_funnel_dedup_and_xlsx_rows(tmp_path, monkeypatch):
         assert eac.count_xlsx_rows(res["file"]) == 2
         assert eac.case_count_consistent({"r1": 2}, {"r1": 2})
         assert not eac.case_count_consistent({"r1": 2}, {"r1": 3})
+        # 跨轮隔离：进程内 current_cases 已是别的轮次时，必须按 base_cases 追加
+        tools.reset_pending()
+        c_other = dict(c1)
+        c_other["用例标题"] = "【异常】另一轮用例"
+        c_other["备注"] = "TP-02"
+        json.loads(tools.write_cases.invoke({
+            "cases_json": json.dumps([c_other], ensure_ascii=False),
+            "mode": "generate", "project": "合成项目", "kind": "ui"}))
+        c_new = dict(c1)
+        c_new["用例标题"] = "【正向】只属于第一轮的新增"
+        c_new["备注"] = "TP-03"
+        res_iso = eac.append_via_funnel("合成项目", [c_new], base_cases=[c1])
+        assert res_iso["ok"] is True
+        titles = {str(x.get("用例标题")) for x in res_iso["kept"]}
+        assert "【异常】另一轮用例" not in titles
+        assert "【正向】轨迹授权提交后列表新增记录" in titles
+        assert "【正向】只属于第一轮的新增" in titles
     finally:
         tools.reset_pending()
 
