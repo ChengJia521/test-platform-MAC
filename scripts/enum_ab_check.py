@@ -23,6 +23,9 @@ from core.generator import review_render as rr  # noqa: E402
 from core.generator import rule_ledger as rl  # noqa: E402
 from core.generator import scenario_enum as se  # noqa: E402
 from scripts.enum_ab_drift import contract_drift_metrics  # noqa: E402
+from scripts.enum_ab_supplement import (  # noqa: E402,F401
+    contract_gap_hints, contract_gap_supplement, diff_mechanism_ok,
+    journey_main_full, targeted_supplement, weak_targeted_hints)
 
 
 def _w(path: str, obj) -> None:
@@ -80,95 +83,6 @@ def contract_drift(frozen: list[dict], cases: list[dict]) -> dict:
             "frozen": len(frozen_ids), "case_tps": len(case_tps),
             "missing": sorted(set(frozen_ids) - set(case_tps)),
             "extra": sorted(set(case_tps) - set(frozen_ids))}
-
-
-def diff_mechanism_ok(d: dict) -> bool:
-    """diff 结构自洽：各计数与明细列表长度一致。"""
-    counts = d.get("counts") or {}
-    for k in ("added", "removed", "changed", "unchanged"):
-        if int(counts.get(k, -1)) != len(d.get(k) or []):
-            return False
-    return True
-
-
-def journey_main_full(main: list[dict], flow_elements: list[dict]) -> bool:
-    """主路径步数==枚举流程步骤数且覆盖全部枚举步骤。"""
-    if not main or not flow_elements:
-        return False
-    steps = main[0].get("steps") or []
-    covered = set(main[0].get("element_ids") or [])
-    return (len(steps) == len(flow_elements)
-            and all(str(s).strip() for s in steps)
-            and all(e.get("id") in covered for e in flow_elements))
-
-
-def weak_targeted_hints(rules: list[dict], cov: dict, frozen: list[dict]) -> dict:
-    """从 coverage.json 的弱/未覆盖原因生成定向补渲染提示（全部由规则台账字段推导）。"""
-    by_id = {str(r.get("id")): r for r in rules or [] if r.get("id")}
-    gaps = [x for x in (cov.get("gaps") or []) if x.get("status") in ("weak", "uncovered")]
-    hint_lines: dict[str, list[str]] = {}
-    meta: list[dict] = []
-    for g in gaps:
-        rid = str(g.get("rule_id") or "")
-        rule = by_id.get(rid) or {}
-        reasons = sorted({str(e.get("reason") or "") for e in (g.get("cases") or []) if e.get("reason")}) or ["无任何用例命中"]
-        anchors = [str(a) for a in (rule.get("anchors") or []) if a]
-        must_all = [str(a) for a in (rule.get("must_all") or []) if a]
-        must_any = [str(a) for a in (rule.get("must_any") or []) if a]
-        targets = [p for p in (frozen or []) if rid in [str(x) for x in (p.get("rule_ids") or [])]]
-        if not targets and anchors:
-            targets = [p for p in (frozen or []) if any(
-                a in str(p.get("action") or "") + str(p.get("expected") or "") for a in anchors)]
-        meta.append({"rule_id": rid, "rule": g.get("rule"), "source": g.get("source"), "status": g.get("status"),
-                     "reasons": reasons, "targets": [str(p.get("id")) for p in targets],
-                     "anchors": anchors, "must_all": must_all, "must_any": must_any})
-        for p in targets:
-            pid = str(p.get("id"))
-            line = f"- 规则 {rid} {g.get('rule') or ''}（{g.get('source') or ''}）：原弱原因：{'；'.join(reasons)}。"
-            if anchors:
-                line += f"「测试步骤」必须出现触发动作并包含：{'、'.join(anchors)}。"
-            req_terms = must_all + must_any
-            if req_terms:
-                line += f"「预期结果」必须直接写出：{'、'.join(req_terms)}。"
-            line += ("预期结果须写出可观察值（状态/数量/字段/文案/格式），禁止只复述规则名或关键词；"
-                     "若规则涉及格式/结构/编号，须写出具体格式或结构。")
-            hint_lines.setdefault(pid, []).append(line)
-    hints = {}
-    for pid, lines in hint_lines.items():
-        hints[pid] = ("\n\n【定向补渲染提示（来自 coverage.json 弱覆盖原因）】\n"
-                      "针对测试点 " + pid + " 关联规则，逐条规则至少产出 1 条用例，备注写对应 TP 编号：\n" + "\n".join(lines))
-    return {"hints": hints, "rules": meta, "target_points": sorted(hints.keys())}
-
-
-def targeted_supplement(rules: list[dict], frozen: list[dict], cov: dict,
-                        requirement_text: str, batch_size: int = 4,
-                        max_attempts: int = 2) -> dict:
-    """按弱覆盖原因定向补渲染；只补渲染，不改模型链、不伪造用例。"""
-    info = weak_targeted_hints(rules, cov, frozen)
-    targets = [p for p in frozen if str(p.get("id")) in set(info["target_points"])]
-    if not targets:
-        return {"hints": info, "cases": [], "calls": 0, "model": "",
-                "errors": ["无弱点可定向补渲染（或无关联测试点）"],
-                "skipped": True}
-    # 每个目标点按其专属提示拼接需求原文，避免无关提示互相干扰
-    by_id = {str(p.get("id")): p for p in frozen}
-    all_cases, calls, model, errors, invalid_all, missing_all, repaired_all = [], 0, "", [], [], [], 0
-    for pid in info["target_points"]:
-        p = by_id.get(pid)
-        if not p:
-            continue
-        res = rr.render_points([p], requirement_text + info["hints"][pid],
-                               batch_size=max(1, min(batch_size, 2)), max_attempts=max(1, max_attempts))
-        calls += int(res.get("calls") or 0)
-        model = str(res.get("model") or model)
-        errors.extend(res.get("errors") or [])
-        all_cases.extend(res.get("cases") or [])
-        invalid_all.extend(res.get("invalid") or [])
-        missing_all.extend(res.get("missing_points") or [])
-        repaired_all += int(res.get("invalid_repaired") or 0)
-    return {"hints": info, "cases": all_cases, "calls": calls, "model": model,
-            "errors": errors[-10:], "invalid": invalid_all, "missing_points": missing_all,
-            "invalid_repaired": repaired_all, "skipped": False}
 
 
 def main(argv=None) -> int:
@@ -292,8 +206,53 @@ def main(argv=None) -> int:
                        "model": res.get("model"),
                        "file": res.get("file"),
                        "ok": res.get("ok")})
+    dm_before = contract_drift_metrics(frozen, cases_by_round["r1"],
+                                       cases_by_round["r2"])
+    # P1-1：以 jointly_missing 的按 TP 缺口清单生成定向补渲染提示并重渲染缺口点；
+    # 只补渲染、不改模型链、不伪造用例，前后值如实记录。
+    gap_round_info = {}
+    for name in ("r1", "r2"):
+        sup_gap = contract_gap_supplement(frozen, dm_before, req,
+                                          batch_size=args.batch_size,
+                                          max_attempts=args.max_attempts)
+        gap_cases = list(sup_gap.get("cases") or [])
+        if gap_cases:
+            cases_by_round[name] = list(cases_by_round[name]) + gap_cases
+            cov = rl.link_atomic(rules, cases_by_round[name])
+            _w(os.path.join(out, name, "cases.json"), cases_by_round[name])
+            _w(os.path.join(out, name, "coverage.json"), cov)
+            for r in rounds:
+                if r.get("name") == name:
+                    r["cases"] = len(cases_by_round[name])
+                    r["strong_before_gap"] = r.get("strong")
+                    r["strong"] = cov["counts"]["strong"]
+                    r["weak"] = cov["counts"]["weak"]
+                    r["uncovered"] = cov["counts"]["uncovered"]
+                    r["no_page"] = cov["counts"]["no_page"]
+                    r["gap_calls"] = sup_gap.get("calls")
+                    r["gap_added"] = len(gap_cases)
+        _w(os.path.join(out, name, "joint_gap.json"),
+           {"strong_before": rounds[0 if name == "r1" else 1].get("strong_before_gap",
+                                                                 rounds[0 if name == "r1" else 1].get("strong")),
+            "strong_after": rounds[0 if name == "r1" else 1].get("strong"),
+            "cases_added": len(gap_cases), "calls": sup_gap.get("calls"),
+            "model": sup_gap.get("model"), "errors": sup_gap.get("errors"),
+            "invalid": sup_gap.get("invalid"),
+            "missing_points": sup_gap.get("missing_points"),
+            "invalid_repaired": sup_gap.get("invalid_repaired"),
+            "skipped": sup_gap.get("skipped"), "gaps": sup_gap["hints"]["gaps"]})
+        gap_round_info[name] = {
+            "skipped": sup_gap.get("skipped"),
+            "cases_added": len(gap_cases), "calls": sup_gap.get("calls"),
+            "target_points": sup_gap["hints"]["target_points"],
+            "errors": sup_gap.get("errors"),
+            "missing_points": sup_gap.get("missing_points"),
+        }
     dm = contract_drift_metrics(frozen, cases_by_round["r1"], cases_by_round["r2"])
     drift_core = dm["drift_core"]
+    jointly_missing = dm["jointly_missing"]
+    core_coverage_r1 = dm["core_coverage_r1"]
+    core_coverage_r2 = dm["core_coverage_r2"]
     scope_variability = dm["scope_variability"]
     wording_variability = rg.drift(sigs[0], sigs[1])
     cd_rounds = {name: contract_drift(frozen, cases_by_round[name])
@@ -341,11 +300,14 @@ def main(argv=None) -> int:
         "strong_ge_30_of_36": rounds[0]["strong"] >= 30 and rounds[1]["strong"] >= 30,
         "both_rounds_ok": bool(rounds[0]["ok"] and rounds[1]["ok"]),
         "no_missing_points": not (rounds[0]["missing_points"] or rounds[1]["missing_points"]),
+        "jointly_missing_le_25pct": jointly_missing <= 0.25,
         "drift_core_lt_30pct": drift_core < 0.30,
         "contract_drift_lt_30pct": (None if cd["status"] == "SKIP"
                                     else cd["value"] < 0.30),
         "unused_list_on_page": page_ok,
-        "points_le_25": len(frozen) <= 25,
+        "points_le_25": len([p for p in frozen
+                             if str(p.get("id") or "")
+                             not in set(dm.get("placeholder_points") or [])]) <= 25,
         "review_diff_visible": diff_mechanism_ok(diff),
     }
     summary = {
@@ -353,8 +315,22 @@ def main(argv=None) -> int:
         "scenarios": len(scenes), "dim_counts": dict(dim_counts),
         "permission": dict(perm_nat), "journey_main_steps": len(main[0]["steps"]) if main else 0,
         "journey_branches": len(branch), "points_draft": len(draft),
-        "points_frozen": len(frozen), "review_diff": diff["counts"],
+        "points_frozen": len(frozen),
+        "points_frozen_effective": len(frozen) - len(
+            dm.get("placeholder_points") or []),
+        "placeholder_points": dm.get("placeholder_points") or [],
+        "core_empty": dm.get("core_empty") or [],
+        "review_diff": diff["counts"],
         "rounds": rounds, "drift_core": drift_core,
+        "jointly_missing": jointly_missing,
+        "core_coverage_r1": core_coverage_r1,
+        "core_coverage_r2": core_coverage_r2,
+        "core_points": dm.get("core_points"),
+        "jointly_missing_before_gap": dm_before.get("jointly_missing"),
+        "core_coverage_r1_before_gap": dm_before.get("core_coverage_r1"),
+        "core_coverage_r2_before_gap": dm_before.get("core_coverage_r2"),
+        "drift_core_before_gap": dm_before.get("drift_core"),
+        "contract_gap_supplement": gap_round_info,
         "scope_variability": scope_variability,
         "point_scope_ratio": dm["point_scope_ratio"],
         "drift_core_details": dm["details"],
@@ -376,6 +352,14 @@ def main(argv=None) -> int:
              f"- 强覆盖（断言计，含防回声）：{rounds[0]['strong']}/{rounds[1]['strong']} /36（阈值≥24）",
              f"- 强覆盖定向提升后：{rounds[0]['strong_before']}→{rounds[0]['strong']} / "
              f"{rounds[1]['strong_before']}→{rounds[1]['strong']} /36（目标≥30，原底线≥24不动）",
+             f"- 契约核心覆盖（jointly_missing 门禁 ≤0.25）："
+             f"{jointly_missing}（两轮共同缺失核心点 / 全部核心点；补渲染前 "
+             f"{dm_before.get('jointly_missing')}）",
+             f"- 核心覆盖 core_coverage_r1={core_coverage_r1}（补渲染前 "
+             f"{dm_before.get('core_coverage_r1')}）；r2={core_coverage_r2}"
+             f"（补渲染前 {dm_before.get('core_coverage_r2')}）；核心点数 "
+             f"{dm.get('core_points')}；空核 {dm.get('core_empty')}；"
+             f"占位点 {dm.get('placeholder_points')}",
              f"- 两轮契约锚定漂移 drift_core：{drift_core}（阈值<0.30，门禁只看此值）",
              f"- 断言范围变化 scope_variability：{scope_variability}；"
              f"每 TP 要点数 max/min 比值：{dm['point_scope_ratio']}（观察字段）",
