@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from unittest import mock
 
 import openpyxl
 from langgraph.graph import END
@@ -52,8 +53,6 @@ def test_reconcile_preserves_denied_actor_without_permission_keyword():
 
 
 def test_fill_preserves_denied_actor_with_profile():
-    from unittest import mock
-
     c = {"用例标题": "【异常】角色乙无新增条目入口",
          "前置条件": "1. 账号与角色：角色乙账号已登录\n2. 数据起始状态：已存在条目",
          "测试步骤": "1、查找新增条目按钮并点击。",
@@ -61,9 +60,9 @@ def test_fill_preserves_denied_actor_with_profile():
     profile = {"accounts": [{"role": "角色甲"}]}
     with mock.patch.object(pre_fill._ep, "load", return_value=profile):
         stat = pre_fill.fill([c], "p", _DENY_REQ)
-        assert stat["补全条数"] == 0 and stat["角色修正条数"] == 1
-        assert "角色甲权限" not in c["前置条件"]
-        assert "需无「新增条目」权限的受限账号登录" in c["前置条件"]
+        assert stat["补全条数"] == 0 and stat["角色修正条数"] == 0
+        assert "账号与角色：角色乙账号已登录" in c["前置条件"]
+        assert "角色甲" not in c["前置条件"]
         assert c["用例标题"] == "【异常】角色乙无新增条目入口"
         assert c["测试步骤"] == "1、查找新增条目按钮并点击。"
         assert "操作被拒绝且记录不新增" in c["预期结果"]
@@ -71,6 +70,182 @@ def test_fill_preserves_denied_actor_with_profile():
         stat2 = pre_fill.fill([c], "p", _DENY_REQ)
         assert stat2["补全条数"] == 0 and stat2["角色修正条数"] == 0
         assert c == after
+
+
+_MULTI_DENY_REQ = (
+    "| 操作/角色 | 角色甲 | 角色乙 | 角色丙 |\n|---|---|---|---|\n"
+    "| 新增条目 | √ | — | — |\n"
+    "| 修改条目 | √ | — | — |\n"
+    "| 查询条目 | √ | √ | — |\n")
+
+
+def _with_profile(profile, fn):
+    with mock.patch.object(pre_fill._ep, "load", return_value=profile):
+        return fn()
+
+
+def test_denied_actor_with_business_conditions_is_preserved():
+    """拒绝角色明确且前置含多项业务条件，账号行与条件均不得被替换。"""
+    c = {"用例标题": "【异常】角色乙无新增条目入口",
+         "前置条件": "1. 账号与角色：角色乙账号已登录，账号状态正常；已绑定社会主体并完成实名认证\n"
+                     "2. 数据起始状态：已存在 2 条条目记录",
+         "测试步骤": "1、查看页面工具栏中「新增条目」入口。\n2、若入口可见则点击「新增条目」。",
+         "预期结果": "1、新增条目入口不展示或按钮不可用。\n2、点击后不弹出新增表单，操作被拒绝，未创建条目。"}
+    for profile in ({}, {"accounts": [{"role": "角色甲", "user": "admin",
+                                        "password": "secret"}]}):
+        x = dict(c)
+        stat = _with_profile(profile, lambda: pre_fill.fill([x], "p", _MULTI_DENY_REQ))
+        assert stat["角色修正条数"] == 0
+        assert "账号与角色：角色乙账号已登录，账号状态正常；已绑定社会主体并完成实名认证" in x["前置条件"]
+        assert "角色甲" not in x["前置条件"]
+        assert "admin" not in x["前置条件"] and "secret" not in x["前置条件"]
+        assert x["用例标题"] == c["用例标题"]
+        assert x["测试步骤"] == c["测试步骤"]
+        assert x["预期结果"] == c["预期结果"]
+
+
+def test_denied_role_only_in_precondition_is_preserved():
+    """拒绝角色仅出现在前置，步骤不重复角色时仍保持拒绝方向。"""
+    c = {"用例标题": "【异常】无新增条目入口",
+         "前置条件": "账号与角色：角色乙账号已登录，账号状态正常",
+         "测试步骤": "1、查看页面工具栏中「新增条目」入口。\n2、若入口可见则点击。",
+         "预期结果": "1、新增条目入口不展示。\n2、操作被拒绝，未创建条目。"}
+    profile = {"accounts": [{"role": "角色甲"}]}
+    before = dict(c)
+    stat = _with_profile(profile, lambda: pre_fill.fill([c], "p", _MULTI_DENY_REQ))
+    assert stat["角色修正条数"] == 0
+    assert c["用例标题"] == before["用例标题"]
+    assert c["测试步骤"] == before["测试步骤"]
+    assert c["预期结果"] == before["预期结果"]
+    assert c["前置条件"].splitlines()[0] == before["前置条件"]
+    assert "角色甲" not in c["前置条件"]
+
+
+def test_denied_role_selected_among_multiple_is_preserved():
+    """多个无权限角色中明确指定一个角色，保留该角色且不改写。"""
+    c = {"用例标题": "【异常】角色丙无新增条目入口",
+         "前置条件": "账号与角色：角色丙账号已登录，账号状态正常",
+         "测试步骤": "1、查看页面工具栏中「新增条目」入口。",
+         "预期结果": "1、新增条目入口不展示，操作被拒绝，未创建条目。"}
+    profile = {"accounts": [{"role": "角色甲"}]}
+    stat = _with_profile(profile, lambda: pre_fill.reconcile([c], "p", _MULTI_DENY_REQ))
+    assert stat == 0
+    assert "角色丙账号已登录" in c["前置条件"]
+    assert "角色甲" not in c["前置条件"] and "角色乙" not in c["前置条件"]
+
+
+def test_required_field_validation_grey_button_is_not_denial():
+    """普通必填校验失败导致提交按钮置灰，不得判为权限拒绝。"""
+    c = {"用例标题": "【异常】名称为空时提交按钮置灰",
+         "前置条件": "账号与角色：角色乙账号已登录，账号状态正常",
+         "测试步骤": "1、点击新增条目。\n2、名称留空，点击确定。",
+         "预期结果": "1、提交按钮置灰不可用。\n2、提示名称为必填，未创建条目。"}
+    profile = {"accounts": [{"role": "角色甲"}]}
+    stat = _with_profile(profile, lambda: pre_fill.fill([c], "p", _MULTI_DENY_REQ))
+    assert stat["角色修正条数"] == 1
+    assert "角色甲账号已登录" in c["前置条件"] and "角色乙" not in c["前置条件"]
+    assert "提交按钮置灰不可用" in c["预期结果"]
+    assert c["测试步骤"] == "1、点击新增条目。\n2、名称留空，点击确定。"
+
+
+def test_business_state_restriction_is_not_denial():
+    """业务状态限制导致操作不可用，不得判为权限拒绝。"""
+    c = {"用例标题": "【异常】条目已停用导致修改按钮不可用",
+         "前置条件": "账号与角色：角色乙账号已登录，账号状态正常；条目状态为已停用",
+         "测试步骤": "1、点击修改条目。\n2、查看修改按钮可用状态。",
+         "预期结果": "1、修改按钮置灰不可用，操作无法执行。\n2、条目状态保持已停用。"}
+    profile = {"accounts": [{"role": "角色甲"}]}
+    stat = _with_profile(profile, lambda: pre_fill.fill([c], "p", _MULTI_DENY_REQ))
+    assert stat["角色修正条数"] == 1
+    assert "角色甲账号已登录" in c["前置条件"] and "角色乙" not in c["前置条件"]
+    assert "条目状态为已停用" in c["前置条件"]
+    assert "修改按钮置灰不可用" in c["预期结果"]
+
+
+def test_allowed_role_normal_operation_is_preserved():
+    """允许角色正常操作：账号行业务条件、步骤、预期均保持。"""
+    c = {"用例标题": "【正向】角色甲新增条目可提交",
+         "前置条件": "账号与角色：角色甲账号已登录，账号状态正常；已绑定社会主体",
+         "测试步骤": "1、点击新增条目。\n2、填写必填字段并提交。",
+         "预期结果": "1、弹出新增表单。\n2、提交成功，列表新增条目。"}
+    profile = {"accounts": [{"role": "角色甲"}]}
+    before = dict(c)
+    stat = _with_profile(profile, lambda: pre_fill.fill([c], "p", _MULTI_DENY_REQ))
+    assert stat["角色修正条数"] == 0
+    assert c["用例标题"] == before["用例标题"]
+    assert c["测试步骤"] == before["测试步骤"]
+    assert c["预期结果"] == before["预期结果"]
+    assert "账号与角色：角色甲账号已登录，账号状态正常；已绑定社会主体" in c["前置条件"]
+
+
+def test_wrong_positive_actor_still_fixed_with_conditions():
+    """错误的正向操作者仍修正为允许角色，并保留账号行业务条件。"""
+    c = {"用例标题": "【正向】角色乙新增条目可提交",
+         "前置条件": "账号与角色：角色乙账号已登录，账号状态正常；已绑定社会主体",
+         "测试步骤": "1、以角色乙身份点击新增条目。\n2、提交。",
+         "预期结果": "1、提交成功，列表新增条目。"}
+    profile = {"accounts": [{"role": "角色甲"}]}
+    stat = _with_profile(profile, lambda: pre_fill.fill([c], "p", _MULTI_DENY_REQ))
+    assert stat["角色修正条数"] == 1
+    assert c["用例标题"] == "【正向】角色甲新增条目可提交"
+    assert "账号与角色：角色甲账号已登录，账号状态正常；已绑定社会主体" in c["前置条件"]
+    assert c["测试步骤"] == "1、以角色甲身份点击新增条目。\n2、提交。"
+    assert c["预期结果"] == "1、提交成功，列表新增条目。"
+
+
+def test_business_object_role_names_not_replaced_as_actor():
+    """业务对象中的角色名称不被误判为操作者。"""
+    c = {"用例标题": "【正向】角色甲新增条目后查看角色乙列表",
+         "前置条件": "账号与角色：角色甲账号已登录；页面展示角色乙列表入口",
+         "测试步骤": "1、点击新增条目。\n2、提交后在角色乙列表中查看。",
+         "预期结果": "1、新增成功；角色乙列表显示新记录。"}
+    profile = {"accounts": [{"role": "角色甲"}]}
+    stat = _with_profile(profile, lambda: pre_fill.reconcile([c], "p", _MULTI_DENY_REQ))
+    assert stat == 0
+    assert "角色甲账号已登录" in c["前置条件"]
+    assert "页面展示角色乙列表入口" in c["前置条件"]
+    assert c["用例标题"] == "【正向】角色甲新增条目后查看角色乙列表"
+    assert c["测试步骤"] == "1、点击新增条目。\n2、提交后在角色乙列表中查看。"
+    assert c["预期结果"] == "1、新增成功；角色乙列表显示新记录。"
+
+
+def test_profile_and_no_profile_do_not_fabricate_or_leak():
+    """无环境档案/有环境档案：缺项才补，不编造角色、不泄露账号敏感信息。"""
+    case = {"用例标题": "【异常】角色乙无新增条目入口",
+            "前置条件": "账号与角色：角色乙账号已登录，账号状态正常；已绑定社会主体",
+            "测试步骤": "1、查看新增条目入口。",
+            "预期结果": "1、入口不展示，操作被拒绝。"}
+    with_profile = {"accounts": [{"role": "角色甲", "user": "admin",
+                                  "password": "secret"}],
+                    "data_sets": {"条目记录": "3 条"}}
+    no_profile = {}
+    for profile, expect_data in ((no_profile, False), (with_profile, True)):
+        c = dict(case)
+        _with_profile(profile, lambda: pre_fill.fill([c], "p", _MULTI_DENY_REQ))
+        assert "账号与角色：角色乙账号已登录，账号状态正常；已绑定社会主体" in c["前置条件"]
+        assert "角色甲" not in c["前置条件"]
+        assert "admin" not in c["前置条件"] and "secret" not in c["前置条件"]
+        assert ("数据起始状态" in c["前置条件"]) is expect_data
+
+
+def test_fill_is_idempotent_for_denied_and_positive():
+    """同一用例连续处理两次结果一致。"""
+    cases = [
+        {"用例编号": "T-1", "用例标题": "【异常】角色乙无新增条目入口",
+         "前置条件": "账号与角色：角色乙账号已登录，账号状态正常；已绑定社会主体",
+         "测试步骤": "1、查看新增条目入口。", "预期结果": "1、入口不展示，操作被拒绝。"},
+        {"用例编号": "T-2", "用例标题": "【正向】角色甲新增条目可提交",
+         "前置条件": "账号与角色：角色甲账号已登录，账号状态正常；已绑定社会主体",
+         "测试步骤": "1、点击新增条目。\n2、提交。", "预期结果": "1、提交成功。"},
+    ]
+    profile = {"accounts": [{"role": "角色甲"}], "data_sets": {"条目记录": "3 条"}}
+    _with_profile(profile, lambda: pre_fill.fill(cases, "p", _MULTI_DENY_REQ))
+    first = [dict(c) for c in cases]
+    stat = _with_profile(profile, lambda: pre_fill.fill(cases, "p", _MULTI_DENY_REQ))
+    assert stat["补全条数"] == 0 and stat["角色修正条数"] == 0
+    assert cases == first
+    assert "角色甲账号已登录" in cases[1]["前置条件"]
+    assert "角色乙账号已登录" in cases[0]["前置条件"]
 
 
 def test_reconcile_preserves_unknown_role():

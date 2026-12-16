@@ -67,7 +67,7 @@ def elements(project: str) -> dict[str, str]:
 
 
 _PERM_NEED = re.compile(
-    r"无权限|越权|未授权|无该模块|没有权限|无操作权限|受限")
+    r"无权限|越权|未授权|无该模块|没有权限|无操作权限|权限受限")
 
 
 def _role_value(case: dict, project: str, requirement: str, default: str) -> str:
@@ -82,6 +82,13 @@ def _role_value(case: dict, project: str, requirement: str, default: str) -> str
     text = " ".join(str(case.get(k) or "") for k in
                     "用例标题 前置条件 测试步骤 预期结果".split())
     if _permission_denied(case, plan, text) or (op and not allowed):
+        denied_roles = list(dict.fromkeys(
+            str(r) for r in (plan.get("found") or [])
+            + (plan.get("extracted") or [])
+            if r and str(r) not in allowed))
+        if denied_roles:
+            return ("使用「" + "」「".join(denied_roles) + "」账号登录"
+                    + (f"（无「{op}」权限）" if op else "（无该操作权限）"))
         return f"需无「{op}」权限的受限账号登录" if op else "需无该操作权限的受限账号登录"
     if any(str(r) not in allowed for r in (plan.get("extracted") or []) if r):
         return default
@@ -97,18 +104,14 @@ def _role_value(case: dict, project: str, requirement: str, default: str) -> str
 # （名称为空、格式错误）仍要修正操作者角色，否则会批量留下错误账号。
 _PERM_DENY = re.compile(
     r"无权限|无权访问|无权操作|没有权限|无操作权限|无该模块|无此权限|无访问权限|"
-    r"越权|未授权|权限不足|403|禁止访问|不允许访问")
-# 没写「权限」二字、但由矩阵受限角色叠加操作语境构成的明确拒绝表现。
+    r"越权|未授权|权限不足|403|禁止访问|不允许访问|权限拒绝|拒绝访问")
+# 明确入口缺失/拒绝访问表现；普通按钮置灰、字段校验失败、业务状态不可用不算。
 _DENY_ACT = re.compile(
-    r"无[^。；\n]{0,20}(?:入口|按钮)|"
-    r"(?:没有|不提供|未提供)[^。；\n]{0,20}(?:入口|按钮|操作)|"
-    r"(?:入口|按钮|操作|功能)[^。；\n]{0,12}"
-    r"(?:不可用|禁用|置灰|不可点击|无法点击|不显示|不展示|不可见)|"
-    r"(?:不可用|禁用|置灰|不可点击|无法点击|不可见|不显示|不展示)[^。；\n]{0,12}"
-    r"(?:入口|按钮|操作|功能)|"
-    r"(?:操作|点击|访问|请求)[^。；\n]{0,10}被拒绝|"
-    r"被拒绝[^。；\n]{0,6}(?:操作|访问|请求)|"
-    r"拒绝(?:操作|访问|请求)|不允许操作|禁止操作|无法操作|不可操作|无法执行")
+    r"(?:无|没有|不提供|未提供|不展示|不显示|不可见)[^。；\n]{0,20}(?:入口|按钮)|"
+    r"(?:入口|按钮)[^。；\n]{0,10}(?:不展示|不显示|不可见|不存在)|"
+    r"(?:拒绝|禁止|不允许|无权)[^。；\n]{0,10}(?:操作|访问|请求|提交)|"
+    r"(?:操作|点击|访问|请求|提交)[^。；\n]{0,10}(?:被拒绝|被拦截|被禁止)|"
+    r"不允许操作|禁止操作")
 
 
 def _permission_denied(case: dict, plan: dict, text: str | None = None) -> bool:
@@ -238,17 +241,11 @@ def fill(cases: list[dict], project: str, requirement: str = "") -> dict:
             continue
         pre = str(c.get("前置条件") or "")
         add = []
-        role_fixed = False
         for k, v in want.items():
+            if _has(pre, k):
+                continue
             val = _role_value(c, project, requirement, v) if (
                 k == "账号与角色" and requirement) else v
-            if _has(pre, k):
-                if k == "账号与角色" and val != v:
-                    fixed = _set_account_line(pre, val)
-                    if fixed != pre:
-                        pre = fixed
-                        role_fixed = True
-                continue
             add.append(f"{k}：{val}")
         if add:
             base = (pre if pre.strip() else "").rstrip() + (
@@ -256,29 +253,14 @@ def fill(cases: list[dict], project: str, requirement: str = "") -> dict:
             n = len([x for x in pre.splitlines() if x.strip()])
             pre = base + "\n".join(
                 f"{n + i + 1}. {t}" for i, t in enumerate(add))
-        if add or role_fixed:
+        if add:
             c["前置条件"] = pre
-            stat["补全条数"] += 1 if add else 0
-            stat["角色修正条数"] += 1 if role_fixed else 0
+            stat["补全条数"] += 1
             stat["明细"].append(
                 f"{c.get('用例编号') or c.get('用例标题') or '?'}："
                 + ("补 " + "、".join(t.split("：", 1)[0] for t in add) if add else "")
-                + (" 角色修正" if role_fixed else ""))
+                )
     return stat
-
-
-def _set_account_line(pre: str, val: str) -> str:
-    """替换既有「账号与角色」行，保留原有编号前缀。"""
-    import re
-    pat = re.compile(r"^(?P<num>\s*\d+[.、]\s*)?账号与角色\s*[:：].*$")
-    out = []
-    for line in str(pre or "").splitlines():
-        m = pat.match(line)
-        if m:
-            out.append(f"{m.group('num') or ''}账号与角色：{val}")
-        else:
-            out.append(line)
-    return "\n".join(out)
 
 
 def _has(pre: str, key: str) -> bool:
