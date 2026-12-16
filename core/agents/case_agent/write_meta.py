@@ -120,7 +120,8 @@ def prepare(cases: list[dict], meta: dict | None) -> dict:
         if _keys and _req.strip():
             _extra, _ = _sm.supplement(_scoped(_req, _keys), cases)
             if _extra:
-                cases.extend(_extra)
+                from core.generator.special_source import ensure_tags
+                cases.extend(ensure_tags(_extra))
     except Exception as e:  # noqa: BLE001  专项补全是增强，失败不该挡写盘
         out.setdefault("prepare_errors", []).append(
             f"special_matrix.supplement: {type(e).__name__}: {e}")

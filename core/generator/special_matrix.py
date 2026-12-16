@@ -11,6 +11,7 @@ import re
 
 from core.generator.act_kind import accepted, is_nav, is_read, is_write
 from core.generator.action_plan import action_plan, buttons
+from core.generator.special_source import SOURCE_PREFIX, prefix_note
 
 # 写操作信号：出现这些动作词才认为这段 PRD 有「落库」路径。
 _WRITE_MARKS = ("保存", "提交", "新增", "添加", "编辑", "修改", "录入", "导入",
@@ -33,8 +34,7 @@ _IDEM_HINT = "幂等|重复提交|重复点击|防重|只写入一次|不重复"
 
 __all__ = ["build", "security_cases", "idempotent_cases", "empty_state_cases", "perf_cases",
            "permission_cases", "dependency_cases", "requirement_scenarios", "scenario_counts",
-           "scenario_row", "supplement", "supplement_dual"]
-
+           "scenario_row", "supplement", "supplement_dual", "SOURCE_PREFIX"]
 
 def _case(title: str, module: str, menu: str, steps: list[str],
           expects: list[str], prio: str, note: str = "", pre: str = "",
@@ -44,14 +44,13 @@ def _case(title: str, module: str, menu: str, steps: list[str],
         "用例标题": title, "前置条件": pre or (f"1. 已登录并进入「{module}」页。" if module else "1. 已登录。"),
         "测试步骤": "\n".join(f"{i}、{s}" for i, s in enumerate(steps, 1)),
         "预期结果": "\n".join(f"{i}、{e}" for i, e in enumerate(expects, 1)),
-        "优先级": prio, "备注": note, "页面菜单": menu or module, "模块": module,
+        "优先级": prio, "备注": prefix_note(note, title=title),
+        "页面菜单": menu or module, "模块": module,
         "测试结果": "", "截图": "",
     }
 
-
 # 只有自由文本字段才谈得上脚本片段是否执行；其他类型走自己的格式校验。
 _NUMERIC_CATS = ("nonneg", "date", "enum", "alnum")
-
 
 def _text_fields(specs: list[dict], limit: int = 1) -> list[str]:
     """可接受自由文本的字段名（时间/日期类字段走控件，排除）。"""
@@ -67,7 +66,6 @@ def _text_fields(specs: list[dict], limit: int = 1) -> list[str]:
         if len(out) >= limit:
             break
     return out
-
 
 # ---------------------------------------------------------------- 一类：安全
 def security_cases(text: str, specs: list[dict], module: str,
@@ -95,7 +93,6 @@ def security_cases(text: str, specs: list[dict], module: str,
                   "P1",
                   note="特殊字符的存储与展示口径以实测为准；页面不得执行输入中的脚本")]
 
-
 # ---------------------------------------------------------------- 二类：幂等
 def idempotent_cases(text: str, specs: list[dict], module: str,
                      menu: str, plan: dict | None = None) -> list[dict]:
@@ -121,7 +118,6 @@ def idempotent_cases(text: str, specs: list[dict], module: str,
                   note="防重机制（按钮置灰/后端去重/允许重复）与提示文案以实测为准",
                   pre=pre)]
 
-
 # ---------------------------------------------------------------- 三类：空态
 def empty_state_cases(text: str, specs: list[dict], module: str,
                       menu: str, plan: dict | None = None) -> list[dict]:
@@ -144,7 +140,6 @@ def empty_state_cases(text: str, specs: list[dict], module: str,
                   "P1",
                   note="空态提示文案与是否保留表头以实测为准")]
 
-
 # ---------------------------------------------------------------- 四类：性能
 def perf_cases(text: str, specs: list[dict], module: str,
                menu: str, plan: dict | None = None) -> list[dict]:
@@ -163,7 +158,6 @@ def perf_cases(text: str, specs: list[dict], module: str,
                   "P2",
                   note=(f"指标取自 PRD 原文「{quota}」；测试环境与生产环境差异需在报告中注明，"
                         "实测值以执行记录为准"))]
-
 
 # ---------------------------------------------------------------- 权限/依赖
 # 这些按钮不是「受限操作项」：点它们不产生业务数据；判据复用 act_kind，不另立词表。
@@ -269,7 +263,6 @@ def dependency_cases(text: str, specs: list[dict], module: str,
                  "未生成或变更任何数据。"], "P1", note=note, pre=pre))
     return out
 
-
 # ---------------------------------------------------------------- 汇总入口
 def build(text: str, specs: list[dict], module: str = "",
           menu: str = "", plan: dict | None = None, canonical_ops=None) -> list[dict]:
@@ -283,10 +276,8 @@ def build(text: str, specs: list[dict], module: str = "",
             + permission_cases(body, specs, module, menu, plan, canonical_ops)
             + dependency_cases(body, specs, module, menu, plan))
 
-
 # ---------------------------------------------------------------- 批量挂载
 _FIELD_IN_STEP = re.compile(r"在「([^」]{1,20})」输入框")
-
 
 def _fields_from_cases(cases: list[dict], module: str) -> list[dict]:
     """从已生成用例的步骤里回收字段名（「在「X」输入框输入…」）。
@@ -303,7 +294,6 @@ def _fields_from_cases(cases: list[dict], module: str) -> list[dict]:
             if name not in out and not name.endswith(_TIME_SUFFIX):
                 out.append(name)
     return [{"name": n} for n in out]
-
 
 def supplement(requirement: str, cases: list[dict],
                strict_modules: bool = False) -> tuple[list[dict], dict]:
@@ -375,19 +365,16 @@ def supplement(requirement: str, cases: list[dict],
     hits["added"] = len(added)
     return added, hits
 
-
 # 覆盖统计的实现已拆到 permission_stats（守 400 行上限），这里保留同名出口，
 # 调用方（sheets_selfcheck 与测试）不必改 import 路径。
 from core.generator.permission_stats import (  # noqa: E402
     permission_basis, permission_ops, scenario_counts, scenario_row)
-
 
 def requirement_scenarios(requirement: str) -> dict[str, bool]:
     body = str(requirement or "")
     return {"权限": any(s in body for s in _PERM_HINT),
             "依赖": any(s in body for s in _DEP_HINT),
             "幂等": any(s in body for s in _IDEM_HINT)}
-
 
 def supplement_dual(full_text: str, change_text: str,
                      cases: list[dict]) -> tuple[list[dict], dict]:

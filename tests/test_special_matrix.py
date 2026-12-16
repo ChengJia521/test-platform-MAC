@@ -182,3 +182,17 @@ def test_free_text_field_still_gets_security_case():
     rows = sm.security_cases("填写说明后点击保存。", specs, "M", "M")
     assert len(rows) == 1
     assert "说明" in rows[0]["测试步骤"]
+
+
+def test_special_rows_carry_platform_source_tag_and_no_tp():
+    from core.generator import special_source as ss
+    from scripts.enum_ab_supplement import classify_notes
+    rows = sm.build(PRD, SPECS, "台账", "台账", {"action": "保存"})
+    assert rows
+    assert all(c["备注"].startswith("专项补充：") for c in rows)
+    dims = [c["备注"].split("；", 1)[0].split("：", 1)[1] for c in rows]
+    assert set(dims) <= set(ss.SPECIAL_DIMENSIONS)
+    assert all("TP-" not in c["备注"] for c in rows)
+    counts = classify_notes([c["备注"] for c in rows], set())
+    assert counts["special_supplement"] == len(rows)
+    assert counts["tp_traceable"] == 0 and counts["untraceable"] == 0
