@@ -136,3 +136,31 @@ def test_observable_expected_rejects_echo_and_hollow():
     ok, _ = rl.observable_expected(
         "列表展示追踪号，以GJSQ开头并含8位日期、4位随机数字及至少6位流水号", rule)
     assert ok is True
+
+
+def test_placeholder_points_are_skipped_and_emit_no_case_or_missing():
+    placeholder = {"id": "TP-99", "dim": "custom", "role": "用户",
+                   "precondition": "p", "action": "人工补充", "expected": "人工预期",
+                   "element_ids": [], "rule_ids": [], "scenario_ids": []}
+    effective = {"id": "TP-01", "dim": "rule", "role": "用户", "precondition": "p",
+                 "action": "点击保存", "expected": "页面提示保存成功并展示 1 条记录"}
+    calls = []
+
+    def fake(prompt):
+        calls.append(prompt)
+        return {"ok": True, "cases": [_good()], "model": "fake"}
+
+    out = rr.render_points([placeholder, effective], "需求", batch_size=4,
+                           max_attempts=1, generate_func=fake)
+    assert len(calls) == 1
+    assert [c["备注"] for c in out["cases"]] == ["TP-01"]
+    assert out["missing_points"] == []
+
+    never = rr.render_points([placeholder], "需求", batch_size=4, max_attempts=1,
+                             generate_func=lambda p: (_ for _ in ()).throw(
+                                 AssertionError("占位点不应触发模型调用")))
+    assert never["cases"] == [] and never["missing_points"] == []
+    assert never["calls"] == 0
+    assert rg.render_offline([placeholder]) == []
+    res = rr.render_and_write("demo", [placeholder], requirement_text="需求")
+    assert res["ok"] is False and res["cases"] == [] and res["missing_points"] == []

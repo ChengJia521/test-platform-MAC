@@ -83,7 +83,8 @@ def test_points_frozen_rendered_and_coverage(tmp_path, monkeypatch):
     assert rl.contract_block("_eval_gen_upgrade") == block
 
     cases = rg.render_offline(rg.current_points("_eval_gen_upgrade"))
-    assert len({c["备注"] for c in cases}) == len(after)
+    assert len({c["备注"] for c in cases}) == len(after) - 1
+    assert all(c.get("kind") == "contract_ref" for c in cases)
     cov = rl.link_atomic(rules, cases)
     assert cov["counts"]["strong"] >= 24
 

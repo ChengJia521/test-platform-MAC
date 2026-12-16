@@ -53,7 +53,10 @@ def trace(project: str, cases: list[dict] | None = None,
         d = disps.get(eid) or {}
         if d.get("status") in by_state:
             by_state[d["status"]] += 1
-    missing_points = [pid for pid, cs in point_to_cases.items() if not cs]
+    from core.generator.review_build import is_placeholder_point
+    ph = {str(x.get("id")) for x in pts if is_placeholder_point(x)}
+    missing_points = [pid for pid, cs in point_to_cases.items()
+                      if not cs and pid not in ph]
     return {
         "project": project,
         "scope": scope,

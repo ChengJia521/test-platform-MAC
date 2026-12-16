@@ -87,7 +87,7 @@ def test_web_review_save_add_freeze_post_branches(tmp_path, monkeypatch):
         "project": "p_dispose", "act": "add",
         "id_0": "TP-01", "dim_0": "rule", "role_0": "用户",
         "precondition_0": "p", "action_0": "导出", "expected_0": "列表新增一条记录",
-        "source_0": "4.2", "new_id": "TP-02", "new_dim": "custom",
+        "source_0": "4.2", "new_id": "TP-02", "new_dim": "rule",
         "new_role": "用户", "new_precondition": "p", "new_action": "新增导出",
         "new_expected": "导出任务进入队列", "new_source": "4.2",
     })
@@ -106,7 +106,7 @@ def test_web_review_save_add_freeze_post_branches(tmp_path, monkeypatch):
         "project": "p_dispose", "act": "add",
         "id_0": "TP-01", "dim_0": "rule", "role_0": "用户",
         "precondition_0": "p", "action_0": "导出", "expected_0": "列表新增一条记录",
-        "source_0": "4.2", "new_id": "TP-02", "new_dim": "custom",
+        "source_0": "4.2", "new_id": "TP-02", "new_dim": "rule",
         "new_role": "用户", "new_precondition": "p", "new_action": "新增导出",
         "new_expected": "导出任务进入队列", "new_source": "4.2",
     })

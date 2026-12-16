@@ -116,8 +116,10 @@ def render_points(points: list[dict], requirement_text: str = "",
                   generate_func=None, repair_attempts: int = 1) -> dict:
     """逐点渲染：批渲染 + 缺失/无效点单点重试，最终点名缺口。"""
     from core.generator import case_generator
+    from core.generator.review_build import is_placeholder_point
     call = generate_func or (lambda prompt: case_generator.generate(prompt))
-    pending = list(points or [])
+    pts = [p for p in (points or []) if not is_placeholder_point(p)]
+    pending = list(pts)
     by_id = {str(p.get("id")): p for p in pending}
     accepted: list[dict] = []
     covered: set[str] = set()
@@ -192,8 +194,8 @@ def render_points(points: list[dict], requirement_text: str = "",
                         break
                 if not repaired:
                     invalid.append({"case": c.get("用例标题"), "points": tps, "why": errs})
-        pending = [p for p in points if str(p.get("id")) not in covered]
-    missing = [str(p.get("id")) for p in points if str(p.get("id")) not in covered]
+        pending = [p for p in pts if str(p.get("id")) not in covered]
+    missing = [str(p.get("id")) for p in pts if str(p.get("id")) not in covered]
     return {"cases": accepted, "missing_points": missing, "invalid": invalid,
             "invalid_repaired": invalid_repaired,
             "calls": calls, "model": model, "errors": errors[-10:]}
@@ -231,6 +233,8 @@ def render_and_write(project: str, points: list[dict], requirement_text: str = "
     if not cases:
         return out
     from core.agents.case_agent import tools as agent_tools
+    from core.generator.review_build import is_placeholder_point
+    effective = [p for p in (points or []) if not is_placeholder_point(p)]
     agent_tools.set_context(project=project, kind="ui", doc=doc, requirement=requirement_text,
                             fact_source=requirement_text, scope_keys=list(scope_keys or []))
     try:
@@ -249,6 +253,6 @@ def render_and_write(project: str, points: list[dict], requirement_text: str = "
     out["kept"] = kept
     kept_tps = set()
     for c in kept:
-        kept_tps.update(t for t in _TP_RE.findall(str(c.get("备注") or "")) if t in {str(p.get("id")) for p in points})
-    out["missing_points"] = [str(p.get("id")) for p in points if str(p.get("id")) not in kept_tps]
+        kept_tps.update(t for t in _TP_RE.findall(str(c.get("备注") or "")) if t in {str(p.get("id")) for p in effective})
+    out["missing_points"] = [str(p.get("id")) for p in effective if str(p.get("id")) not in kept_tps]
     return out

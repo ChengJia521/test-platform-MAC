@@ -27,7 +27,6 @@ __all__ = ["generate", "load_state", "save_state", "current_points", "update_poi
 
 _STATE_NAME = "testpoints.json"
 
-
 def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -282,7 +281,8 @@ def render_offline(points: list[dict]) -> list[dict]:
     """离线确定性渲染（测试/验收用）：每点 1 条点契约引用（kind=contract_ref），
     不是可执行用例；真实生成仍走既有模型链。"""
     cases: list[dict] = []
-    for i, p in enumerate(points or [], 1):
+    effective = [x for x in (points or []) if not is_placeholder_point(x)]
+    for i, p in enumerate(effective, 1):
         pid = str(p.get("id") or f"TP-{i:02d}")
         action = str(p.get("action") or "")
         expected = str(p.get("expected") or "")
