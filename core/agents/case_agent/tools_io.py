@@ -346,8 +346,9 @@ def _archive(cases: list[dict], project: str, kind: str) -> dict:
             pass
     sheets = spec.write_workbook(cases, tmp, kind, meta=meta)
     _slim_delivery_workbook(tmp, meta)
-    rec = store.save_case_file(project, tmp, kind,
-                               dest_path=str(_pending().get("file") or ""))
+    # 旧轮次的 file 不能当 dest_path 复用，否则同进程第二轮会覆盖第一轮；落库前清旧 file。
+    _pending().pop("file", None)
+    rec = store.save_case_file(project, tmp, kind)
     rec["sheets"] = sheets
     return rec
 
