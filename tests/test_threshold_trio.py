@@ -943,3 +943,136 @@ def test_3a_r1_blocked_submit_keeps_followup_click_out():
     assert len(steps) == len(expects) == 2
     assert "点击【提交】" not in over["测试步骤"]
     assert "不可点击" in expects[1] and "未触发提交" in expects[1] and "提交未成功" not in expects[1]
+
+
+# ---------------------------------------------------------------- 第3A-R1 第二轮返修：输入证据/预期方向/自识别
+
+ROWS_R2 = "订单批量上传：单次最多上传100行，超过100行仅解析前100行。"
+
+
+def test_3a_r1_round2_rows_101_partial_and_100_full():
+    ex101 = [{"用例标题": "【边界】上传101行模板仅解析前100行并提示",
+              "前置条件": "本地已准备「订单导入模板」文件，已填充 101 行合法数据。",
+              "测试步骤": "1、进入批量导入页面。\n2、上传「含101行合法数据的订单导入模板」。\n3、查看页面提示。",
+              "预期结果": "1、页面提示「模板上传数据超100行，当前仅成功解析前100行数据」。\n"
+                          "2、页面显示校验数据 100 条、字段校验通过 100 条、未通过 0 条，第 101 行数据未出现在校验结果中。"}]
+    cases, _ = threshold_matrix.build(ROWS_R2, "订单", "", {"action": "上传"}, existing=ex101)
+    ts = _all(cases, "用例标题")
+    assert "（100行）" in ts and "（101行）" not in ts
+    ex100 = [{"用例标题": "【边界】上传100行模板全部解析且不出现超行提示",
+              "测试步骤": "1、上传「含100行合法数据的订单导入模板」。",
+              "预期结果": "1、页面显示校验数据 100 条、字段校验通过 100 条、未通过 0 条；"
+                          "未出现「模板上传数据超100行，当前仅成功解析前100行数据」提示。"}]
+    cases, _ = threshold_matrix.build(ROWS_R2, "订单", "", {"action": "上传"}, existing=ex100)
+    ts = _all(cases, "用例标题")
+    assert "（100行）" not in ts and "（101行）" in ts
+
+
+def test_3a_r1_round2_rows_precondition_link_and_noise_exclusions():
+    def ts_of(case):
+        cases, _ = threshold_matrix.build(ROWS_R2, "订单", "", {"action": "上传"}, existing=[case])
+        return _all(cases, "用例标题")
+    linked = {"用例标题": "上传订单导入模板完成批量查询",
+              "前置条件": "已准备「订单导入模板」文件，其中包含 101 行合法数据。",
+              "测试步骤": "1、上传「订单导入模板」文件。\n2、查看解析结果。",
+              "预期结果": "1、系统仅解析前 100 行数据。"}
+    ts = ts_of(linked)
+    assert "（101行）" not in ts and "（100行）" in ts
+    unrel = {"用例标题": "上传订单导入模板", "前置条件": "系统中存在101条历史订单记录。",
+             "测试步骤": "1、上传「订单导入模板」文件。", "预期结果": "1、全部解析成功。"}
+    assert "（101行）" in ts_of(unrel)
+    row101 = _ex("查看第101行校验结果", "1、上传模板后查看第101行记录。", "1、第101行校验失败。")
+    ts = ts_of(row101)
+    assert "（101行）" in ts and "（100行）" in ts
+    parse = _ex("查看解析结果", "1、上传任意模板，系统仅解析前100行。", "1、页面提示仅解析前100行。")
+    assert "（100行）" in ts_of(parse)
+    other = {"用例标题": "上传订单导入模板", "前置条件": "已准备「其他导入模板」含101行数据，另有「订单导入模板」含12行数据。",
+             "测试步骤": "1、上传「订单导入模板」。", "预期结果": "1、系统仅解析前100行。"}
+    assert "（101行）" in ts_of(other)
+    noise = _ex("上传模板查看结果", "1、上传模板，页面展示100行，结果统计101条，实际解析前100行。",
+                "1、页面展示100行。")
+    ts = ts_of(noise)
+    assert "（101行）" in ts and "（100行）" in ts
+
+
+def test_3a_r1_round2_template_short_name_and_other_field_values():
+    ex = [_ex("【边界】停车时长阈值4与10001及非正整数时校验失败",
+              "1、进入批量查询页面。\n2、上传「第2行阈值4、第3行阈值10001、第4行阈值abc的批量查询模板」。",
+              "1、页面显示校验数据 4 条，校验通过 1 条、未通过 3 条。\n"
+              "2、第2行校验失败原因显示「停车时长阈值<5」，第3行显示「停车时长阈值>10000」，"
+              "第4行显示「停车时长阈值非正整数」。")]
+    cases, _ = threshold_matrix.build(PARK_TPL_R1, "批量查询", "", {"action": "上传"}, existing=ex)
+    ts = _all(cases, "用例标题")
+    assert "（4分钟）" not in ts and "（10001分钟）" not in ts
+    assert "（5分钟）" in ts and "（10000分钟）" in ts
+    ex2 = [_ex("【边界】停车时长阈值5与10000及留空时校验通过",
+               "1、上传「第2行阈值5、第3行阈值10000、第4行留空的批量查询模板」。",
+               "1、页面显示校验数据 3 条，校验通过 3 条、未通过 0 条，未通过列表为空。")]
+    cases, _ = threshold_matrix.build(PARK_TPL_R1, "批量查询", "", {"action": "上传"}, existing=ex2)
+    ts = _all(cases, "用例标题")
+    assert "（5分钟）" not in ts and "（10000分钟）" not in ts
+    assert "（4分钟）" in ts and "（10001分钟）" in ts
+    empty4 = [_ex("【边界】停车时长阈值5与10000及留空时校验通过",
+                  "1、上传「第2行阈值5、第3行阈值10000、第4行为空的批量查询模板」。",
+                  "1、页面显示校验数据 3 条，校验通过 3 条、未通过 0 条。")]
+    cases, _ = threshold_matrix.build(PARK_TPL_R1, "批量查询", "", {"action": "上传"}, existing=empty4)
+    ts = _all(cases, "用例标题")
+    assert "（4分钟）" in ts and "（5分钟）" not in ts and "（10000分钟）" not in ts
+    other_prd = "| 最高温度 | 模板字段校验 | 范围5~10000分钟 | 上传模板后校验 |"
+    other = [_ex("【边界】温度阈值混合校验",
+                 "1、上传「第2行其他字段值为5、第3行其他字段值为10000、"
+                 "第4行最高温度阈值为4、第5行最高温度阈值为10001的模板」。",
+                 "1、第4行校验失败原因显示「最高温度阈值<5」，第5行校验失败原因显示「最高温度阈值>10000」。")]
+    cases, _ = threshold_matrix.build(other_prd, "温度", "", {"action": "上传"}, existing=other)
+    ts = _all(cases, "用例标题")
+    assert "（5分钟）" in ts and "（10000分钟）" in ts
+    assert "（4分钟）" not in ts and "（10001分钟）" not in ts
+
+
+def test_3a_r1_round2_ambiguous_short_name_and_expected_direction():
+    two = ("| 模板字段：停留时长阈值[分钟]、停车时长阈值[分钟] | 模板字段校验 | "
+           "停留时长阈值：范围5~10000分钟；停车时长阈值：范围1~100分钟 | 上传模板后校验 |")
+    ex = [_ex("模板字段阈值校验", "1、上传「第2行阈值为5、第3行阈值为100的模板」。",
+              "1、页面显示校验通过 2 条、未通过 0 条。")]
+    cases, _ = threshold_matrix.build(two, "通用", "", {"action": "上传"}, existing=ex)
+    assert len([c for c in cases if "停留时长" in c["用例标题"]]) == 4
+    assert len([c for c in cases if "停车时长" in c["用例标题"]]) == 4
+    legal_fail = [_ex("停车时长阈值5与10000校验失败",
+                      "1、上传第2行停车时长阈值为5、第3行为10000的模板。",
+                      "1、第2行校验失败原因显示「停车时长阈值<5」，第3行显示校验失败。")]
+    cases, _ = threshold_matrix.build(PARK_TPL_R1, "通用", "", {"action": "上传"}, existing=legal_fail)
+    ts = _all(cases, "用例标题")
+    assert "（5分钟）" in ts and "（10000分钟）" in ts
+    illegal_pass = [_ex("停车时长阈值4与10001校验通过",
+                        "1、上传第2行停车时长阈值为4、第3行为10001的模板。",
+                        "1、页面显示校验通过 2 条、未通过 0 条。")]
+    cases, _ = threshold_matrix.build(PARK_TPL_R1, "通用", "", {"action": "上传"}, existing=illegal_pass)
+    ts = _all(cases, "用例标题")
+    assert "（4分钟）" in ts and "（10001分钟）" in ts
+    mixed = [_ex("停车时长阈值混合4、5、10000、10001校验",
+                 "1、上传「第2行阈值4、第3行阈值5、第4行阈值10000、第5行阈值10001的模板」。",
+                 "1、页面显示校验数据 4 条，校验通过 2 条、未通过 2 条。\n"
+                 "2、第2行校验失败原因显示「停车时长阈值<5」，第5行校验失败原因显示「停车时长阈值>10000」。")]
+    cases, stat = threshold_matrix.build(PARK_TPL_R1, "通用", "", {"action": "上传"}, existing=mixed)
+    assert cases == [] and stat["full"] == 1
+
+
+def test_3a_r1_round2_generated_roundtrip_and_generic_business():
+    for text in (ROWS_R2, PARK_TPL_R1,
+                 "| 模板字段：查询开始时间（必填）、查询结束时间（必填） | 模板字段校验 | 查询时段跨度：≤ 7天； | 上传模板后校验 |"):
+        generated, _ = threshold_matrix.build(text, "通用", "", {"action": "上传"})
+        again, stat = threshold_matrix.build(text, "通用", "", {"action": "上传"}, existing=generated)
+        assert generated and again == [] and stat["full"] == 1
+    rows = "设备记录批量上传：单次最多上传30行，超过30行仅解析前30行。"
+    ex_rows = [_ex("上传31行设备记录模板仅解析前30行", "1、上传「含31行设备记录的导入模板」。",
+                   "1、页面提示超30行，仅解析前30行；页面显示校验数据 30 条、第31行不显示。")]
+    cases, _ = threshold_matrix.build(rows, "设备", "", {"action": "上传"}, existing=ex_rows)
+    ts = _all(cases, "用例标题")
+    assert "（31行）" not in ts and "（30行）" in ts
+    course = "| 课程时长 | 模板字段校验 | 范围2~50秒 | 上传模板后校验 |"
+    ex_course = [_ex("课程时长阈值2与50校验通过",
+                     "1、上传「第2行阈值为2、第3行阈值为50的课程模板」。",
+                     "1、页面显示校验通过 2 条、未通过 0 条。")]
+    cases, _ = threshold_matrix.build(course, "课程", "", {"action": "上传"}, existing=ex_course)
+    ts = _all(cases, "用例标题")
+    assert "（2秒）" not in ts and "（50秒）" not in ts and "（1秒）" in ts and "（51秒）" in ts
