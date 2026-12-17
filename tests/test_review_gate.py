@@ -22,7 +22,22 @@ def _chapters() -> dict:
     return {k: v for k, v in kb.items() if k == "4.2" or k.startswith("4.2.")}
 
 
-def test_scenarios_cover_dimensions_and_are_stable():
+def _use_atomic_rules(tmp_path, monkeypatch):
+    if rl.rules_path("_eval_gen_upgrade"):
+        return
+    rules = [
+        {"id": f"R{i:02d}", "name": "规则校验", "source": "4.2",
+         "anchors": ["功能页面"], "must_any": ["成功"], "must_all": [], "force_tp": True}
+        for i in range(1, 37)
+    ]
+    p = tmp_path / "atomic_rules.json"
+    p.write_text(json.dumps({"project": "_eval_gen_upgrade", "rules": rules},
+                            ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("TESTPLATFORM_ATOMIC_RULES", str(p))
+
+
+def test_scenarios_cover_dimensions_and_are_stable(tmp_path, monkeypatch):
+    _use_atomic_rules(tmp_path, monkeypatch)
     ch = _chapters()
     rules = rl.load_rules("_eval_gen_upgrade")
     a = se.enumerate_scenarios(ch, rules)
@@ -55,6 +70,7 @@ def test_scenarios_cover_dimensions_and_are_stable():
 
 def test_points_frozen_rendered_and_coverage(tmp_path, monkeypatch):
     monkeypatch.setenv("TEST_PLATFORM_PROJECTS_DIR", str(tmp_path))
+    _use_atomic_rules(tmp_path, monkeypatch)
     ch = _chapters()
     rules = rl.load_rules("_eval_gen_upgrade")
     st = rg.generate("_eval_gen_upgrade", scope_keys=["4.2"], chapters=ch, rules=rules)
