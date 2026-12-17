@@ -347,9 +347,10 @@ def test_rework_real_commercial_rows_scope_and_generation():
     assert "超过需求写明的上限 10000分钟" in park_exp
     assert "进入字段校验并展示逐行校验结果" in park_exp
     span = "\n".join(c["测试步骤"] for c in by_scope["查询时段"])
-    assert "在「查询时段」对应列填写：开始时间设为当前时刻" in span
-    assert "结束时间设为开始时间 + 7天" in span
-    assert "结束时间设为开始时间 + 8天" in span
+    assert "在「查询开始时间」对应列填入开始时间（结束时间设为当前时刻，开始时间设为结束时间 − 7天）" in span
+    assert "在「查询结束时间」对应列填入结束时间" in span
+    assert "「查询时段」对应列" not in span
+    assert "开始时间设为结束时间 − 8天" in span
 
     # 查询结果展示行的干扰数字不得挂到导出标签当输入字段；无写路径转待澄清。
     assert _rew_items(_COMMERCIAL_L9) == [("upper", 5, "条", "")]
@@ -588,7 +589,9 @@ def test_3a_span_query_vs_business_submit_vs_template_span():
     ct, _ = threshold_matrix.build(tpl, "活动", "", {"action": "上传"})
     assert len(ct) == 2
     st, et = _all(ct), _all(ct, "预期结果")
-    assert "在「活动时间」对应列填写：开始时间设为当前时刻，结束时间设为开始时间 + 7天" in st
+    assert "在「开始时间」对应列填入开始时间（开始时间设为当前时刻）" in st
+    assert "在「结束时间」对应列填入结束时间（结束时间设为开始时间 + 7天）" in st
+    assert "在「活动时间」对应列填写" not in st
     assert "上传模板" in st and "点击【查询】" not in st
     assert "字段校验" in et
 
@@ -646,8 +649,11 @@ def test_3a_missing_operation_path_and_missing_rows_policy_go_pending():
     assert "待澄清" in cases[0]["用例标题"] and "操作" in cases[0]["预期结果"]
     rows = "商品批量上传：单次最多上传200行。"
     cases, stat = threshold_matrix.build(rows, "商品", "", {"action": "上传"})
-    assert stat["pending"] == 1 and len(cases) == 1
-    txt = cases[0]["用例标题"] + cases[0]["预期结果"]
+    assert stat["pending"] == 1 and len(cases) == 2
+    assert any("200行" in c["用例标题"] and "T-xx" not in c["用例标题"] for c in cases)
+    pend = [c for c in cases if c["用例标题"].startswith("T-xx")]
+    assert pend
+    txt = pend[0]["用例标题"] + pend[0]["预期结果"]
     assert "处理策略" in txt or "整体拒绝" in txt
 
 
@@ -729,3 +735,199 @@ def test_3a_generated_steps_and_expectations_stay_aligned():
             assert len(steps) == len(expects), c["用例标题"]
             if "拦截" in c["用例标题"] or "校验失败" in c["用例标题"]:
                 assert "页面无报错提示" not in c["预期结果"], c["用例标题"]
+
+
+# ---------------------------------------------------------------- 第3A-R1：覆盖识别/模板字段/校验时机
+
+PARK_TPL_R1 = "| 停车时长 | 模板字段校验 | 范围5~10000分钟 | 上传模板后校验 |"
+
+
+def _ex(title, steps, expect):
+    return {"用例标题": title, "测试步骤": steps, "预期结果": expect}
+
+
+def _lines(c, key):
+    return [ln.split("、", 1)[-1] for ln in str(c[key]).splitlines() if ln.strip()]
+
+
+def test_3a_r1_template_coverage_requires_field_context():
+    # 第4行为空不能命中字段取值4；第2行5、第3行10000正确命中两个合法值。
+    ex = [_ex("上传停车时长阈值5与10000及留空的数据校验通过",
+              "1、进入页面。\n2、上传第2行停车时长阈值为5、第3行为10000、第4行为空、其余字段合法的模板文件。",
+              "1、页面显示校验通过 3 条、未通过 0 条。")]
+    cases, stat = threshold_matrix.build(PARK_TPL_R1, "批量查询", "", {"action": "上传"}, existing=ex)
+    titles = _all(cases, "用例标题")
+    assert stat["full"] == 0 and len(cases) == 2
+    assert "（4分钟）" in titles and "（10001分钟）" in titles
+    assert "（5分钟）" not in titles and "（10000分钟）" not in titles
+    # 第2行为4、第3行为10001正确命中两个非法值。
+    ex2 = [_ex("上传停车时长阈值4与10001及非正整数的数据提示校验失败原因",
+               "1、上传第2行停车时长阈值为4、第3行为10001、第4行为3.5、其余字段合法的模板文件。",
+               "1、列表第2行显示「停车时长阈值<5」，第3行显示「停车时长阈值>10000」。")]
+    cases, _ = threshold_matrix.build(PARK_TPL_R1, "批量查询", "", {"action": "上传"}, existing=ex2)
+    titles = _all(cases, "用例标题")
+    assert "（5分钟）" in titles and "（10000分钟）" in titles
+    assert "（4分钟）" not in titles and "（10001分钟）" not in titles
+    # 非法值被写成校验通过不能认定正确覆盖。
+    ex3 = [_ex("上传停车时长阈值4的模板", "1、上传第2行停车时长阈值为4的模板文件。",
+               "1、校验通过。")]
+    cases, _ = threshold_matrix.build(PARK_TPL_R1, "批量查询", "", {"action": "上传"}, existing=ex3)
+    assert "（4分钟）" in _all(cases, "用例标题")
+
+
+def test_3a_r1_other_values_and_limit_mentions_do_not_cover():
+    # 错误页面输入不能覆盖正确模板填写。
+    wrong = [_ex("停车时长边界查询", "1、将「停车时长」设置为 5分钟。\n2、点击【开始查询】。", "发起查询请求。")]
+    cases, _ = threshold_matrix.build(PARK_TPL_R1, "批量查询", "", {"action": "上传"}, existing=wrong)
+    assert len(cases) == 4 and "对应列填入 5" in _all(cases)
+    # 仅提到规则上限/说明不能算已执行目标输入。
+    mention = [_ex("查看停车时长阈值说明", "1、进入模板上传页面，查看页面说明：停车时长阈值 5~10000 分钟。", "页面显示说明。")]
+    cases, _ = threshold_matrix.build(PARK_TPL_R1, "批量查询", "", {"action": "上传"}, existing=mention)
+    assert len(cases) == 4
+    # 正确已有用例不能被重复补全。
+    generated, _ = threshold_matrix.build(PARK_TPL_R1, "批量查询", "", {"action": "上传"})
+    again, stat = threshold_matrix.build(PARK_TPL_R1, "批量查询", "", {"action": "上传"}, existing=generated)
+    assert again == [] and stat["full"] == 1
+
+
+def test_3a_r1_shortcut_days_other_fields_and_generated_multi_coverage():
+    tpl_span = "| 异常-3 | 轨迹时间范围不合法 | 校验拦截 | 跨度不超过 168 小时（7天） |"
+    ex = [_ex("快捷效期3/7/30/90天自动带出截止时间",
+              "1、进入「运踪授权」页面\n2、选择「授权类型」为整车授权\n3、点击【7天】\n4、查看「授权截止时间」",
+              "1、页面显示「授权截止时间」为当前时间+7 天。")]
+    cases, _ = threshold_matrix.build(tpl_span, "授权", "", {"action": "提交"}, existing=ex)
+    titles = _all(cases, "用例标题")
+    assert "（7天）" in titles and "（8天）" in titles
+    # 其他字段的1天/1小时/1个对象不能误判多选1位。
+    multi = "| 提醒用户 | 多选 | 至少选择1位有效用户 | 点击提交 |"
+    other = [_ex("表单其他字段边界",
+                 "1、在表单中提醒用户字段非必填；当前时间设为前1天，间隔1小时，选择1个社会主体。\n2、点击【提交】。",
+                 "页面无错误提示。")]
+    cases, _ = threshold_matrix.build(multi, "授权", "", {"action": "提交"}, existing=other)
+    assert len(cases) == 2 and "（1位）" in _all(cases, "用例标题") and "（0位）" in _all(cases, "用例标题")
+    other2 = [_ex("停留时长边界", "1、将「停留时长」设置为 1天，提醒用户字段保持默认。", "保存成功。")]
+    cases, _ = threshold_matrix.build(multi, "授权", "", {"action": "提交"}, existing=other2)
+    assert len(cases) == 2
+    # 正确生成的多选用例不被重复补全。
+    generated, _ = threshold_matrix.build(multi, "授权", "", {"action": "提交"})
+    again, stat = threshold_matrix.build(multi, "授权", "", {"action": "提交"}, existing=generated)
+    assert again == [] and stat["full"] == 1
+
+
+def test_3a_r1_template_span_uses_real_columns_and_history_anchor():
+    text = ("| 模板字段：车牌号（必填）、车牌颜色（必选）、查询开始时间（必填）、查询结束时间（必填）、停车时长阈值[分钟]（选填） |\n"
+            "| 模板字段校验 | -- | 查询开始时间满足当前自然月回溯6个月内；查询结束时间满足当前自然月回溯6个月内；查询时段跨度：≤ 7天；停车时长阈值[分钟]：用户填写：5~10000； |")
+    cases, _ = threshold_matrix.build(text, "批量查询", "", {"action": "上传"})
+    span_cases = [c for c in cases if "查询时段" in c["用例标题"]]
+    assert len(span_cases) == 2
+    for c in span_cases:
+        steps = c["测试步骤"]
+        assert "在「查询开始时间」对应列填入开始时间" in steps
+        assert "在「查询结束时间」对应列填入结束时间" in steps
+        assert "「查询时段」对应列" not in steps
+        assert "结束时间设为当前时刻" in steps and "开始时间设为结束时间 −" in steps
+    park = [c for c in cases if "停车时长" in c["用例标题"]]
+    assert len(park) == 4
+    # 无历史约束的普通模板时间跨度保留向后构造。
+    plain = "| 模板字段：活动开始时间、活动结束时间 | 模板字段校验 | 活动时间跨度不超过7天 | 上传模板后校验 |"
+    cases, _ = threshold_matrix.build(plain, "活动", "", {"action": "上传"})
+    steps = _all(cases)
+    assert "在「活动开始时间」对应列填入开始时间" in steps
+    assert "在「活动结束时间」对应列填入结束时间" in steps
+    assert "结束时间设为开始时间 + 7天" in steps
+    # 更换字段名与业务领域后逻辑仍然成立。
+    other = "| 模板字段：课程开始时间、课程结束时间 | 模板字段校验 | 周期跨度不超过3天 | 上传模板后校验 |"
+    cases, _ = threshold_matrix.build(other, "课程", "", {"action": "上传"})
+    steps = _all(cases)
+    assert "在「课程开始时间」对应列填入开始时间" in steps and "在「课程结束时间」对应列填入结束时间" in steps
+
+
+def test_3a_r1_expectation_timing_matches_steps():
+    # 多选清空步骤与提交校验分离。
+    multi = "| 提醒用户 | 多选 | 至少选择1位有效用户 | 点击提交 |"
+    cases, _ = threshold_matrix.build(multi, "授权", "", {"action": "提交"})
+    zero = [c for c in cases if "0位" in c["用例标题"]][0]
+    steps, exps = _lines(zero, "测试步骤"), _lines(zero, "预期结果")
+    assert "清空" in steps[1] and "数量不足" not in exps[1] and "提交未成功" not in exps[1]
+    assert "点击【提交】" in steps[2] and "数量不足" in exps[2] and "提交未成功" in exps[2]
+    one = [c for c in cases if "1位" in c["用例标题"]][0]
+    s1, e1 = _lines(one, "测试步骤"), _lines(one, "预期结果")
+    assert "选择 1 个有效项" in s1[1] and "提交成功" not in e1[1] and "提交成功" in e1[2]
+    # 业务跨度越界拦截结果发生在触发动作后；正常提交结果也发生在触发动作后。
+    span = "活动报名时间范围：跨度不超过7天，超过7天则提交时校验拦截。"
+    cases, _ = threshold_matrix.build(span, "活动", "", {"action": "提交"})
+    over = [c for c in cases if "8天" in c["用例标题"]][0]
+    ss, ee = _lines(over, "测试步骤"), _lines(over, "预期结果")
+    assert "开始时间设为当前时刻" in ss[1] and "拦截" not in ee[1] and "未被写入" not in ee[1]
+    assert "点击【提交】" in ss[2] and "拦截" in ee[2] and "提交未成功" in ee[2]
+    ok = [c for c in cases if "7天" in c["用例标题"]][0]
+    so, eo = _lines(ok, "测试步骤"), _lines(ok, "预期结果")
+    assert "点击【提交】" in so[2] and "提交成功" in eo[2] and "提交成功" not in eo[1]
+    # 查询时间跨度：先构造跨度再点击查询，查询结论在查询步骤之后。
+    query = "查询时段：单次查询跨度不得超过168小时，超过168小时则拒绝查询。"
+    cases, _ = threshold_matrix.build(query, "轨迹", "", {"action": "查询"})
+    over = [c for c in cases if "169小时" in c["用例标题"]][0]
+    qs, qe = _lines(over, "测试步骤"), _lines(over, "预期结果")
+    assert "点击【查询】" not in qs[0] and "不发起查询请求" not in qe[0]
+    assert "点击【查询】" in qs[1] and "不发起查询请求" in qe[1]
+    # 普通数值输入：非法取值被拒绝发生在触发表单操作之后。
+    form = "| 停车时长 | 数值输入 | 范围5~10000分钟 | 填写后点击保存 |"
+    cases, _ = threshold_matrix.build(form, "园区", "", {"action": "保存"})
+    bad = [c for c in cases if "4分钟" in c["用例标题"]][0]
+    fs, fe = _lines(bad, "测试步骤"), _lines(bad, "预期结果")
+    assert "设置为 4分钟" in fs[0] and "被拒绝" not in fe[0]
+    assert "点击【保存】" in fs[1] and "被拒绝" in fe[1] and "保存未成功" in fe[1]
+
+
+def test_3a_r1_instant_validation_keeps_input_step_semantics():
+    text = "| 同行人数 | 多选 | 最多选择5位有效用户 | 选择时即时校验，超过上限立即提示 | 点击提交 |"
+    cases, _ = threshold_matrix.build(text, "活动", "", {"action": "提交"})
+    over = [c for c in cases if "6位" in c["用例标题"]][0]
+    steps, exps = _lines(over, "测试步骤"), _lines(over, "预期结果")
+    assert "选择 6 个有效项" in steps[1] and "超过上限" in exps[1]
+    assert "点击【提交】" in steps[2]
+
+
+def test_3a_r1_rows_unknown_policy_keeps_legal_boundary():
+    text = "商品批量上传：单次最多上传200行。"
+    cases, stat = threshold_matrix.build(text, "商品", "", {"action": "上传"})
+    assert stat["pending"] == 1
+    titles = _all(cases, "用例标题")
+    legal = [c for c in cases if "200行" in c["用例标题"] and "T-xx" not in c["用例标题"]]
+    assert legal and "准备 200行数据" in legal[0]["测试步骤"]
+    assert "共 200行 数据全部被解析" in legal[0]["预期结果"]
+    assert "待澄清" in titles
+    # 已明确部分解析/整体拒绝时正确验证，不转待澄清。
+    partial = "商品批量上传：单次最多上传200行，超过200行仅解析前200行。"
+    cases, stat = threshold_matrix.build(partial, "商品", "", {"action": "上传"})
+    assert stat["pending"] == 0 and len(cases) == 2
+    assert "仅解析前 200行" in _all(cases, "预期结果")
+    reject = "商品批量上传：单次最多上传200行，超过200行则拒绝上传。"
+    cases, stat = threshold_matrix.build(reject, "商品", "", {"action": "上传"})
+    assert stat["pending"] == 0 and "文件整体上传被拒绝" in _all(cases, "预期结果")
+    # 补全结果不得修改或删除原始模型已有用例。
+    existing = [_ex("原有模型用例", "1、点击【上传】。", "页面显示上传页面。")]
+    snapshot = [dict(x) for x in existing]
+    threshold_matrix.build(text, "商品", "", {"action": "上传"}, existing=existing)
+    assert existing == snapshot
+
+
+def test_3a_r1_page_input_and_wrong_operation_do_not_cover():
+    wrong = [_ex("模板上传页面停车时长输入5分钟",
+                 "1、在页面表单将「停车时长」设置为5分钟，然后上传模板。", "页面校验通过。")]
+    cases, _ = threshold_matrix.build(PARK_TPL_R1, "批量查询", "", {"action": "上传"}, existing=wrong)
+    assert len(cases) == 4 and "对应列填入 5（单位：分钟）" in _all(cases)
+    multi = "| 提醒用户 | 多选 | 至少选择1位有效用户 | 点击提交 |"
+    other = [_ex("其他字段与提醒用户同页", "1、选择其他字段，提醒用户保持1位，提交表单。", "页面无错误提示。")]
+    cases, _ = threshold_matrix.build(multi, "授权", "", {"action": "提交"}, existing=other)
+    assert len(cases) == 2 and "（1位）" in _all(cases, "用例标题") and "（0位）" in _all(cases, "用例标题")
+
+
+def test_3a_r1_blocked_submit_keeps_followup_click_out():
+    text = "| 同行人数 | 多选 | 最多选择5位有效用户，超过后提交按钮不可点击 | 点击提交 |"
+    cases, _ = threshold_matrix.build(text, "活动", "", {"action": "提交"})
+    over = [c for c in cases if "6位" in c["用例标题"]][0]
+    steps, expects = _lines(over, "测试步骤"), _lines(over, "预期结果")
+    assert len(steps) == len(expects) == 2
+    assert "点击【提交】" not in over["测试步骤"]
+    assert "不可点击" in expects[1] and "未触发提交" in expects[1] and "提交未成功" not in expects[1]
