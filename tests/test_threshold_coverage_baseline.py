@@ -175,7 +175,9 @@ def _business_rows():
             verdict = a["verdict"]
             semantic = (pt in _UNOBSERVABLE_LITERAL or pt in _UNOBSERVABLE_RULE
                         or not pt.isdigit())
-            hit = pt in hits
+            # hits 内是 int，point 来自 JSON 断言是 str，须统一类型再比，
+            # 否则 "100" in {100} 恒 False，制造假阳性偏差。
+            hit = pt.isdigit() and int(pt) in hits
             if verdict == "C" and not semantic:
                 category = "一致" if hit else "偏差"
                 observed = "命中" if hit else "未命中"
