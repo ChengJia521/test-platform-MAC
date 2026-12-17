@@ -554,11 +554,13 @@ def test_3a_upload_rows_limit_and_partial_vs_reject():
     assert "准备 200行数据" in steps and "准备 201行数据" in steps
     assert "共 200行 数据全部被解析" in expects
     assert "仅解析前 200行" in expects and "不按整个文件上传失败判定" in expects
+    assert "超出的 1 条被忽略" in expects
     reject = "商品批量上传：单次最多上传200行，超过200行则拒绝上传。"
     cases, _ = threshold_matrix.build(reject, "商品", "", {"action": "上传"})
     assert len(cases) == 2
     expects = _all(cases, "预期结果")
-    assert "文件整体上传被拒绝，所有数据均不被解析" in expects
+    assert "文件整体上传被拒绝" in expects and "均不被解析" in expects
+    assert "字段校验结果为空" in expects
     assert "仅解析前" not in expects
 
 
@@ -708,3 +710,22 @@ def test_3a_generic_meeting_course_and_renamed_fields_without_config():
     mb, _ = threshold_matrix.build(multi_b, "会议", "", {"action": "提交"})
     assert signature(ma) == signature(mb) == ["multi"]
     assert "在「协作者」中选择 1 个有效项" in _all(mb)
+
+
+def test_3a_generated_steps_and_expectations_stay_aligned():
+    samples = [
+        ("| 停车时长 | 数值输入 | 范围5~10000分钟 | 点击保存 |", "保存"),
+        ("| 同行人数 | 多选 | 至少选择1位有效用户 | 点击提交 |", "提交"),
+        ("商品批量上传：单次最多上传200行，超过200行仅解析前200行。", "上传"),
+        ("活动报名时间范围：跨度不超过7天，超过7天则提交时校验拦截。", "提交"),
+        ("| 活动时间 | 模板字段校验 | 时间范围跨度不超过7天 | 上传模板后校验 |", "上传"),
+    ]
+    for text, action in samples:
+        cases, _ = threshold_matrix.build(text, "通用模块", "", {"action": action})
+        assert cases
+        for c in cases:
+            steps = [ln for ln in c["测试步骤"].splitlines() if ln.strip()]
+            expects = [ln for ln in c["预期结果"].splitlines() if ln.strip()]
+            assert len(steps) == len(expects), c["用例标题"]
+            if "拦截" in c["用例标题"] or "校验失败" in c["用例标题"]:
+                assert "页面无报错提示" not in c["预期结果"], c["用例标题"]

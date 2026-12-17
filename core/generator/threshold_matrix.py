@@ -180,16 +180,15 @@ def _multi_one(it: dict, v: int, edge: bool, act: str, res: str,
             f"在「{scope}」中不选择任何项（或清空已选项）。")
     steps = [f"进入包含「{scope}」的业务流程页面，打开对应的填写表单，并将其他必填项填写为合法值。",
              pick, f"点击【{act}】。"]
+    pre = f"页面显示「{scope}」所在业务流程的填写表单，其他必填项已填写为合法值。"
     if edge:
         title = f"【边界】{scope}-{word}{side}（{val}）时被拦截"
         msg = "页面提示选择数量超过上限。" if side == "上限" else "页面提示选择数量不足。"
-        expects = [f"「{scope}」已选项目数量为 {v}，{val} {word}需求写明的{side} {lim}，{msg}",
-                   no_effect(act, res)]
+        expects = [pre, f"「{scope}」已选项目数量为 {v}，{val} {word}需求写明的{side} {lim}，{msg}", no_effect(act, res)]
         note = f"{src}；多选数量字段按选择/清空操作验证，提示文案以实测为准"
     else:
         title = f"【边界】{scope}-取{side}（{val}）时可正常使用"
-        expects = [f"「{scope}」中已选中 {v} 个有效项（{val}），满足需求{side} {lim}。",
-                   accepted(act, res)]
+        expects = [pre, f"「{scope}」中已选中 {v} 个有效项（{val}），满足需求{side} {lim}。", accepted(act, res)]
         note = f"{src}；多选数量字段按选择操作验证，属合法取值"
     return _case(title, module, menu, steps, expects, "P1", note=note, act=act, res=res)
 def _rows_one(it: dict, v: int, edge: bool, act: str, res: str,
@@ -198,16 +197,17 @@ def _rows_one(it: dict, v: int, edge: bool, act: str, res: str,
     val, (side, limit) = _th.label(it, v), _edge_of(it, v)
     lim, src = _th.label(it, limit), f"需求原文「{it['source'][:36]}」"
     word = ("超过" if v > limit else "低于") if edge else "取"
-    steps = [f"准备 {val}数据，点击【{act}】提交该模板文件（其余字段合法）。"]
+    steps = [f"准备 {val}数据，点击【{act}】提交该模板文件（其余字段合法）。", "查看页面提示及字段校验/解析结果。"]
     if not edge:
-        expects = [f"文件上传成功，共 {val} 数据全部被解析，未提示超过上限。",
-                   "页面无错误提示，全部数据进入后续处理。"]
+        expects = [f"文件上传成功，共 {val} 数据全部被解析，未提示超过上限。", "页面无错误提示，全部数据进入后续处理。"]
         note = f"{src}；行数恰等于{side} {lim}，属合法取值；提示文案以实测为准"
     elif _rows_policy(it, body) == "partial":
-        expects = [f"{val} 超过需求写明的{side} {lim}，系统仅解析前 {lim} 并忽略超出部分，提示超限；不按整个文件上传失败判定。"]
+        expects = [f"{val} 超过需求写明的{side} {lim}，系统提示超限，不按整个文件上传失败判定。",
+                   f"系统仅解析前 {lim} 数据，超出的 {v - limit} 条被忽略，不进入后续处理。"]
         note = f"{src}；需求写明超限仅处理前 {lim}，不得断言整体上传失败"
     else:
-        expects = [f"{val} 超过需求写明的{side} {lim}，文件整体上传被拒绝，所有数据均不被解析并提示超限。"]
+        expects = [f"{val} 超过需求写明的{side} {lim}，文件整体上传被拒绝并提示超限。",
+                   f"所有 {val} 数据均不被解析，字段校验结果为空。"]
         note = f"{src}；需求写明超限整体拒绝上传，不得断言部分解析"
     title = f"【边界】{scope}-{word if edge else '取'}{side}（{val}）"
     return _case(title, module, menu, steps, expects, "P1", note=note, act=act, res=res)
@@ -222,8 +222,9 @@ def _span_submit_one(it: dict, v: int, edge: bool, act: str, res: str,
             else f"将{obj}的开始时间设为当前时刻，结束时间设为开始时间 + {val}。")
     steps = [f"进入包含{obj}的业务流程页面，打开对应的填写表单，并将其他必填项填写为合法值。",
              span, f"点击【{act}】。"]
+    pre = f"页面显示包含{obj}的业务流程填写表单，其他必填项已填写为合法值。"
     if not edge:
-        expects = [f"{obj}跨度为 {val}，等于需求{side} {lim}，表单校验通过。", accepted(act, res)]
+        expects = [pre, f"{obj}跨度为 {val}，等于需求{side} {lim}，表单校验通过。", accepted(act, res)]
         note = f"{src}；业务提交中的时间跨度约束，属合法取值"
         title = f"【边界】{scope}-取{side}（{val}）可正常提交"
     else:
@@ -231,11 +232,10 @@ def _span_submit_one(it: dict, v: int, edge: bool, act: str, res: str,
         if kind == "unknown":
             return None
         if kind == "handle":
-            expects = [f"跨度 {val} {word}需求写明的{side} {lim}，按需求继续处理并放行。", accepted(act, res)]
+            expects = [pre, f"跨度 {val} {word}需求写明的{side} {lim}，校验通过并按需求继续处理。", accepted(act, res)]
             title = f"【边界】{scope}-{word}{side}（{val}）由业务继续处理"
         else:
-            expects = [f"跨度 {val} {word}需求写明的{side} {lim}，{obj}校验不通过，提交被拦截且记录未创建。",
-                       no_effect(act, res)]
+            expects = [pre, f"跨度 {val} {word}需求写明的{side} {lim}，{obj}校验不通过，提交被拦截且记录未创建。", no_effect(act, res)]
             title = f"【边界】{scope}-{word}{side}（{val}）时不可提交"
         note = f"{src}；业务提交中的时间跨度按对应业务流程触发校验，提示文案以实测为准"
     return _case(title, module, menu, steps, expects, "P1", note=note, act=act, res=res)
