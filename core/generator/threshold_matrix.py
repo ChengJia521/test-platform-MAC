@@ -1,16 +1,12 @@
 # -*- coding: utf-8 -*-
 """需求写明的数值阈值 → 边界用例（「每个阈值都要测端点与越界」，2026-11-04）。
-
 V3.2 的三条纪律里，「每个阈值测三个点」是最能量化的一条。平台此前只做到
 长度上下限（`field_spec` 的字符数约束），叙述型阈值（「单次≤ 7天」
 「最长为 72 小时」「最长回溯 6 个月内」「至多 20 个同时展示」）抽不出来，
 于是既没用例、也没法核对 —— 基准台 trio 只能算到 3/9。
-
 本层与 `scripts/bench_metrics` 共用 `core.generator.thresholds` 这一个抽取器：
 生成与度量必须是同一套判据，否则「覆盖率涨了」只是度量换了算法。
-
 ## 三条口径
-
 1. **只补缺的**：先用与度量相同的判据（数字+单位同现）看现有用例覆盖了哪些
    取值，只补没覆盖的那个点。已经有人写了 7 天/72 小时，就不再补一遍。
 2. **动作要有据**：时间类阈值用本段推导出的动作（读/写都成立）；计数类阈值
@@ -19,83 +15,236 @@ V3.2 的三条纪律里，「每个阈值测三个点」是最能量化的一条
 3. **预期按需求判定**：越界就写「不能按该取值发起」，备注补「若实际是自动截断
    而非拒绝，本条应报缺陷」。以需求为准的断言，实现偏离时正是缺陷。
 """
-
 from __future__ import annotations
-
 import re
-
 from core.generator import thresholds as _th
 from core.generator.act_kind import accepted, is_read, no_effect
 from core.generator.case_skeleton import case as _case, pending as _pending
 from core.generator.action_plan import has_write_path
 from core.generator.threshold_span import is_backward, is_span, over_kind
-
 __all__ = ["build", "summary"]
-
 # 计数类阈值（行数/条数/个数）：超限表现为「超出部分不被处理」，不是「拒绝」。
 _CNT_UNITS = ("行", "条", "个", "项", "次")
 _FILE_ACTS = ("导入", "上传")
 _SEL_ACTS = ("勾选", "选择", "选中", "批量")
 # 以这些词结尾的作用域说的是**位置/呈现**而不是输入项（「查询结果返回」
 # 「定位呈现」），不能写成「把它设置为 N」。遇到就退回中性表述或转待澄清。
-_UNFIT_TAIL = ("返回", "展示", "显示", "结果", "列表", "页面", "反馈", "详情",
-               "统计", "控制", "说明", "提示", "面板", "区域")
-
-
+_UNFIT_TAIL = ("返回", "展示", "显示", "结果", "列表", "页面", "反馈", "详情", "统计", "控制", "说明", "提示", "面板", "区域")
+_MULTI_MARKS = re.compile(r"多选|复选|可勾选|至少选择|最多选择|选择\s*\d+\s*(?:位|个|项)")
+_TPL_RE = r"模板字段|模板校验|Excel 模板|导入模板|模板文件|模板对应列|模板列"
+_QUERY_RE = r"查询|搜索|筛选|检索"
+_FORM_RE = r"表单|提交|保存|新增|创建|报名|预约|申请|登记"
+_FORM_ACT_RE = r"提交|保存|确认|发布|新增|创建|预约|报名|申请|登记"
+_BAD_RE = r"填写|录入|输入|设置|展示|显示|配置"
+_COUNT_RE = r"数据|批量|上传|导入|处理|选择|展示|显示|结果|同时"
+_HANDLE_RE = r"仅解析|只解析|仅处理|只处理|截断|跳过|仅前|只取前"
+_REJECT_RE = r"拒绝上传|拒绝导入|整体拒绝|不允许上传|不允许导入|禁止上传|禁止导入|上传失败|导入失败"
+_FORM_ANY_RE = _FORM_RE + r"|确认|发布"
 def _fit(scope: str) -> str:
     """能当输入项用的作用域名；不能就返回空。"""
     s = str(scope or "").strip()
     return "" if (not s or s.endswith(_UNFIT_TAIL)) else s
-
-
-def _blob(cases) -> str:
-    return "\n".join(str(c.get(k) or "") for c in (cases or [])
-                     for k in ("用例标题", "测试步骤", "预期结果"))
-
-
+def _local(it: dict) -> str:
+    return f'{it.get("line") or ""} {it.get("clause") or ""}'
+def _ctx(it: dict) -> tuple[str, str]:
+    near = f'{it.get("scope") or ""} {it.get("clause") or ""}'
+    return near, f'{near} {it.get("line") or ""}'
+def _add_pending(out: list, stat: dict, title: str, msg: str, module: str, menu: str) -> None:
+    out.append(_pending(title, msg, module, menu, f"阈值待确认：{title}")); stat["pending"] += 1
+def _mode_of(it: dict, body: str, plan: dict) -> str:
+    """约束载体/输入方式：template/multi/rows/span_query/span_submit/number。"""
+    near, hay = _ctx(it)
+    unit = str(it.get("unit") or "")
+    if unit == "行" and re.search(r"上传|导入|文件|模板", hay):
+        return "rows"
+    if re.search(_TPL_RE, hay):
+        return "template"
+    if _MULTI_MARKS.search(hay):
+        return "multi"
+    if is_span(it):
+        if re.search(_QUERY_RE, near):
+            return "span_query"
+        if re.search(_FORM_ANY_RE, near):
+            return "span_submit"
+        if re.search(_QUERY_RE, hay) and not re.search(_FORM_ANY_RE, hay):
+            return "span_query"
+        act = str((plan or {}).get("action") or "")
+        return "span_query" if (act and is_read(act)) else "span_submit"
+    return "count" if (unit in _CNT_UNITS and re.search(_COUNT_RE, hay)) else "number"
+def _form_act(it: dict, body: str, plan: dict, strict: bool = False) -> str:
+    loc = _local(it); form = bool(strict and re.search(r"字段名\s*\|\s*类型\s*\|\s*必填", str(body or "")) and re.search(r"多选|复选|至少选择", loc))
+    w = next((w for hay in (loc, str(body or "")) for w in ("提交", "保存") if w in hay), ""); act = str((plan or {}).get("action") or "")
+    return w or ("提交" if re.search(r"校验拦截|校验不通过|校验失败|提交时|保存时|必填", loc) or form else act if re.fullmatch(_FORM_ACT_RE, act) else "" if strict else "提交")
+def _act_of(it: dict, body: str, plan: dict, mode: str) -> str:
+    near, hay = _ctx(it)
+    pa = str((plan or {}).get("action") or "")
+    if mode == "template":
+        return "导入" if "导入" in hay and "上传" not in hay else "上传"
+    if mode in ("multi", "span_submit"):
+        return _form_act(it, body, plan, strict=True)
+    if mode == "span_query":
+        return pa if pa and is_read(pa) else "查询"
+    if mode == "rows":
+        return next((w for w in ("上传", "导入") if w in hay),
+                    pa if pa in _FILE_ACTS else "上传")
+    if mode == "count" and (not _fit(it.get("scope")) or not has_write_path(hay)):
+        return ""
+    local = near if re.search(_QUERY_RE, near) or re.search(_FORM_RE, near) else hay
+    if re.search(_QUERY_RE, local):
+        return pa if pa and is_read(pa) else "查询"
+    if re.search(_FORM_RE, local):
+        return _form_act(it, local, plan)
+    if mode == "count" and (w := next((w for w in _FILE_ACTS + _SEL_ACTS if w in local), "")):
+        return w
+    if len(set(re.findall(rf"{_QUERY_RE}|{_FORM_ACT_RE}|上传|导入", str(body or "")))) > 1:
+        return ""
+    return pa if pa and not re.fullmatch(_BAD_RE, pa) else ""
+def _rows_policy(it: dict, body: str) -> str:
+    raw = str(it.get("raw") or "")
+    i = str(body or "").find(raw)
+    pool = f'{_local(it)} {it.get("source") or ""} {str(body or "")[i:i + 100] if raw and i >= 0 else ""}'
+    if re.search(_HANDLE_RE, pool): return "partial"
+    if re.search(_REJECT_RE, pool): return "reject"
+    return "unknown"
+def _case_text(c: dict, keys=("用例标题", "测试步骤")) -> str:
+    txt = re.sub(r"(?m)^\s*\d+、", "", "\n".join(str(c.get(k) or "") for k in keys))
+    return re.sub(r"\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?|\d{2}:\d{2}", " ", txt)
+def _value_hit(it: dict, v: int, txt: str) -> bool:
+    unit = str(it.get("unit") or ""); scope = str(it.get("scope") or "")
+    pre = r"(?<![\d.])(?<!超)(?<!超过)(?<!低于)(?<!小于)(?<!大于)(?<!高于)(?<!前)"
+    return bool((unit and re.search(pre + rf"{v}\s*{re.escape(unit)}", txt))
+                or (scope and scope in txt and re.search(pre + rf"{v}(?![\d.])", txt)))
+def _op_match(case: dict, mode: str, it: dict, act: str) -> bool:
+    txt = _case_text(case, ("用例标题", "测试步骤", "预期结果"))
+    steps, scope = _case_text(case), str(it.get("scope") or "")
+    if mode == "template":
+        return bool(re.search(r"上传|导入|模板|字段校验", txt))
+    if mode == "multi":
+        return bool(re.search(r"选择|勾选|清空", txt)) and not re.search(
+            rf"将「?{re.escape(scope)}」?\s*设置为\s*\d", steps)
+    if mode == "rows":
+        return bool(re.search(r"上传|导入", txt))
+    if mode in ("span_query", "span_submit"):
+        has_range = bool(re.search(r"开始时间|结束时间|时间范围|时间区间|至", steps))
+        return has_range and ((bool(re.search(_QUERY_RE, txt))) if mode == "span_query" else
+               (bool(re.search(_FORM_ANY_RE, txt)) and not re.search(r"导入|上传", steps)))
+    if re.search(_QUERY_RE, act):
+        return any(w in txt for w in _QUERY_MARKS)
+    if act and not re.fullmatch(_BAD_RE, act):
+        return act in txt or bool(re.search(_FORM_ACT_RE, txt))
+    return True
 def _missing(it: dict, hit: set[int]) -> list[tuple[int, bool]]:
     """还缺哪些点：[(取值, 是否越界)]，最多两个（端点一个、越界一个）。"""
     need, edge = _th.required_points(it)
     got = set(hit)
-    out: list[tuple[int, bool]] = []
-    for v in need:
-        if v not in got:
-            out.append((v, False))
+    out = [(v, False) for v in need if v not in got]
     if not (set(edge) & got) and edge:
-        # 区间两侧越界都要有（「恰好下限/上限」+「低于下限」+「超过上限」四点是
-        # 区间阈值的完整边界）；单向阈值一个越界点即完整。
-        out.extend([(v, True) for v in edge] if it["kind"] == "range"
-                   else [(edge[0], True)])
-    # 区间要三个点（下限/上限/越界），单向阈值两个点（端点/越界）就够。
+        out.extend([(v, True) for v in edge] if it["kind"] == "range" else [(edge[0], True)])
     return out[:4] if it["kind"] == "range" else out[:2]
-
-
-def _act_for(it: dict, body: str, plan: dict) -> str:
-    """这条阈值该由哪个动作触发；判不出来返回空（调用方转待澄清）。"""
-    unit = str(it.get("unit") or "")
-    act = str((plan or {}).get("action") or "")
-    if unit not in _CNT_UNITS:
-        return act or "查询"
-    # 计数类上限（行数/条数/个数）只能由写路径触发，且动作必须与阈值**同一行**
-    # ——按整段找动作会把「本段别处出现的导入」硬套到「同时展示上限」上
-    # （2026-11-04 实测：展示数量上限被配上【导入】，预期写成「导入成功」）。
-    clause = str(it.get("clause") or it.get("line") or body)
-    if not has_write_path(clause):
-        return ""
-    for w in _FILE_ACTS + _SEL_ACTS:
-        if w in clause:
-            return w
-    return act if act and not is_read(act) else ""
-
-
+def _hit(it: dict, existing, mode: str, act: str) -> set[int]:
+    return {v for v in _th.values_of(it) if any(
+        _value_hit(it, v, _case_text(c)) and _op_match(c, mode, it, act)
+        for c in existing or [])}
+def _template_one(it: dict, v: int, edge: bool, act: str, res: str,
+                  module: str, menu: str) -> dict:
+    scope = _fit(it.get("scope")) or str(it.get("scope") or it["raw"])
+    val, (side, limit) = _th.label(it, v), _edge_of(it, v)
+    lim, src = _th.label(it, limit), f"需求原文「{it['source'][:36]}」"
+    word = ("超过" if v > limit else "低于") if edge else "取"
+    if is_span(it):
+        span = (f"结束时间设为当前时刻，开始时间设为结束时间 − {val}" if is_backward(it)
+                else f"开始时间设为当前时刻，结束时间设为开始时间 + {val}")
+        fill = f"在「{scope}」对应列填写：{span}"
+    else:
+        unit = str(it.get("unit") or "")
+        fill = f"在「{scope}」对应列填入 {v}" + (f"（单位：{unit}）" if unit else "")
+    steps = [f"打开模板，{fill}，其余必填列填写合法数据后{act}模板。",
+             f"查看字段校验结果中该行「{scope}」的校验结论。"]
+    if not edge:
+        expects = [f"模板文件{act}后进入字段校验并展示逐行校验结果。",
+                   f"该行「{scope}」校验通过（取值等于需求{side} {lim}），不进入校验未通过列表。"]
+        note = f"{src}；模板内部字段在对应列填写后{act}校验，属合法取值；提示文案以实测为准"
+    else:
+        expects = [f"模板文件{act}后进入字段校验并展示逐行校验结果。",
+                   f"该行「{scope}」校验未通过，失败原因指向 {val} {word}需求写明的{side} {lim}，该行不进入后续处理。"]
+        note = f"{src}；模板内部字段在对应列填写后{act}校验，提示文案以实测为准"
+    title = f"【边界】{scope}-{word}{side}（{val}）时{'校验失败' if edge else '校验通过'}"
+    return _case(title, module, menu, steps, expects, "P1", note=note, act=act, res=res)
+def _multi_one(it: dict, v: int, edge: bool, act: str, res: str,
+               module: str, menu: str) -> dict:
+    scope = _fit(it.get("scope")) or str(it.get("scope") or it["raw"])
+    val, (side, limit) = _th.label(it, v), _edge_of(it, v)
+    lim, src = _th.label(it, limit), f"需求原文「{it['source'][:36]}」"
+    word = ("超过" if v > limit else "低于") if edge else "取"
+    pick = (f"在「{scope}」中选择 {v} 个有效项。" if v > 0 else
+            f"在「{scope}」中不选择任何项（或清空已选项）。")
+    steps = [f"进入包含「{scope}」的业务流程页面，打开对应的填写表单，并将其他必填项填写为合法值。",
+             pick, f"点击【{act}】。"]
+    if edge:
+        title = f"【边界】{scope}-{word}{side}（{val}）时被拦截"
+        msg = "页面提示选择数量超过上限。" if side == "上限" else "页面提示选择数量不足。"
+        expects = [f"「{scope}」已选项目数量为 {v}，{val} {word}需求写明的{side} {lim}，{msg}",
+                   no_effect(act, res)]
+        note = f"{src}；多选数量字段按选择/清空操作验证，提示文案以实测为准"
+    else:
+        title = f"【边界】{scope}-取{side}（{val}）时可正常使用"
+        expects = [f"「{scope}」中已选中 {v} 个有效项（{val}），满足需求{side} {lim}。",
+                   accepted(act, res)]
+        note = f"{src}；多选数量字段按选择操作验证，属合法取值"
+    return _case(title, module, menu, steps, expects, "P1", note=note, act=act, res=res)
+def _rows_one(it: dict, v: int, edge: bool, act: str, res: str,
+              module: str, menu: str, body: str) -> dict:
+    scope = _fit(it.get("scope")) or str(it.get("scope") or it["raw"])
+    val, (side, limit) = _th.label(it, v), _edge_of(it, v)
+    lim, src = _th.label(it, limit), f"需求原文「{it['source'][:36]}」"
+    word = ("超过" if v > limit else "低于") if edge else "取"
+    steps = [f"准备 {val}数据，点击【{act}】提交该模板文件（其余字段合法）。"]
+    if not edge:
+        expects = [f"文件上传成功，共 {val} 数据全部被解析，未提示超过上限。",
+                   "页面无错误提示，全部数据进入后续处理。"]
+        note = f"{src}；行数恰等于{side} {lim}，属合法取值；提示文案以实测为准"
+    elif _rows_policy(it, body) == "partial":
+        expects = [f"{val} 超过需求写明的{side} {lim}，系统仅解析前 {lim} 并忽略超出部分，提示超限；不按整个文件上传失败判定。"]
+        note = f"{src}；需求写明超限仅处理前 {lim}，不得断言整体上传失败"
+    else:
+        expects = [f"{val} 超过需求写明的{side} {lim}，文件整体上传被拒绝，所有数据均不被解析并提示超限。"]
+        note = f"{src}；需求写明超限整体拒绝上传，不得断言部分解析"
+    title = f"【边界】{scope}-{word if edge else '取'}{side}（{val}）"
+    return _case(title, module, menu, steps, expects, "P1", note=note, act=act, res=res)
+def _span_submit_one(it: dict, v: int, edge: bool, act: str, res: str,
+                     module: str, menu: str, body: str) -> dict | None:
+    scope = _fit(it.get("scope")) or str(it.get("scope") or it["raw"])
+    val, (side, limit) = _th.label(it, v), _edge_of(it, v)
+    lim, src = _th.label(it, limit), f"需求原文「{it['source'][:36]}」"
+    word = ("超过" if v > limit else "低于") if edge else "取"
+    obj = f"「{scope}」"
+    span = (f"将{obj}的结束时间设为当前时刻，开始时间设为结束时间 − {val}。" if is_backward(it)
+            else f"将{obj}的开始时间设为当前时刻，结束时间设为开始时间 + {val}。")
+    steps = [f"进入包含{obj}的业务流程页面，打开对应的填写表单，并将其他必填项填写为合法值。",
+             span, f"点击【{act}】。"]
+    if not edge:
+        expects = [f"{obj}跨度为 {val}，等于需求{side} {lim}，表单校验通过。", accepted(act, res)]
+        note = f"{src}；业务提交中的时间跨度约束，属合法取值"
+        title = f"【边界】{scope}-取{side}（{val}）可正常提交"
+    else:
+        kind = over_kind(it, body)
+        if kind == "unknown":
+            return None
+        if kind == "handle":
+            expects = [f"跨度 {val} {word}需求写明的{side} {lim}，按需求继续处理并放行。", accepted(act, res)]
+            title = f"【边界】{scope}-{word}{side}（{val}）由业务继续处理"
+        else:
+            expects = [f"跨度 {val} {word}需求写明的{side} {lim}，{obj}校验不通过，提交被拦截且记录未创建。",
+                       no_effect(act, res)]
+            title = f"【边界】{scope}-{word}{side}（{val}）时不可提交"
+        note = f"{src}；业务提交中的时间跨度按对应业务流程触发校验，提示文案以实测为准"
+    return _case(title, module, menu, steps, expects, "P1", note=note, act=act, res=res)
 def _edge_of(it: dict, v: int) -> tuple[str, int]:
     """越界值对应的是哪一侧、那一侧的上/下限是多少。"""
     if it["kind"] == "range":
         return ("上限", it["hi"]) if v >= it["hi"] else ("下限", it["lo"])
     side = "上限" if it["kind"] == "upper" else "下限"
     return side, int(it["value"])
-
-
 def _span_one(it: dict, v: int, edge: bool, act: str, res: str,
               module: str, menu: str, body: str = "") -> dict | None:
     """区间型阈值的边界用例。返回 None 表示需求没写超限表现、只能转待澄清。"""
@@ -106,14 +255,10 @@ def _span_one(it: dict, v: int, edge: bool, act: str, res: str,
     src = f"需求原文「{it['source'][:36]}」"
     word = ("超过" if v > limit else "低于") if edge else "取"
     obj = f"「{scope}」" if scope else "该时间范围"
-    hay = "".join(str(it.get(k) or "") for k in ("clause", "raw"))
-    if is_backward(it):
-        # 回溯型：终点钉在当前时刻，往前推 val
-        steps = [f"将{obj}的结束时间设为当前时刻，开始时间设为结束时间 − {val}。",
-                 f"点击【{act}】。"]
-    else:
-        steps = [f"将{obj}的开始时间设为当前时刻，结束时间设为开始时间 + {val}。",
-                 f"点击【{act}】。"]
+    # 回溯型终点钉在当前时刻往前推，普通跨度型从当前时刻往后推。
+    span = (f"结束时间设为当前时刻，开始时间设为结束时间 − {val}" if is_backward(it)
+            else f"开始时间设为当前时刻，结束时间设为开始时间 + {val}")
+    steps = [f"将{obj}的{span}。", f"点击【{act}】。"]
     if not edge:
         return _case(
             f"【边界】{scope or it['raw']}-取{side}（跨度 {val}）可正常查询", module, menu,
@@ -144,19 +289,24 @@ def _span_one(it: dict, v: int, edge: bool, act: str, res: str,
         [f"跨度 {val} {word}需求写明的{side} {lim}，{obj}出现校验反馈{tail}。",
          no_effect(act, res)],
         "P1", note=note, act=act, res=res)
-
-
 def _one(it: dict, v: int, edge: bool, act: str, res: str,
-         module: str, menu: str, body: str = "") -> dict:
-    """一条阈值边界用例。"""
+         module: str, menu: str, body: str = "", mode: str = "number") -> dict | None:
+    """一条阈值边界用例：先按约束载体/操作语义分流，再套对应模板。"""
+    if mode == "template":
+        return _template_one(it, v, edge, act, res, module, menu)
+    if mode == "multi":
+        return _multi_one(it, v, edge, act, res, module, menu)
+    if mode == "rows":
+        return _rows_one(it, v, edge, act, res, module, menu, body)
+    if mode == "span_submit":
+        return _span_submit_one(it, v, edge, act, res, module, menu, body)
     scope = _fit(it.get("scope"))
-    unit = str(it.get("unit") or "")
     val = _th.label(it, v)
     side, limit = _edge_of(it, v)
     lim = _th.label(it, limit)
     src = f"需求原文「{it['source'][:36]}」"
     word = ("超过" if v > limit else "低于") if edge else "取"
-    if unit in _CNT_UNITS:      # 计数类：超限表现为「超出部分不被处理」
+    if mode == "count":         # 数据计数：超限表现为「超出部分不被处理」
         obj = "数据"
         steps = [f"准备 {val}{obj}，点击【{act}】。"]
         tail = "无超限提示" if not edge else f"仅前 {lim} 被处理，并出现超限提示"
@@ -183,63 +333,57 @@ def _one(it: dict, v: int, edge: bool, act: str, res: str,
             note = f"{src}；取值等于{side} {lim}，属合法取值；文案以实测为准"
     return _case(title, module, menu, steps, expects, "P1", note=note,
                  act=act, res=res)
-
-
 def build(body: str, module: str = "", menu: str = "",
           plan: dict | None = None, existing: list[dict] | None = None,
           done: set | None = None) -> tuple[list[dict], dict]:
     """按本段阈值补边界用例；返回 (新增用例, 统计)。
-
     existing 传「已有用例」（模型稿 + 前面补全层产出的），用于只补缺的；
     done 传调用方的「已处理阈值」集合 —— 同一个阈值常在多个章节重复出现
     （本次实测某范围约束在两章各写一遍），不共享就会生成两份边界用例。
     """
     items = _th.extract(body)
-    blob = _blob(existing)
-    act_default = str((plan or {}).get("action") or "")
-    res = str((plan or {}).get("result") or "结果")
+    plan = plan or {}
+    act_default = str(plan.get("action") or "")
+    res = str(plan.get("result") or "结果")
     out: list[dict] = []
     stat = {"thresholds": len(items), "full": 0, "added": 0, "pending": 0,
             "missing": []}
     for it in items:
         key = (it["kind"], it["unit"], it.get("value"), it.get("lo"), it.get("hi"))
+        if done is not None and key in done:
+            continue
         if done is not None:
-            if key in done:
-                continue
             done.add(key)
-        miss = _missing(it, _th.count_hit(it, blob))
+        mode = _mode_of(it, body, plan)
+        act = _act_of(it, body, plan, mode)
+        miss = _missing(it, _hit(it, existing, mode, act))
         if not miss:
             stat["full"] += 1
             continue
-        act = _act_for(it, body, plan or {})
-        # 计数类阈值必须能指认「往哪儿放 N 行/条数据」：作用域取不出来，
-        # 说明这条阈值描述的是呈现结果而不是可录入项，硬造会写出点不动的步骤。
-        if act and str(it.get("unit") or "") in _CNT_UNITS \
-                and not _fit(it.get("scope")):
-            act = ""
+        if mode == "rows" and _rows_policy(it, body) == "unknown":
+            _add_pending(out, stat, f"待澄清：超限处理策略未定义：{it['raw']}",
+                f"需求写明「{it['source'][:40]}」，但未写明超过上限后的处理策略"
+                "（整体拒绝 / 仅解析前 N 行 / 截断 / 跳过非法行 / 提示），请补充", module, menu)
+            continue
         if not act:
-            c = _pending(
-                it["scope"] or it["raw"],
-                f"需求写明「{it['source'][:40]}」，但本段找不到触发该阈值的"
-                "写操作，超限后的表现（拒绝/截断/提示）无从判定，请补充操作路径与提示口径",
-                module, menu, f"阈值超限口径未定义：{it['raw']}")
-            out.append(c)
-            stat["pending"] += 1
+            msg = (f"需求写明「{it['source'][:40]}」，但找不到触发该阈值校验的业务提交操作"
+                   "（如保存、提交按钮），无法判断校验时机与结果，请补充字段所在页面及提交操作路径"
+                   if mode in ("multi", "span_submit") else
+                   f"需求写明「{it['source'][:40]}」，但找不到触发该阈值的业务操作"
+                   "（查询/提交等），无法判断校验时机与结果，请补充字段所在页面及执行操作")
+            _add_pending(out, stat, f"待澄清：阈值操作路径未定义：{it['raw']}", msg, module, menu)
             continue
         made: list[dict] | None = []
         for v, edge in miss:
-            c = _one(it, v, edge, act, res, module, menu, body)
-            if c is None:            # 需求连超限表现都没写 → 转待澄清，不编
+            c = _one(it, v, edge, act, res, module, menu, body, mode)
+            if c is None:
                 made = None
                 break
             made.append(c)
         if made is None:
-            out.append(_pending(
-                it["scope"] or it["raw"],
+            _add_pending(out, stat, f"待澄清：阈值超限口径未定义：{it['raw']}",
                 f"需求写明「{it['source'][:40]}」，但没写超限后的表现"
-                "（拒绝 / 截断 / 分段拼接 / 放行取整），越界用例无法判定，请确认口径",
-                module, menu, f"阈值超限口径未定义：{it['raw']}"))
-            stat["pending"] += 1
+                "（拒绝 / 截断 / 分段拼接 / 放行取整），越界用例无法判定，请确认口径", module, menu)
             continue
         out.extend(made)
         stat["added"] += len(made)
@@ -247,8 +391,6 @@ def build(body: str, module: str = "", menu: str = "",
     if not act_default and out:
         stat["no_act"] = True
     return out, stat
-
-
 def summary(stat: dict) -> str:
     """一行日志（进任务日志，评审可复核）。"""
     if not stat or not stat.get("thresholds"):
