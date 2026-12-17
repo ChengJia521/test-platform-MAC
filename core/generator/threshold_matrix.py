@@ -181,26 +181,26 @@ def _template_one(it: dict, v: int, edge: bool, act: str, res: str,
                   module: str, menu: str, body: str = "") -> dict:
     scope, val, side, limit, lim, src, word = _bound(it, v, edge)
     if is_span(it):
-        pool = f'{it.get("line") or ""} {it.get("clause") or ""}'
+        pool = _local(it)
         def col(tag: str) -> str:
             m = re.search(rf"([\u4e00-\u9fa5]{{1,4}}){tag}时间", pool)
             return re.sub(r"^(?:[在将为由从对按和与及中]|的)+", "", m.group(1) if m else "") + tag + "时间"
         sc, ec = col("开始"), col("结束")
         if _backward(it):
-            fill = (f"针对「{scope}」在「{sc}」对应列填入开始时间（结束时间设为当前时刻，开始时间设为结束时间 − {val}），"
-                    f"在「{ec}」对应列填入结束时间（设为当前时刻）")
+            fill = f"在同一行分别：在「{sc}」对应列填入开始时间（结束时间设为当前时刻，开始时间设为结束时间 − {val}），在「{ec}」对应列填入结束时间（设为当前时刻）"
         else:
-            fill = (f"针对「{scope}」在「{sc}」对应列填入开始时间（开始时间设为当前时刻），"
-                    f"在「{ec}」对应列填入结束时间（结束时间设为开始时间 + {val}）")
+            fill = f"在同一行分别：在「{sc}」对应列填入开始时间（开始时间设为当前时刻），在「{ec}」对应列填入结束时间（结束时间设为开始时间 + {val}）"
+        target = f"「{sc}」与「{ec}」组成的跨度"
     else:
-        unit = str(it.get("unit") or "")
-        fill = f"在「{scope}」对应列填入 {v}" + (f"（单位：{unit}）" if unit else "")
+        scope = next((f for f in re.findall(r"[^\s、，,；;：:（）()|。]+", "\n".join(l for l in body.splitlines() if re.search(_TPL_RE + r"|模板", l))) if f.startswith(scope) and len(f) > len(scope) and "跨度" not in f), scope)
+        target = f"「{scope}」"
+        fill = f"在「{scope}」对应列填入 {v}" + (f"（单位：{it.get('unit')}）" if it.get("unit") else "")
     steps = [f"打开模板，{fill}，其余必填列填写合法数据后{act}模板。",
-             f"查看字段校验结果中该行「{scope}」的校验结论。"]
+             f"查看字段校验结果中该行{target}的校验结论。"]
     expects = [f"模板文件{act}后进入字段校验并展示逐行校验结果。",
-               (f"该行「{scope}」校验通过（取值等于需求{side} {lim}），不进入校验未通过列表。"
+               (f"该行{target}校验通过（取值等于需求{side} {lim}），不进入校验未通过列表。"
                 if not edge else
-                f"该行「{scope}」校验未通过，失败原因指向 {val} {word}需求写明的{side} {lim}，该行不进入后续处理。")]
+                f"该行{target}校验未通过，失败原因指向 {val} {word}需求写明的{side} {lim}，该行不进入后续处理。")]
     note = f"{src}；模板内部字段在对应列填写后{act}校验，{'属合法取值' if not edge else '提示文案以实测为准'}"
     return _case(f"【边界】{scope}-{word}{side}（{val}）时{'校验失败' if edge else '校验通过'}",
                  module, menu, steps, expects, "P1", note=note, act=act, res=res)

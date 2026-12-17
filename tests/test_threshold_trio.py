@@ -340,7 +340,7 @@ def test_rework_real_commercial_rows_scope_and_generation():
     park = "\n".join(c["测试步骤"] for c in by_scope["停车时长"])
     park_exp = "\n".join(c["预期结果"] for c in by_scope["停车时长"])
     for minute in ("5", "10000", "4", "10001"):
-        assert f"在「停车时长」对应列填入 {minute}（单位：分钟）" in park
+        assert f"在「停车时长阈值[分钟]」对应列填入 {minute}（单位：分钟）" in park
     assert "上传模板" in park and "查看字段校验结果" in park
     assert "设置为" not in park and "点击【开始查询】" not in park
     assert "低于需求写明的下限 5分钟" in park_exp
@@ -822,12 +822,19 @@ def test_3a_r1_template_span_uses_real_columns_and_history_anchor():
     assert len(span_cases) == 2
     for c in span_cases:
         steps = c["测试步骤"]
+        expects = c["预期结果"]
         assert "在「查询开始时间」对应列填入开始时间" in steps
         assert "在「查询结束时间」对应列填入结束时间" in steps
+        assert "在同一行分别" in steps
         assert "「查询时段」对应列" not in steps
+        assert "该行「查询时段」" not in expects
+        assert "该行「查询开始时间」与「查询结束时间」组成的跨度" in expects
         assert "结束时间设为当前时刻" in steps and "开始时间设为结束时间 −" in steps
     park = [c for c in cases if "停车时长" in c["用例标题"]]
     assert len(park) == 4
+    for c in park:
+        assert "在「停车时长阈值[分钟]」对应列填入" in c["测试步骤"]
+        assert "「停车时长」对应列填入" not in c["测试步骤"]
     # 无历史约束的普通模板时间跨度保留向后构造。
     plain = "| 模板字段：活动开始时间、活动结束时间 | 模板字段校验 | 活动时间跨度不超过7天 | 上传模板后校验 |"
     cases, _ = threshold_matrix.build(plain, "活动", "", {"action": "上传"})
@@ -840,6 +847,11 @@ def test_3a_r1_template_span_uses_real_columns_and_history_anchor():
     cases, _ = threshold_matrix.build(other, "课程", "", {"action": "上传"})
     steps = _all(cases)
     assert "在「课程开始时间」对应列填入开始时间" in steps and "在「课程结束时间」对应列填入结束时间" in steps
+    # 模板真实字段名随需求变化，不依赖具体业务词。
+    renamed = "| 模板字段：课程名称（必填）、课程时长阈值[秒]（选填） | 模板字段校验 | 课程时长阈值[秒]：5~10000； |"
+    cases, _ = threshold_matrix.build(renamed, "课程", "", {"action": "上传"})
+    assert len(cases) == 4
+    assert all("在「课程时长阈值[秒]」对应列填入" in c["测试步骤"] for c in cases)
 
 
 def test_3a_r1_expectation_timing_matches_steps():
