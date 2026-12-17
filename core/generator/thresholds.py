@@ -1,11 +1,8 @@
 # -*- coding: utf-8 -*-
 """需求数字阈值抽取（生成与门禁共用）：只约束可编辑/输入边界，跳过输出格式与示例。"""
-
 from __future__ import annotations
-
 import re
 __all__ = ["extract", "values_of", "label", "unit_key", "count_hit", "required_points", "UPPER_WORDS", "LOWER_WORDS"]
-
 _UNITS = ("个半月", "个?月", "小时", "分钟", "天", "日", "秒", "行", "条", "个", "项", "次", "位", "年", "H", "h")
 _UNIT_RE = re.compile(r"(" + "|".join(_UNITS) + r")")
 _ITEM = re.compile(r"(\d{1,6})\s*(" + "|".join(_UNITS) + r")")
@@ -15,7 +12,6 @@ _LEN_AFTER_RANGE = re.compile(r"\s*位?\s*(?:字符|汉字|数字|字母|字|数
 _UNIT_AFTER = re.compile(r"\s*(" + "|".join(_UNITS) + r")")
 _DECLARED = re.compile(r"(?:单位|计量单位)\s*[:：]?\s*(" + "|".join(_UNITS) + r")")
 _BRACKET = re.compile(r"[\[（(【]\s*(" + "|".join(_UNITS) + r")\s*[\]）)】]")
-
 _RANGE_WORDS = ("范围", "区间", "介于", "取值", "限制", "阈值", "填写", "输入")
 UPPER_WORDS = ("≤", "<=", "不超过", "不多于", "最多", "至多", "上限", "最长",
                "以内", "以下", "超过", "超出", "封顶")
@@ -33,7 +29,6 @@ _FIELD_DECL_RE = re.compile(
     r"(?<![\u4e00-\u9fffA-Za-z0-9_/])([A-Za-z\u4e00-\u9fff][A-Za-z0-9_/\u4e00-\u9fff]{1,19})\s*(?:[\[【(（][^\]】)）]{1,16}[\]】)）])?\s*[:：]")
 _ALIAS = {"日": "天", "h": "小时", "H": "小时", "分": "分钟", "个月": "月", "个半月": "月"}
 _VERBS = ("查询", "搜索", "筛选", "查看", "预览", "下载", "上传", "导入", "导出", "保存", "提交", "新增", "添加", "删除", "编辑", "修改", "刷新", "发布", "填写", "选择", "设置", "输入", "录入", "勾选")
-
 _OUT_RE = re.compile(r"自动(?:生成|产生|编号|创建|写入|计算|回填|带出|填充|赋值|刷新|判断|汇总|统计)|系统(?:自动)?(?:生成|产生|编号|创建|写入|计算|回填|带出|填充|赋值|刷新|判断|汇总|统计)|由系统|后台(?:生成|写入|计算|处理)|默认(?:生成|带出)|计算(?:得出|生成|结果)|(?<![不未])生成|只读|禁用|置灰|非可编辑|回显|(?:不可|不能|不允许|禁止|无法)(?:修改|编辑|更改|变更|输入|填写|改)|仅(?:展示|显示|查看|供展示|供查看)|只(?:展示|显示|查看)|仅供(?:展示|显示|查看)")
 _IN_RE = re.compile(r"(?:(?<![不无非未])(?:可|允许|支持|能)(?:输入|编辑|填写|修改|录入|设置|选择|多选|单选|勾选)|手动(?:输入|填写|录入|设置|修改)|用户(?:输入|填写|录入|选择)|输入框|录入项|(?<![不无非未])可(?:改|维护)|编辑(?:时|可))")
 _NEG_ACTION_RE = re.compile(r"(?:不可|不得|不能|禁止|无法|不允许|无需|不用)(?:输入|编辑|填写|修改|录入|设置|选择|上传|导入|查询|搜索|筛选|查看|删除|提交|保存|新增|添加|创建|勾选)")
@@ -50,11 +45,9 @@ _RO_CHK_RE = re.compile(r"只读|不可(?:修改|编辑|更改|改|变)|不能(?
 _WORDS = lambda t: tuple(sorted(set(str(t).split("|")), key=len, reverse=True))
 _BOUNDARY_STRIP = _WORDS("不得超过|不得低于|不得高于|不得少于|不得多于|不高于|不低于|不多于|不少于|" + "|".join(UPPER_WORDS + LOWER_WORDS))
 _META_WORDS = set(_STRIP) | (set(_META_TAIL) - {"备注"}) | set("取值|结果|列表|数据|信息|内容|记录|阈值|示例|条件|字段|项目".split("|"))
-
 def unit_key(unit: str) -> str:
     """同义单位归一（H/h→小时、日→天、个月→月），只用于比较，不改原文写法。"""
     return _ALIAS.get(str(unit or ""), str(unit or ""))
-
 def _window(body: str, start: int, end: int, left: int = 14, right: int = 8) -> tuple[str, str]:
     seg = body[max(0, start - left):start]
     for p in _PUNC:
@@ -67,7 +60,6 @@ def _window(body: str, start: int, end: int, left: int = 14, right: int = 8) -> 
         if k >= 0:
             tail = tail[:k]
     return seg.strip(), tail.strip()
-
 def _kind(pre: str, post: str) -> str:
     both = pre + post
     up = any(w in both for w in UPPER_WORDS)
@@ -80,7 +72,6 @@ def _kind(pre: str, post: str) -> str:
     if up and low:
         return "upper" if any(w in pre for w in UPPER_WORDS) else "lower"
     return ""
-
 def _clean_scope(text: str) -> str:
     s = str(text or "").strip(" ：:、-—·")
     for p in _STRIP:
@@ -102,11 +93,8 @@ def _clean_scope(text: str) -> str:
             or _ACTION_ONLY_RE.match(s) or any(w in s for w in _BOUNDARY_STRIP if len(w) >= 2)):
         return ""
     return s
-
 def _is_action_name(name: str) -> bool:
-    s = str(name or "")
-    return any(s.endswith(v) for v in _VERBS)
-
+    return any(str(name or "").endswith(v) for v in _VERBS)
 def _scope_of(line: str, pre: str, fields: dict[str, str] | None = None, start: int | None = None) -> str:
     raw = str(line or "").strip()
     row_name = ""
@@ -120,13 +108,26 @@ def _scope_of(line: str, pre: str, fields: dict[str, str] | None = None, start: 
                 cand = trig if _clean_scope(trig) and 2 <= len(trig) <= 14 else _clean_scope(trig)
             if cand and not _ROW_META_RE.search(cand) and not _ROW_META_RE.search(cell0) and not _is_action_name(cand):
                 row_name = cand
-    local = _local_field(raw, start)
-    if local:
-        return local
+    if start is not None:
+        head = raw[:start]
+        if "|" in head:
+            head = head.rsplit("|", 1)[-1]
+        for m in reversed(list(_FIELD_DECL_RE.finditer(head))):
+            n = m.group(1); c = _clean_scope(n)
+            if (not _is_action_name(n) and not _ROW_META_RE.search(n) and not n.endswith("字段")
+                    and c and start - m.end() <= 80):
+                return c
+    blocks = _table_field_blocks(line)
+    if len(blocks) > 1:
+        for seg_start, seg_end, seg_name in blocks:
+            if seg_start <= (start or 0) < seg_end:
+                return seg_name
     if fields and start is not None:
         hits = [(m.end(), n) for n in fields for m in re.finditer(re.escape(n), raw[:start])]
         if hits:
             return max(hits)[1]
+    if row_name and not _is_action_name(row_name):
+        return row_name
     head = raw[:start] if start is not None else pre
     colons = list(re.finditer(r"[：:]", head))
     if colons and start is not None and start - colons[-1].end() <= 40:
@@ -142,54 +143,66 @@ def _scope_of(line: str, pre: str, fields: dict[str, str] | None = None, start: 
         best = max((x for x in parts if x), key=len, default="")
         if best:
             return best
-    if row_name and not _is_action_name(row_name):
-        return row_name
     scope = _clean_scope(pre)
     if scope or start is None:
         return scope
     return _subject_of(raw[:start], fields or {})
-
-def _local_field(line: str, start: int | None) -> str:
-    if start is None:
-        return ""
-    head = str(line or "")[:start]
-    if "|" in head:
-        head = head.rsplit("|", 1)[-1]
-    found = ""
-    for m in _FIELD_DECL_RE.finditer(head):
-        raw_name = m.group(1)
-        if (_is_action_name(raw_name) or _ROW_META_RE.search(raw_name)
-                or raw_name.endswith("字段")):
+_CELL_SKIP = "可选|必填|选填|文本|数字|输入框|日期|时间|日期时间|下拉|多选|单选|正整数|非空|是|否|只读|可编辑|无|有|文件|说明|备注|类型|必填项"
+def _table_field_blocks(line: str) -> list[tuple[int, int, str]]:
+    if not str(line or "").lstrip().startswith("|"):
+        return []
+    fields: list[tuple[int, int, str]] = []
+    for m in re.finditer(r"\|([^|]+)", line):
+        raw = re.sub(r"\[[^\]]*\]|【[^】]*】|（[^）]*）|\([^)]*\)", "", m.group(1)).strip("：: ")
+        if (not raw or raw in _CELL_SKIP.split("|") or re.search(r"[：:0123456789~～≤≥<>，,;；。/\\\s]", raw)
+                or re.search(r"(?:选择器|控件|按钮|拦截|提示|报错|异常|失败|成功|通过|拒绝|允许|展示|隐藏|可用)$", raw)
+                or _UNIT_RE.fullmatch(raw) or _ROW_META_RE.search(raw)
+                or _is_action_name(raw) or not _clean_scope(raw)):
             continue
-        cand = _clean_scope(raw_name)
-        if cand and start - m.end() <= 80:
-            found = cand
-    return found
-
-def _declared_unit(line: str, span_end: int) -> str:
+        fields.append((m.start(1), m.end(1), _clean_scope(raw)))
+    return [(s, fields[i + 1][0] if i + 1 < len(fields) else len(line), name)
+            for i, (s, _end, name) in enumerate(fields)]
+def _unit_segment(line: str, start: int) -> tuple[int, int]:
+    decls = [(m.start(), m.end()) for m in _FIELD_DECL_RE.finditer(line)
+             if m.group(1) not in ("单位", "计量单位") and not _is_action_name(m.group(1))
+             and not _ROW_META_RE.search(m.group(1)) and not m.group(1).endswith("字段")
+             and _clean_scope(m.group(1))]
+    prev, nxt = [d for d in decls if d[0] <= start], [d for d in decls if d[0] > start]
+    if prev:
+        return prev[-1][0], nxt[0][0] if nxt else len(line)
+    if str(line).lstrip().startswith("|"):
+        for a, b, _ in _table_field_blocks(line):
+            if a <= start < b:
+                return a, b
+        return 0, nxt[0][0] if nxt else len(line)
+    left = max((line.rfind(p, 0, start) for p in "；;。\n"), default=-1)
+    rights = (line.find(p, start) for p in "；;。\n")
+    return left + 1, min((r for r in rights if r >= 0), default=len(line))
+def _declared_unit(line: str, span_end: int, span_start: int | None = None) -> str:
     m = _UNIT_AFTER.match(line, span_end)     # 数字与单位之间允许空格
     if m:
         return unit_key(m.group(1))
-    prior = line[:span_end].rsplit("|", 1)[-1]
-    for pat in (_BRACKET, _DECLARED):
-        found = list(pat.finditer(prior))
-        if found:
-            return unit_key(found[-1].group(1))
-    return ""
-
+    if span_start is None:
+        prior = line[:span_end].rsplit("|", 1)[-1]
+        found = list(_BRACKET.finditer(prior)) or list(_DECLARED.finditer(prior))
+        return unit_key(found[-1].group(1)) if found else ""
+    a, b = _unit_segment(line, span_start)
+    segment = line[a:b]
+    brackets = list(_BRACKET.finditer(segment[:max(0, span_end - a)]))
+    if brackets:
+        return unit_key(brackets[-1].group(1))
+    declared = list(_DECLARED.finditer(segment))
+    return unit_key(min(declared, key=lambda d: abs(d.start() + a - span_end)).group(1)) if declared else ""
 def _add(out: list, seen: set, it: dict) -> None:
     key = (it["kind"], it["unit"], it.get("value"), it.get("lo"), it.get("hi"))
     if key in seen:
         return
     seen.add(key)
     out.append(it)
-
 def _action_hit(text: str) -> bool:
     return bool(_IN_RE.search(text) or _ACTION_RE.search(_NEG_ACTION_RE.sub("", text)))
-
 def _field_modes(text: str) -> dict[str, str]:
-    from core.generator import boundary_spec as _bs
-    from core.generator import req_structure as _rs
+    from core.generator import boundary_spec as _bs, req_structure as _rs
     try:
         parsed = _rs.parse(str(text or ""))
     except Exception:
@@ -197,29 +210,25 @@ def _field_modes(text: str) -> dict[str, str]:
     modes: dict[str, str] = {}
     for f in parsed.get("fields") or []:
         name = str(f.get("name") or "").strip()
-        if not name:
-            continue
+        if not name: continue
         meta = f'{f.get("control", "")} {f.get("required", "")} {f.get("default", "")}'
         ro = (bool(_SYS_RE.match(str(f.get("required") or "").strip()))
               or bool(_OUT_RE.search(meta)) or bool(_RO_CHK_RE.search(str(f.get("check") or "")))
               or _bs._kind(meta, str(f.get("value") or "")) == "readonly")
         modes[name] = "in" if not ro or modes.get(name) == "in" else "ro"
     return modes
-
 def _row_info(line: str, fields: dict[str, str]) -> tuple[str, str]:
     if not str(line or "").strip().startswith("|"):
         return "", ""
     cells = [c.strip() for c in line.strip().strip("|").split("|")
              if c.strip() and not re.fullmatch(r"[\s:\-—]+", c.strip())]
-    if not cells:
-        return "", ""
+    if not cells: return "", ""
     name = _clean_scope(re.sub(r"[【\[（(].*?[】\]）)]", "", cells[0]).strip("：:"))
     ro = any(_OUT_RE.search(c) or _BEHAVIOR_RE.search(c) or _CELL_RO_RE.match(c.strip())
              for c in cells)
     inn = any(_action_hit(c) for c in cells)
     mode = "mixed" if ro and inn else "ro" if ro else "in" if inn else fields.get(name, "")
     return mode, name
-
 def _clause_spans(line: str):
     st = 0
     for m in list(re.finditer(r"[，,；;。|｜\n]", line)) + [None]:
@@ -227,7 +236,6 @@ def _clause_spans(line: str):
         if en > st:
             yield st, en, line[st:en]
         st = m.end() if m else len(line)
-
 def _subject_of(clause: str, fields: dict[str, str]) -> str:
     names = [n for n, m in fields.items() if m == "ro" and n in clause]
     if names:
@@ -239,7 +247,6 @@ def _subject_of(clause: str, fields: dict[str, str]) -> str:
     m = re.search(r"(?:自动|系统)生成(?:的)?([A-Za-z\u4e00-\u9fff]"
                   r"[A-Za-z\u4e00-\u9fff0-9/]{1,14})", clause)
     return _clean_scope(m.group(1)) if m else ""
-
 def _constraint_mode(line: str, start: int, end: int,
                      fields: dict[str, str], scope: str, row_mode: str) -> str:
     state = out_subject = ""
@@ -295,12 +302,10 @@ def _constraint_mode(line: str, start: int, end: int,
         elif has_in or act:
             state = "in"
     return "unknown"
-
 def _ambiguous_constraint(scope: str, unit: str, clause: str,
                           fields: dict[str, str]) -> bool:
     return ((unit == "位" or (bool(scope) and bool(_CNT_RE.match(unit))))
             and not _action_hit(clause) and fields.get(scope) != "in")
-
 def extract(text: str) -> list[dict]:
     """需求原文 → 阈值列表（有序、去重）。"""
     out: list[dict] = []
@@ -323,8 +328,8 @@ def extract(text: str) -> list[dict]:
             if not any(w in pre + post for w in _RANGE_WORDS + UPPER_WORDS
                        + LOWER_WORDS):
                 continue
-            unit = _declared_unit(line, m.end())
             scope = _scope_of(line, pre, fields, m.start())
+            unit = _declared_unit(line, m.end(), m.start())
             clause = _clause(line, m.start(), m.end())
             if _constraint_mode(line, m.start(), m.end(), fields, scope,
                                 row_mode) == "out":
@@ -357,16 +362,13 @@ def extract(text: str) -> list[dict]:
                              "line": line, "clause": clause,
                              "source": _snip(line, m.start(), m.end())})
     return out
-
 def _clause(body: str, start: int, end: int) -> str:
     left = max(body.rfind(p, 0, start) for p in _PUNC) if body[:start] else -1
     rights = [body.find(p, end) for p in _PUNC]
     right = min([r for r in rights if r >= 0], default=len(body))
     return body[left + 1:right].strip()
-
 def _snip(line: str, start: int, end: int, pad: int = 10) -> str:
     return re.sub(r"\s+", " ", line[max(0, start - pad):end + pad]).strip()
-
 def values_of(it: dict) -> list[int]:
     """这条阈值必须出现的取值（trio）：区间=两端点+两侧越界，单向=端点+越界。"""
     if it["kind"] == "range":
@@ -375,11 +377,9 @@ def values_of(it: dict) -> list[int]:
     if it["kind"] == "lower":
         return [v] + ([v - 1] if v - 1 >= 0 else [])
     return [v, v + 1]
-
 def label(it: dict, value: int) -> str:
     """取值 + 单位，写成需求里那种能直接照做的形式。"""
     return f"{value}{it.get('unit') or ''}"
-
 def required_points(it: dict) -> tuple[list[int], list[int]]:
     """(必须有的取值, 至少命中一个的越界取值)——生成与度量共用。"""
     if it["kind"] == "range":
@@ -388,7 +388,6 @@ def required_points(it: dict) -> tuple[list[int], list[int]]:
     if it["kind"] == "lower":
         return [v], [x for x in (v - 1,) if x >= 0]
     return [v], [v + 1]
-
 def count_hit(it: dict, blob: str) -> set[int]:
     """用例正文命中这条阈值的取值（数字+单位同现，只看数字会误判）。"""
     unit = re.escape(str(it.get("unit") or ""))
