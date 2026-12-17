@@ -1059,7 +1059,9 @@ def test_3a_r1_round2_ambiguous_short_name_and_expected_direction():
 
 def test_3a_r1_round2_generated_roundtrip_and_generic_business():
     for text in (ROWS_R2, PARK_TPL_R1,
-                 "| 模板字段：查询开始时间（必填）、查询结束时间（必填） | 模板字段校验 | 查询时段跨度：≤ 7天； | 上传模板后校验 |"):
+                 "| 模板字段：查询开始时间（必填）、查询结束时间（必填） | 模板字段校验 | 查询时段跨度：≤ 7天； | 上传模板后校验 |",
+                 "| 模版下载 | .xlsx 文件 | 模板字段：查询开始时间（必填）、查询结束时间（必填）； |\n"
+                 "| 模板字段校验 | -- | 查询时段跨度：≤ 7天； |"):
         generated, _ = threshold_matrix.build(text, "通用", "", {"action": "上传"})
         again, stat = threshold_matrix.build(text, "通用", "", {"action": "上传"}, existing=generated)
         assert generated and again == [] and stat["full"] == 1

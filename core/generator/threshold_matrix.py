@@ -169,7 +169,7 @@ def _tpl_aliases(it: dict, c: dict, body: str) -> set[str]:
     if len(suf) >= 2:
         names.add(scope + suf)
         if sum(1 for n in toks if n.endswith(suf)) <= 1: names.add(suf)
-    if is_span(it): names |= set(re.findall(r"[\u4e00-\u9fa5]{1,6}(?:开始时间|结束时间)", lines + "\n" + str(c)))
+    if is_span(it): names |= {"开始时间", "结束时间"} | set(re.findall(r"[\u4e00-\u9fa5]{1,6}(?:开始时间|结束时间)", lines + "\n" + str(c)))
     return names
 def _tpl_values(it: dict, c: dict, body: str) -> dict[int, set[int]]:
     aliases = _tpl_aliases(it, c, body)
@@ -179,7 +179,7 @@ def _tpl_values(it: dict, c: dict, body: str) -> dict[int, set[int]]:
     _, toks = _tpl_toks(body)
     oth = "|".join(re.escape(n) for n in sorted(toks - aliases, key=len, reverse=True) if len(n) >= 2)
     oth = (oth + "|" if oth else "") + r"其他字段|其余字段|另一字段|非目标字段"
-    brk = re.compile(rf"(?:{oth})|[，,、；;]\s*[\u4e00-\u9fa5]{{2,8}}(?:字段)?\s*(?:为|设为|设置为|[:：=])")
+    brk = re.compile(rf"(?:{oth})|[，,、；;]\s*(?!(?:{are})\s*(?:为|设为|设置为|[:：=]))[\u4e00-\u9fa5]{{2,8}}(?:字段)?\s*(?:为|设为|设置为|[:：=])")
     for line in _case_text(c, _KEYS).splitlines():
         for sent in re.split(r"[。；;]", line):
             if re.search(r"页面|表单|查询条件", sent) and not re.search(r"对应列|模板中|模板文件|模板对应列|第\s*\d+\s*行|模板字段|模板校验|模板列", sent): continue
