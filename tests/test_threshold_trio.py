@@ -1078,3 +1078,94 @@ def test_3a_r1_round2_generated_roundtrip_and_generic_business():
     cases, _ = threshold_matrix.build(course, "课程", "", {"action": "上传"}, existing=ex_course)
     ts = _all(cases, "用例标题")
     assert "（2秒）" not in ts and "（50秒）" not in ts and "（1秒）" in ts and "（51秒）" in ts
+
+
+# ------------------------------------------------ 第3A-R1 第三轮：行数输入归属与覆盖判定
+
+ROWS_R3 = "订单批量上传：单次最多上传100行，超过100行仅解析前100行，不整体拒绝。"
+
+
+def _titles_for(req, case):
+    cases, _ = threshold_matrix.build(req, "通用", "", {"action": "上传"}, existing=[case])
+    return _all(cases, "用例标题")
+
+
+def test_3a_r1_rows_precondition_binds_uploaded_file_only():
+    # 前置里没被上传的模板行数不是本次输入证据。
+    other = {"用例标题": "仅上传小模板", "前置条件": "已准备A模板100行、B模板10行",
+             "测试步骤": "1、仅上传B模板（10行）。\\n2、查看解析行数。",
+             "预期结果": "解析成功10行，无超限提示。"}
+    assert "（100行）" in _titles_for(ROWS_R3, other)
+    # 多份文件、无法绑定上传对象：不得认定已覆盖。
+    ambiguous = {"用例标题": "不确定上传哪份模板", "前置条件": "已准备A模板100行、B模板101行",
+                 "测试步骤": "1、将其中一个模板上传到模板上传页。\\n2、查看解析结果。",
+                 "预期结果": "已上传模板，解析结果待查看。"}
+    ts = _titles_for(ROWS_R3, ambiguous)
+    assert "（100行）" in ts and "（101行）" in ts
+    # 同名文件的前置与上传绑定后算输入；不同名不算。
+    same = {"用例标题": "同名模板上传", "前置条件": "已准备「批量模板」文件，其中含101行数据。",
+            "测试步骤": "1、上传「批量模板」文件。",
+            "预期结果": "1、提示超100行，仅成功解析前100行。"}
+    ts = _titles_for(ROWS_R3, same)
+    assert "（101行）" not in ts and "（100行）" in ts
+    diff = dict(same, 前置条件="已准备「其他模板」文件，其中含101行数据。")
+    assert "（101行）" in _titles_for(ROWS_R3, diff)
+
+
+def test_3a_r1_rows_display_and_statistics_do_not_cover():
+    base = {"用例标题": "上传101行查看结果", "测试步骤": "1、上传包含101行数据的模板。"}
+    shown = dict(base, 预期结果="列表仅展示前100行，第101行不解析、不展示。")
+    assert "（101行）" in _titles_for(ROWS_R3, shown)
+    stats = dict(base, 预期结果="页面展示统计结果，未明确成功解析条数。")
+    assert "（101行）" in _titles_for(ROWS_R3, stats)
+    hint = dict(base, 预期结果="提示模板上传数据超100行。")
+    assert "（101行）" in _titles_for(ROWS_R3, hint)
+    # 第101行/步骤101/统计101条/展示100行/解析前100行都不是输入行数。
+    noise = {"用例标题": "上传普通模板", "测试步骤": "1、上传普通模板。",
+             "预期结果": "第101行不展示；步骤101完成；统计101条；展示100行；解析前100行。"}
+    assert threshold_matrix._row_counts(noise) == set()
+
+
+def test_3a_r1_rows_policy_conflicts_generate_correction():
+    steps = "1、上传101行模板。\\n2、查看提示与解析结果。"
+    wrong = ["101行全部解析成功，无超限提示。", "提示超限且整体拒绝，0行解析成功。",
+             "提示超限，仅解析前50行。", "提示模板上传数据超100行。"]
+    for exp in wrong:
+        assert "（101行）" in _titles_for(ROWS_R3, {"用例标题": "上传101行", "测试步骤": steps, "预期结果": exp}), exp
+    ok = {"用例标题": "上传101行", "测试步骤": steps,
+          "预期结果": "提示模板上传数据超100行，当前仅成功解析前100行数据。"}
+    assert "（101行）" not in _titles_for(ROWS_R3, ok)
+    # 策略是整体拒绝时，部分解析与全部解析都算错误预期。
+    reject = "订单批量上传：单次最多上传100行，超过100行则拒绝上传。"
+    assert "（101行）" in _titles_for(reject, {"用例标题": "上传101行", "测试步骤": steps,
+                                             "预期结果": "提示超限，仅解析前100行。"})
+    assert "（101行）" not in _titles_for(reject, {"用例标题": "上传101行", "测试步骤": steps,
+                                                 "预期结果": "提示超限且整体拒绝，0行解析成功。"})
+
+
+def test_3a_r1_rows_no_upload_action_no_input():
+    case = {"用例标题": "打开101行模板查看说明未上传", "前置条件": "本地已有101行模板，尚未上传",
+            "测试步骤": "1、打开本地101行模板并查看模板上方说明。\\n2、不上传模板。",
+            "预期结果": "看到模板说明，未执行上传。"}
+    assert "（101行）" in _titles_for(ROWS_R3, case)
+
+
+def test_3a_r1_rows_generic_thresholds_and_business():
+    for limit, biz in ((30, "设备记录"), (200, "课程学时")):
+        req = f"{biz}批量上传：单次最多上传{limit}行，超过{limit}行仅解析前{limit}行。"
+        edge = limit + 1
+        bad = {"用例标题": "上传", "测试步骤": f"1、上传{edge}行{biz}模板。",
+               "预期结果": f"{edge}行全部解析成功。"}
+        assert f"（{edge}行）" in _titles_for(req, bad)
+        good = {"用例标题": "上传", "测试步骤": f"1、上传{edge}行{biz}模板。",
+                "预期结果": f"提示超{limit}行，仅解析前{limit}行。"}
+        assert f"（{edge}行）" not in _titles_for(req, good)
+
+
+def test_3a_r1_rows_generated_roundtrip_idempotent():
+    for req in (ROWS_R3, "商品批量上传：单次最多上传200行。",
+                "订单批量上传：单次最多上传100行，超过100行则拒绝上传。"):
+        generated, _ = threshold_matrix.build(req, "通用", "", {"action": "上传"})
+        again, stat = threshold_matrix.build(req, "通用", "", {"action": "上传"}, existing=generated)
+        assert [c for c in again if not c["用例标题"].startswith("T-xx")] == []
+        assert stat["added"] == 0 or all(c["用例标题"].startswith("T-xx") for c in again)

@@ -37,7 +37,7 @@ _FORM_RE = r"表单|提交|保存|新增|创建|报名|预约|申请|登记"
 _FORM_ACT_RE = r"提交|保存|确认|发布|新增|创建|预约|报名|申请|登记"
 _BAD_RE = r"填写|录入|输入|设置|展示|显示|配置"
 _COUNT_RE = r"数据|批量|上传|导入|处理|选择|展示|显示|结果|同时"
-_HANDLE_RE = r"仅解析|只解析|仅处理|只处理|截断|跳过|仅前|只取前"
+_HANDLE_RE = r"仅解析|只解析|仅成功解析|只成功解析|仅处理|只处理|截断|跳过|仅前|只取前"
 _REJECT_RE = r"拒绝上传|拒绝导入|整体拒绝|不允许上传|不允许导入|禁止上传|禁止导入|上传失败|导入失败"
 _FORM_ANY_RE = _FORM_RE + r"|确认|发布"
 def _fit(scope: str) -> str:
@@ -84,9 +84,8 @@ def _act_of(it: dict, body: str, plan: dict, mode: str) -> str:
     return pa if pa and not re.fullmatch(_BAD_RE, pa) else ""
 def _rows_policy(it: dict, body: str) -> str:
     raw = str(it.get("raw") or ""); i = str(body or "").find(raw)
-    pool = f'{_local(it)} {it.get("source") or ""} {str(body or "")[i:i + 100] if raw and i >= 0 else ""}'
-    if re.search(_HANDLE_RE, pool): return "partial"
-    return "reject" if re.search(_REJECT_RE, pool) else "unknown"
+    pool = re.sub(r"不(?:会)?(?:整体拒绝|拒绝上传|拒绝导入|拒绝)", "", f'{_local(it)} {it.get("source") or ""} {str(body or "")[i:i + 100] if raw and i >= 0 else ""}')
+    return "partial" if re.search(_HANDLE_RE, pool) else "reject" if re.search(_REJECT_RE, pool) else "all" if re.search(r"全部(?:被)?解析|均被解析|全部解析成功", pool) else "unknown"
 _KEYS = ("用例标题", "前置条件", "测试步骤", "预期结果")
 def _case_text(c: dict, keys=("用例标题", "测试步骤")) -> str:
     txt = re.sub(r"(?m)^\s*\d+、", "", "\n".join(str(c.get(k) or "") for k in keys))
@@ -139,21 +138,29 @@ def _direction(case: dict, v: int, rows: set[int]) -> str:
     vds = {("pass" if p and not f else "fail") for cl in clauses if re.search(rf"(?<![\d.]){v}(?![\d.])", cl) for p, f in [_flags(cl)] if (p and not f) or (f and not p)}
     if len(vds) == 1: return next(iter(vds))
     return "pass" if pass_any and not fail_any else "fail" if fail_any and not pass_any else "unknown"
+_ROW_EXCL = re.compile(r"(?:第|步骤|前|仅|只|超|超过|超出|最多|至多|不超过|上限|下限|展示|显示|统计|共|总计|合计|通过|未通过|失败|解析|处理|读取|截取|忽略|剩余)\s*$")
+_NAME_RE = re.compile(r"「[^」]+」|『[^』]+』|(?:[A-Za-z][A-Za-z0-9]{0,3}|[\u4e00-\u9fa5]{1,8}?)(?:模板|文件)")
+def _uploads(t: str) -> list[str]:
+    t = re.sub(r"(?m)^\s*\d+\s*、", "", str(t or "")); skip = r"(?:上传|导入)(?:页|页面|行数|上限|下限|控制|说明|入口|按钮)|「[^」]*」|『[^』]*』"; return [s for s in re.split(r"[。；;\n]", t) if re.search(r"上传|导入", re.sub(skip, "", s)) and not re.search(r"(?:不|未|尚未|禁止|无法|没有)(?:执行|进行)?(?:上传|导入)", s)]
 def _row_counts(c: dict) -> set[int]:
-    txt = _case_text(c, _KEYS[:3])
-    ups = set(re.findall(r"(?:上传|导入)[^。\n]{0,12}[「『]([^」』]+)[」』]", txt))
-    txt = re.sub(r"第\s*\d+\s*[行步]|步骤\s*\d+|行号[^\d]{0,4}\d+(?:[、,，]\s*\d+)*|(?:仅|只|实际|成功|系统)*\s*(?:成功)?(?:解析|处理|读取|截取|取)(?:前)?\s*\d+\s*行|截断(?:为|到)?\s*\d+\s*行"
-                 r"|(?:超过|超出|超|最多|至多|不超过|不能超过|上限|限制|约束|控制)[^\d，。；;\n]{0,4}\d+\s*行|(?:页面|列表|结果|界面)?\s*(?:展示|显示|呈现)\s*\d+\s*行", " ", txt)
-    txt = re.sub(r"(?:共|总计|合计|统计|通过|未通过|失败)\s*\d+\s*(?:条|行|个|项)|\d+\s*(?:条|个|项)", " ", txt)
-    out = set(); qre = r"[「『\"【\[]([^」』\"】\]]+)[」』\"】\]]"
+    txt = _case_text(c, ("前置条件", "测试步骤")); ups = _uploads(txt)
+    if not ups: return set()
+    def scan(s: str):
+        def nm(m):
+            n = re.sub(r"^(?:上传|导入|准备|下载|打开|使用|该|的)+", "", m.group(0).strip("「」『』")); return n if n not in ("模板", "文件") and not re.search(r"其中|之一|某个|任一|任意|^这个|^那个|\d+\s*行$", n) and not re.search(r"\d+\s*行$", s[:m.start()]) else ""
+        return sorted([(m.start(), "n", int(m.group(1))) for m in re.finditer(r"(?<![\d.])(\d{1,6})\s*行", s) if not _ROW_EXCL.search(s[max(0, m.start() - 8):m.start()])] + [(m.start(), "f", n) for m in _NAME_RE.finditer(s) if (n := nm(m))])
+    pmap: dict[str, set[int]] = {}; last = ""; pend = []
     for sent in re.split(r"[。；;\n]", txt):
-        if not re.search(r"上传|导入|模板|文件|准备|填充|包含|含|提交", sent): continue
-        qs = re.findall(qre, sent); other = bool(re.search(r"其他|其余|另有|另一|别的", sent))
-        if qs and ups and not other and not any(q in u or u in q for q in qs for u in ups): continue
-        for part in re.split(r"[，,]", sent):
-            pq = re.findall(qre, part)
-            if other and ups and (not pq or not any(q in u or u in q for q in pq for u in ups)): continue
-            out |= {int(m.group(1)) for m in re.finditer(r"(?<!\d)(\d{1,6})\s*行", part)}
+        for _, kind, val in scan(sent):
+            if kind == "f":
+                last = val
+                if pend: pmap.setdefault(last, set()).update(pend); pend.clear()
+            elif last: pmap.setdefault(last, set()).add(val)
+            else: pend.append(val)
+    out = set()
+    for seg in ups:
+        toks = scan(seg); cs = {v for _, k, v in toks if k == "n"}; ns = {v for _, k, v in toks if k == "f"}
+        out |= cs | {v for nm, vs in pmap.items() if any(nm in n or n in nm for n in ns) for v in vs}; out |= next(iter(pmap.values())) if not cs and not ns and len(pmap) == 1 else set()
     return out
 def _tpl_toks(body: str):
     lines = "\n".join(l for l in str(body or "").splitlines() if re.search(_TPL_RE + r"|模板", l))
@@ -201,22 +208,20 @@ def _tpl_values(it: dict, c: dict, body: str) -> dict[int, set[int]]:
                     if re.search(r"(?:上限|下限|最多|最少|最长|最短|低于|高于|超过|小于|大于|不超过|不得|范围|区间|共|总计|合计|统计|通过|失败|第|≤|≥|<|>|[~～至到\-])\s*[（(]?\s*$", pre) or re.match(r"\s*[~～\-]|\s*(?:至|到)\s*\d", post) or (unit and u and u.group(1) != unit) or (unit not in ("条", "行", "个", "项", "次") and re.match(r"\s*(?:条|行|张|位|个|项|次)", post)): continue
                     out.setdefault(v, set()).add(row)
     return out
-def _rows_bad(it: dict, v: int, c: dict, body: str) -> bool:
-    e = _clean_exp(c); part = bool(re.search(r"仅解析|只解析|仅处理|只处理|仅成功解析|截断|忽略|超限|超\d+|提示超|部分", e)); rej = bool(re.search(r"整体拒绝|拒绝上传|拒绝导入|不允许上传|禁止上传|上传失败|导入失败|不被解析|字段校验结果为空", e))
-    allp = bool(re.search(r"全部(?:被)?解析|均被解析|全部解析|全部成功", e)); pas = bool(re.search(r"校验通过|上传成功|解析成功|通过\s*\d+\s*条", e))
-    if v not in _th.required_points(it)[1]: return rej and not part
-    pol = _rows_policy(it, body)
-    if pol == "partial": return (rej and not part) or (allp and not part) or (pas and not part and not re.search(r"超|限|部分", e))
-    if pol == "reject": return not rej and (allp or (pas and not re.search(r"拒绝|失败|不允许|禁止|拦截", e)) or part)
-    return (allp and not part) or (pas and not (part or rej) and not re.search(r"超|限|仅|只", e))
+def _rows_ok(it: dict, v: int, c: dict, body: str) -> bool:
+    e = re.sub(r"不按[^，,。；;\n]*|不视为[^，,。；;\n]*|不算[^，,。；;\n]*|并非[^，,。；;\n]*|不是[^，,。；;\n]*", " ", _clean_exp(c)); need, edge = _th.required_points(it); pol = _rows_policy(it, body)
+    if not e.strip(): return False
+    allp = bool(re.search(r"全部(?:被)?解析|均被解析|全部数据进入后续处理", e)); rej = bool(re.search(r"整体[^，。；;\n]{0,6}拒绝|拒绝(?:上传|导入)|不允许(?:上传|导入)|禁止(?:上传|导入)|(?:上传|导入)失败|0\s*行解析成功|均不被解析|不被解析|字段校验结果为空", e))
+    parts = {int(m.group(1)) for m in re.finditer(r"(?:仅|只)(?:成功)?(?:解析|处理|读取)(?:前)?\s*(\d+)\s*(?:行|条|数据)?", e)}
+    if v in need: return not rej and not parts and not ((pc := {int(x) for x in re.findall(r"(?:成功解析|解析成功|校验通过|校验数据)\s*(\d+)\s*(?:条|行)?", e)}) and v not in pc) and bool(allp or pc or re.search(r"解析成功|上传成功|校验通过", e))
+    return v in edge and ((parts == {_edge_of(it, v)[1]} and not rej and not allp) if pol == "partial" else (rej and not parts and not allp) if pol == "reject" else (allp and not rej and not parts) if pol == "all" else False)
 def _op_match(case: dict, mode: str, it: dict, act: str) -> bool:
     txt = _case_text(case, _KEYS[0::2] + _KEYS[3:])
     steps, scope = _case_text(case), str(it.get("scope") or "")
-    if mode in ("template", "rows"): return bool(re.search(r"[上传导入]" if mode == "rows" else r"上传|导入|模板|字段校验", txt))
+    if mode == "rows": return bool(_uploads(str(case.get("测试步骤") or "")))
+    if mode == "template": return bool(re.search(r"上传|导入|模板|字段校验", txt))
     if mode == "multi": return bool(re.search(r"选择|勾选|清空", txt)) and not re.search(rf"将「?{re.escape(scope)}」?\s*设置为\s*\d", steps)
-    if mode in ("span_query", "span_submit"):
-        want = _QUERY_RE if mode == "span_query" else _FORM_ANY_RE
-        return bool(re.search(r"开始时间|结束时间|时间范围|时间区间|至", steps)) and bool(re.search(want, txt)) and (mode == "span_query" or not re.search(r"导入|上传", steps))
+    if mode in ("span_query", "span_submit"): want = _QUERY_RE if mode == "span_query" else _FORM_ANY_RE; return bool(re.search(r"开始时间|结束时间|时间范围|时间区间|至", steps)) and bool(re.search(want, txt)) and (mode == "span_query" or not re.search(r"导入|上传", steps))
     if re.search(_QUERY_RE, act): return bool(re.search(_QUERY_RE, txt))
     if act and not re.fullmatch(_BAD_RE, act):
         return act in txt or bool(re.search(_FORM_ACT_RE, txt))
@@ -232,7 +237,8 @@ def _hit(it: dict, existing, mode: str, act: str, body: str = "") -> set[int]:
     for c in existing or []:
         if not _op_match(c, mode, it, act): continue
         if mode == "rows":
-            out |= {v for v in vals if v in _row_counts(c) and not _rows_bad(it, v, c, body)}
+            rc = _row_counts(c)
+            out |= {v for v in vals if v in rc and _rows_ok(it, v, c, body)}
         elif mode == "template":
             ev = _tpl_values(it, c, body)
             out |= {v for v in vals if v in ev and (_direction(c, v, ev[v]) in ("unknown", "fail" if v in edge else "pass"))}
@@ -288,20 +294,14 @@ def _multi_one(it: dict, v: int, edge: bool, act: str, res: str, module: str, me
         note = f"{src}；多选数量字段按选择操作验证，属合法取值"
     return _case(title, module, menu, steps, expects, "P1", note=note, act=act, res=res)
 def _rows_one(it: dict, v: int, edge: bool, act: str, res: str, module: str, menu: str, body: str) -> dict:
-    scope, val, side, limit, lim, src, word = _bound(it, v, edge)
+    scope, val, side, limit, lim, src, word = _bound(it, v, edge); pol = _rows_policy(it, body)
     steps = [f"准备 {val}数据，点击【{act}】提交该模板文件（其余字段合法）。", "查看页面提示及字段校验/解析结果。"]
-    if not edge:
-        expects = [f"文件上传成功，共 {val} 数据全部被解析，未提示超过上限。", "页面无错误提示，全部数据进入后续处理。"]
-        note = f"{src}；行数恰等于{side} {lim}，属合法取值；提示文案以实测为准"
-    elif _rows_policy(it, body) == "partial":
-        expects = [f"{val} 超过需求写明的{side} {lim}，系统提示超限，不按整个文件上传失败判定。", f"系统仅解析前 {lim} 数据，超出的 {v - limit} 条被忽略，不进入后续处理。"]
-        note = f"{src}；需求写明超限仅处理前 {lim}，不得断言整体上传失败"
-    else:
-        expects = [f"{val} 超过需求写明的{side} {lim}，文件整体上传被拒绝并提示超限。", f"所有 {val} 数据均不被解析，字段校验结果为空。"]
-        note = f"{src}；需求写明超限整体拒绝上传，不得断言部分解析"
+    if not edge: expects = [f"文件上传成功，共 {val} 数据全部被解析，未提示超过上限。", "页面无错误提示，全部数据进入后续处理。"]; note = f"{src}；行数恰等于{side} {lim}，属合法取值；提示文案以实测为准"
+    elif pol == "partial": expects = [f"{val} 超过需求写明的{side} {lim}，系统提示超限，不按整个文件上传失败判定。", f"系统仅解析前 {lim} 数据，超出的 {v - limit} 条被忽略，不进入后续处理。"]; note = f"{src}；需求写明超限仅处理前 {lim}，不得断言整体上传失败"
+    elif pol == "all": expects = [f"{val} 超过需求写明的{side} {lim}，需求写明全部解析，系统提示超限后仍全部解析。", f"全部 {val} 数据均被解析，无数据被忽略。"]; note = f"{src}；需求写明超限全部解析，不得断言拒绝或部分解析"
+    else: expects = [f"{val} 超过需求写明的{side} {lim}，文件整体上传被拒绝并提示超限。", f"所有 {val} 数据均不被解析，字段校验结果为空。"]; note = f"{src}；需求写明超限整体拒绝上传，不得断言部分解析"
     return _case(f"【边界】{scope}-{word if edge else '取'}{side}（{val}）", module, menu, steps, expects, "P1", note=note, act=act, res=res)
-def _edge_of(it: dict, v: int) -> tuple[str, int]:
-    """越界值对应的是哪一侧、那一侧的上/下限是多少。"""
+def _edge_of(it: dict, v: int) -> tuple[str, int]:  # 越界值对应的是哪一侧、那一侧的上/下限是多少。
     if it["kind"] == "range": return ("上限", it["hi"]) if v >= it["hi"] else ("下限", it["lo"])
     return ("上限" if it["kind"] == "upper" else "下限"), int(it["value"])
 def _span_one(it: dict, v: int, edge: bool, act: str, res: str, module: str, menu: str, body: str = "", submit: bool = False) -> dict | None:
