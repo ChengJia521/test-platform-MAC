@@ -13,8 +13,10 @@
 | 计划文档去模型名 | `53e9eec` | `docs/superpowers/plans/2026-12-16-functional-case-quality.md` | DeepSeek-V4.1-flash-1214 → 执行 Agent（2 处），不改约束 |
 | Batch 3a | `954ba85` | `scripts/ci_gate.py`（300→310 行）、`tests/test_ci_gate.py`（+2 测试） | 新增 `--mode offline`：仅全量通过率维标 `SKIPPED (offline)`，其余维照常判；`config/ci_gate.json` 零改动 |
 | Batch 3b | `0d5c169` | `scripts/setup_agent_env.py`（148→224 行） | 主目录固定 `~/.dsh/skills`；`--all` 为已存在客户端目录建软链，跳过同名独立技能，内容一致跳过，旧软链冲突则替换；`--dest` 仅单目录 |
+| 收尾 1 | `05ee7ad` | `.githooks/commit-msg` | 正则改为 `\[(approved(:[A-Za-z0-9._-]+)?|bulk|scope-ok)\]`，放行 `[approved]` 与 `[approved:<plan-id>]`；临时仓库实测 3 文件无标记 rc=1、带 `[approved:test-plan]` rc=0 |
+| 收尾 2 | `83c2b2a` | 12 个 `docs/reviews/*.md` 删除 | `[approved]` 一次提交清理 |
 
-## 二、Batch 0 遗留：12 个 `docs/reviews/` 删除待确认
+## 二、Batch 0 遗留：12 个 `docs/reviews/` 删除（已由 `83c2b2a` 提交清理）
 
 工作区中仍为 ` D`（已从磁盘删除、未暂存提交）：
 
@@ -53,19 +55,19 @@
 ## 五、最终 `git status -sb`
 
 ```
-## mac-dev...origin/mac-dev [ahead 348]
- D docs/reviews/...   （第二节所列 12 个，待确认）
-?? output/             （既有未跟踪产物，未动）
+## mac-dev...origin/mac-dev [ahead 351]
+?? output/
 ```
 
-## 六、未核实 / 遗留
+## 六、收尾核查（2026-12-19 22:45）
 
-- `.githooks/commit-msg` 正则只匹配 `[approved]`，不匹配 AGENTS.md 新写的 `[approved:<plan-id>]`；本轮提交均用 `[approved]` 放行，该不一致尚未修。
-- `docs/reviews/` 12 个删除是否提交，待用户单独确认。
-- `output/` 未跟踪目录来源未核实，未触碰。
+- 基线：`.venv/bin/python -m pytest tests -q -p no:randomly` → `3305 passed, 2 skipped, 10 warnings in 40.60s`，exit 0。
+- `~/.claude/CLAUDE.md` → 软链 `~/.dsh/AGENTS.md`（`readlink` + `cmp` 核实一致）。
+- `output/`（未跟踪，180K，未删）：`output/architecture_review_20261215_0930/`（stage1 草稿 `final_draft.md`/`draft_review.md`、`working/render_review_html.py`、stage2 评审材料 HTML、stage3 docx、`.DS_Store`）与 `output/delivery_sheet_slim_20261215/B_full-slim.xlsx`，均为 2026-12-15 生成的一次性评审/交付产物；未被 `.gitignore` 忽略。建议加入 `.gitignore`（如 `output/`），待用户确认后执行。
+- 新会话首句中的遗留项已清空；下一步可改为：读本文件与 `ARCHITECTURE.md`，确认是否把 `output/` 写入 `.gitignore`。
 
 ## 七、新会话首句（可直接复制）
 
 ```
-读 test-platform/docs/collab/SUMMARY-20261219-BATCHES-AND-AGENTS-SYNC.md 与 test-platform/ARCHITECTURE.md；先只做一件事：确认是否提交 docs/reviews/ 剩余 12 个删除，并核对 .githooks/commit-msg 是否放行 [approved:<plan-id>]；已完成的历史提交不要重做，改动前先跑 .venv/bin/python -m pytest tests -q -p no:randomly 验证基线。
+读 test-platform/docs/collab/SUMMARY-20261219-BATCHES-AND-AGENTS-SYNC.md 与 test-platform/ARCHITECTURE.md；先只做一件事：确认是否把未跟踪的 output/ 加入 .gitignore；已完成的历史提交（含 05ee7ad、83c2b2a）不要重做，改动前先跑 .venv/bin/python -m pytest tests -q -p no:randomly 验证基线。
 ```
