@@ -8,7 +8,7 @@
 #   1) 一轮任务最多改 2 个文件；超出必须在 message 里写 [approved] 并说明原因
 #   2) 改 core/ 必须同时带 tests/ 改动（证明有验证），否则同样要 [approved]
 #
-# 豁免：commit message 含 [approved] / [bulk] / [scope-ok]（任一，大小写不敏感）
+# 豁免：commit message 含 [approved] / [approved:<plan-id>] / [bulk] / [scope-ok]（任一，大小写不敏感）
 
 set -u
 
@@ -30,7 +30,7 @@ if [ -n "${ALLOW_BULK:-}" ]; then
     ALLOW=1
 fi
 if [ -n "$MSG_FILE" ] && [ -f "$MSG_FILE" ]; then
-    if grep -qiE '\[(approved|bulk|scope-ok)\]' "$MSG_FILE"; then
+    if grep -qiE '\[(approved(:[A-Za-z0-9._-]+)?|bulk|scope-ok)\]' "$MSG_FILE"; then
         ALLOW=1
     fi
 fi
