@@ -1,0 +1,179 @@
+# ARCHITECTURE — 长期架构、核心不变量与防踩坑结论
+
+> 本文件是长期事实真源：由 `SESSION_STATE.md` 活文档中「长期架构 / 核心不变量 / 防踩坑结论」条款提炼并入（2026-12-19，原文完整保留在 `docs/ARCHIVE-SESSION-STATE-20261219.md`）。
+> 改动共享层（`core/`、`web/`、`scripts/`）前先读本文件 §1~§4；历史流水账见归档，不在本文件维护。
+
+## 1. 项目与关键决策
+
+- **测试可视化平台**（Python，单人本地使用，macOS；工作目录即唯一 git 仓库）。被测项目：物流车船轨迹可视化查询（中数联冷链平台）。
+- **核心链路**：上传 PRD → AI 生成用例（按用户模板）→ 人工审核（P0/P1 必审）→ 生成 Playwright/requests 脚本 → 执行 → Allure 报告 → 按用户模板导出 Word/Markdown。
+- **关键决策（勿推翻重议）**：
+
+| 决策 | 结论 |
+|---|---|
+| 语言/形态 | Python + 原生 `http.server`，无前端框架 |
+| 模型链 | `glm-4.7-flash` → `deepseek-flash` → `glm-4.5-air` 自动降级（主用 `deepseek:deepseek-flash`；`glm-4.7-flash` 现 429） |
+| DeepSeek | **可用**，但必须显式关思考，否则 token +86% 且 parse-fail |
+| 关思考写法 | 厂商无关：`config/models.json` 每个 provider 填 `thinking` 模板 `{param, disabled}`，`chat()` 只做组装 |
+| 评审模型 | `glm-4.5-air`（换型号避免同源自验） |
+| 覆盖驱动 | 触发器矩阵 A~I（非扁平清单），命中必测点或标 T-xx 待澄清 |
+| 性能测试/禅道 Jira | 占位，不做 |
+| 编码规范 | ponytail（`AGENTS.md`）；测试**内容**生成按 `skills/*/SKILL.md` |
+
+## 2. 运行基线
+
+```bash
+./start.sh          # 等价 .venv/bin/python start.py 8932；访问 http://127.0.0.1:8932/
+env -u PYTHONPATH .venv/bin/python -m pytest tests/ -q -p no:randomly   # 全量基线
+.venv/bin/python scripts/verify_generality.py                          # 双域 6/6、5/5，违规 0
+```
+
+- `config/ci_gate.json` 的 `min_passed` 必须等于实测通过数——它是防「测试被删掉还显示绿」的唯一抓手。
+- `start.sh` 需要可执行位；`start.py` 三件事：优先项目 `.venv`；把 `.env` 导进环境变量（**平台代码不读 .env**）；固定 `PYTEST_PY` + localhost 加进 `NO_PROXY`（本机有代理，否则接口用例 502）。
+- **解释器只有一个**：`.venv` → Python 3.11.17。误用系统 3.15 的典型现象是 `web/app2.py` 顶层 `import openpyxl` 报 `ModuleNotFoundError`——是解释器错，不是代码错。
+
+## 3. 核心架构要点
+
+### 3.1 三层 prompt（system 恒定 → 可吃缓存）
+
+`core/generator/case_generator.py`：`build_prompt()` 返回 `(system, user)`。
+- **system 恒定**：角色规范 + `CHECKLIST`（触发器矩阵）+ 术语表 + 历史规则 → 跨章节逐字节一致。
+- **user 动态**：主章节 / 关联章节（限 3 章各 500 字符）/ 盘问结论 / few-shot 召回 / 字段契约。
+
+⚠️ **往 system 层加东西前先想清楚**：它必须恒定，任何随请求变化的内容放进去会直接毁掉缓存命中。
+
+### 3.2 三级反馈库
+
+`core/generator/feedback_store.py`：打回 → 蒸馏（同类≥3 合并，同 chapter+keyword 只留一条且封顶 `MAX_RULE_CHARS=400`）→ 注入 system。
+
+### 3.3 数据隔离
+
+```
+data/projects/<项目>/cases/{ui,api}/  脚本 scripts/{ui,api}/  执行记录 {ui,api}/<run_id>.json
+data/reports/<项目>-<日期>/{allure-results/, report.html}
+```
+
+### 3.4 术语表
+
+`GLOSSARY.md`（项目根，用户可手改）→ `core/generator/glossary.py` → 注入 system。文件缺失时的兜底**只放通用测试术语**，不内置任何业务项目术语——换项目不串味。
+
+## 4. 核心不变量（踩过坑，新会话必看）
+
+### 4.1 代码层
+
+1. **重复函数定义**：改 `chat`/`build_prompt` 后必须 `grep -oE "^def <name>" | sort | uniq -d` 确认只有一份，第二份会静默覆盖第一份。
+2. **按行区间替换文本**：匹配终止符时容易吞掉后面的代码，替换后必须 `py_compile` + 核对模块顶层名字齐全。
+3. **f-string 里嵌同款引号**会语法错误；内嵌 CSS/JS 的花括号必须成对双写（`if(x){{ … }}`），报错行号会指向表达式内部，很难看出来。
+4. **模型返回非 dict**：JSON 数组元素可能是字符串/标量，渲染前必须 `isinstance(c, dict)` 过滤。
+5. **`parse_qs` 默认 latin-1**：中文 URL 参数必须 `encoding='utf-8'`。
+6. **openpyxl 合并单元格只读**：清行前先 `unmerge_cells`。改稿顺带注意：`write_workbook` 会重跑全部补丁层（repair/dedup/merge/pre_cond/enrich），想「只删几行」必须原地 `delete_rows` 后自己重编号 + 同步派生页。
+7. **引号里的内容都是字面量**：既不能按噪音丢，也不能从里面切字段名。`core/ui/field_patterns.py::_fill` 的 `val_quoted` 判的是**值**是否带引号（`quoted` 变量指字段名，别复用）。引号里**只有空格**也是真实取值，值不许 strip 成空串。
+8. **字段名后的括号注解不算名字**：`「A（待确认：实测口径）」` 的注解给人看，页面不可能有 → `_field()` 入口统一 `_strip_note()`（摘空退回原文）。生成侧 `_fill` 也先摘，但**运行时那一道不能省**（断言等路径的 label 仍可能带注解）。
+9. **字段叫什么名字是项目事实，代码里一个字都不写**：文档名 vs 页面真名时只加 `data/projects/<项目>/config/vocab_alias.json`（`{"field_alias": {"文档名": ["页面真名"]}}`），生成期 `gen_inject._resolve_block` 注入 `FIELD_ALIAS`。**别在 core 里加同义词表**（`verify_generality.py` 会红）。
+10. **预期里的「N 个字符」是长度不是值**：「「A」输入框显示 31 个字符」须走 `_expect_value_len`（`assertion_rules_value._CHAR_LEN_RE` 分支排在取值分支之前）；「仅保留前 N 位」同理，不能落弱断言（input 的值在 value 属性里，`to_contain_text` 永远假失败）。新增断言 helper 要同时在 `step_guard._ASSERT_LINE` 与 `assert_stats` 的 expect 前缀登记，否则审计当它不存在。
+
+### 4.2 平台层
+
+11. **system 层必须恒定**：反馈规则合并要封顶（`MAX_RULE_CHARS=400`），否则注入文本无限增长破坏缓存。
+12. **探测插件必须在子进程解释器里做**：`_has_allure(py)` 用 subprocess，不能在平台进程 `find_spec`（site-packages 不同，永远 False）。
+13. **`/download` 与 `/ui/exec` 有目录白名单**：新加的文件入口必须同样限制，否则可读 `.env` 或执行任意文件。
+14. **conftest 只允许平台根那一个**：`_pytest_args` 默认 `--confcutdir=<平台根>`，并先用 `_has_stray_conftest()` 探脚本目录链；**不能只写 `--noconftest`**（那样平台根的截图钩子也不加载）。
+15. **多线程未加写锁**：`save_run`/`add_feedback`/usage log 是「读-改-覆写」。单人安全，多人共用前必须加锁。
+16. **子进程 env 必须继承 `os.environ`**：只传表单字段会缺 `SystemRoot/PATH/TEMP`，Windows 上 `import asyncio` 都失败。统一走 `app2._pytest_env()`。
+17. **同一 run_id 只能有一个 pytest 进程**：两次写同一个 `allure-results` 会互相污染计数；`exec_jobs.start()` 对 running job 直接返回原 job。
+18. **定位器不要直写 `get_by_label`**：后台/OA 系统的 `<label>` 基本不与控件关联，直写就是每条白等 30 秒。一律走 `locator_blocks._field/_fill/_select_value/_click_named`；改产出格式要同步 `tests/test_ui_script_gen.py` 与 `scripts/selftest_step_values.py`。
+19. **「落到业务页」必须带稳定窗口**：SPA 从根路径起跳先渲染空壳，1~3 秒后才被踢到 SSO。只要 URL 不含 login 就判 app 会让整轮空等（`login_blocks._APP_SETTLE`）。
+20. **停止要杀进程树**：只 kill pytest 父进程会留孤儿 Chromium。Windows 用 `taskkill /F /T`；返回码固定 -3（-1 超时 / -2 起不来）。
+21. **`_save_ui_env` 只覆盖非空字段**：整体覆写曾把已记住的凭据清空，现象是「每条都超时」，完全看不出是凭据丢了。
+22. **「用例数」和「测试实例数」是两个数**：批量上传按数据文件参数化展开。收集走 `exec_jobs._collect_counts()` → `{total, base}`，文案由 `app2._expand_note()` 生成，**数字对不上时返回空串**——宁可不显示，也不显示「0 条用例 + 103 条展开」。
+23. **知识库写回要用 `load_own` 读，不能用 `load_merged`**：`load_merged` 是「通用+本项目」，拿去 `save_kb` 会把 `_shared` 整个抄进项目文件。规则：**读来注入用 merged，读来改/写用 own**。锁 `tests/test_kb_per_project.py`。
+24. **`--collect-only` 不能带 `-v`**：`-v` 抵掉 `-q`，输出变树形文本，按 `::` 数节点得 0，用例数退化成实例数。`_pytest_args` 只在真执行时加 `-v`。
+25. **失败截图靠 conftest 自己拍，不靠 `--screenshot`**：`--screenshot=only-on-failure` 不挂 allure，broken 连用例行都没有。平台根 `conftest.py` 在 failed/broken 时截图 + `allure.attach` + 写 `artifacts/ui/shots.jsonl`。**索引必须由产生截图的一侧写**——收尾端拿 `fullName` 反推 nodeid 不保证逐字相等。
+26. **`--output` 必须正斜杠**（中文路径没问题，反斜杠会被 shlex 当转义；空格也不行），目录得先 `os.makedirs`。`ui/` 目录下那份才是规范命名（ASCII 安全）。
+27. **截图短名只取 `test_<数字>` 前缀 + nodeid 短哈希**：用例名有中文/emoji/参数化后缀，同一 `test_38` 展开两个实例靠哈希区分。
+28. **`broken` 与 `failed` 必须分开统计**：绝不能并进 failed——那是历史上「91 条未通过显示成 5 条」的根因。conftest call 阶段只能记 failed，最终以 allure `status` 为准。
+29. **截图走 `/shot` 而不是 `/download`**：`/download` 带 `Content-Disposition: attachment`，`<img>` 直接裂图。
+30. **`write_workbook` 后入库必须读落盘后的稿**：`case_finalize` 曾用内存 `cases` 入库，而 write 内部还会改标题 → 4 条「只在库/只在稿」。
+31. **标题三铁律**：≤40 字、括号必须配平、跨模块区分后缀放得下才加（`_dist_tag` 全名→首段→末段→横线末段依次试，都放不下就不加）。两个模块共用末段时要用 `used` 集合避撞，否则下游按标题去重会静默删一条。
+
+### 4.3 模型层
+
+32. **推理模型别用**：GLM-5.3 系列思考关不掉（两参数都 400），思考占 79% 且 parse-fail。
+33. **DeepSeek 默认开思考**，必须显式关。**JSON 解析容错三步**：去围栏 → 取 `[`~`]` → 正则抢救完整 `{...}`（救回过 35 条）。
+34. **单次生成 15~30 条为宜**，一次 50 条失败重试代价高。单请求控制在 ~3 分钟内，撞网关 504 就分批。
+
+### 4.4 记忆层
+
+35. **Hindsight 已配 Cloud key**（`~/.hindsight/coding-agent.json`）。`SESSION_STATE.md` 是**权威版本**，记忆里的是历史快照，冲突以文件为准（现以本文件 + 归档为准）。
+
+### 4.5 报告层
+
+36. **无数据源的字段别编**：版本/人员平台没有，编 `V1.0`/`成家` 会被当真数据，留空写「待补充」。
+37. **报告章节号是耦合点**：HTML/Markdown/Word 三处各自硬编码「5/6/7/8」，加章节要三处同改。
+38. **Allure 口径**：`broken`=阻塞、`skipped`=未执行；run 记录只存扁平 `summary`。
+
+### 4.6 会话/缓存层
+
+39. **压缩会触发缓存失效（高消耗陷阱）**：稳定前缀≈38K，总输入 >60K 才进前缀缓存（命中率 99.6%）。主动压回 40–50K 会令每轮 38K 前缀被上游重计费。**只有逼近 90K 硬墙才压缩**。
+40. **零散问答并成少回合**：回合越少，38K 稳定前缀重计次数越少。读+改+验证尽量合一。长空闲后首轮必冷重计，活跃调试时避免长间隙。
+
+### 4.7 页面层
+
+41. **用例生成是三步流程，一步一页**：`view_cases` 按 `?step=` 只渲染当前步，前置未完成时后续步不可点。`data/kb/prd_chapters.json` 是唯一的「PRD 已就绪」判据——删 PRD 必须一并删它。
+
+### 4.8 通用性自查
+
+42. 动 `core/` 共享层前先跑 `scripts/verify_generality.py`；往 docstring 里写真实项目名会被 `tests/test_generic_business_words.py` 数进去。**中文词表容器一律写成多行字符串 + `.split()`**——`tests/test_no_new_hardcoded_vocab.py` 不区分「业务词表」和「列名清单/格式行」，容器一律计；已因此被拦 5 次，改数据形状比改账本便宜。
+
+## 5. 文件速查（想做什么 → 改哪里）
+
+| 想做什么 | 改哪里 |
+|---|---|
+| 改 prompt 覆盖规则 | `core/generator/case_generator.py` 的 `CHECKLIST` |
+| 改术语 | `GLOSSARY.md`（兜底 `core/generator/glossary.py`，只放通用测试术语） |
+| 改模型链 / 换厂商 | `config/models.json`（`chain` / `agent_model` / `review_model` / `providers.<代号>.thinking`） |
+| 看平台 token 消耗与缓存命中 | `data/kb/platform_usage.jsonl`（`core/usage_log.py`） |
+| 读写知识库 6 类资产 | `core/kb_store.py`（`load_kb`/`load_merged`/`load_own`/`save_kb`）；**别再拼 `data/kb/xxx.json`** |
+| 给某项目配通用规则 | `data/kb/<kind>/_shared.json` |
+| 改页面 | `web/app2.py`（路由在 `web/server2.py`） |
+| 改用例生成流程 | `web/app2.py view_cases_run`、`web/case_jobs.py` |
+| 改导出（保模板格式） | `core/exporter/excel_exporter.py` |
+| 改质量校验 / 门禁规则 | `core/generator/quality_check.py`（`RULES`）、`core/generator/gate*.py` |
+| 改生成计划单元 / 模块对齐 | `core/generator/gen_plan.py`、`gate_sections.module_alignment` |
+| 改维度口径 | `core/generator/dimensions.py`（与 `case_prompt.py`、`make_case_template.py` 同源，锁在 `tests/test_case_prompt_unify.py`） |
+| 改报告渲染 / 深化 | `core/reporter/report_renderer.py`、`report_exporter.py`、`deepening.py` |
+| 改 UI 脚本生成 / 定位器 | `core/ui/script_generator.py`、`locator_blocks.py` |
+| 改执行引擎（UI/接口共用） | `web/app2.py` 的 `_pytest_env`/`_pytest_args`/`_finalize_run` |
+| 改异步执行/进度/停止 | `web/exec_jobs.py` + `app2.view_ui_progress_page`/`view_ui_result` |
+| 改登录/OA-SSO | `core/ui/login_blocks.py` + `login_flow.py` + `login_template.py` |
+| 改一次执行的归档结构 / 历史页 | `core/runs.py`、`web/runs_views.py` |
+| 改接口脚本生成 | `core/api/script_generator.py` |
+| 看 skill 规范 | `skills/*/SKILL.md` + `AGENTS.md` |
+| 改用例 Agent 工具层 | `core/agents/case_agent/tools.py`（读）/`tools_io.py`（写盘+上下文）/`tools_gate.py`（质量门） |
+| 改多步骤页面形态 | `web/app2.py view_cases` 的 `?step=` + `skills/stepwise-ui-flow/SKILL.md` |
+| 验证「换业务域还能不能跑通」 | `scripts/verify_generality.py`（起 `demo_biz_site.py` 双域靶站 → 侦察 → 生成 → 真跑），报告 `logs/generality_report.json` |
+| 改页面外观（赛博风 CSS） | `web/assets.py`（纯静态字符串） |
+| 看配置 JSON 的 schema | `core/registry_schema.py` 门面；选择器两表 `registry_schema_selectors.py`，通用性红线 `registry_schema_generic.py` |
+| 待确认分诊 | `core/pending_triage.py` + `scripts/pending_triage.py <项目名> [--out x.md] [--apply]` |
+| 用例库查看/入库 | `scripts/case_repo.py <项目名> [--diff xlsx]`、`core/generator/case_repo.py` |
+
+## 6. 已完成能力索引（能力 → 去哪里看）
+
+| 能力组 | 位置 |
+|---|---|
+| 用例生成三步式 + 触发器矩阵 + 质量校验 + 多章节批量/few-shot/瘦身 | `web/app2.py view_cases`/`view_cases_run`、`case_generator.CHECKLIST`、`core/generator/quality_check.py` |
+| 用例规范真源 + 设计方法 + 方法自检 + 用例库召回 + 待澄清收敛 | `core/agents/case_agent/spec_def.py`、`core/generator/design_methods.py`/`method_check.py`/`case_library.py`、`sheets.collect_pending` |
+| UI 脚本生成与真跑（定位器解析、登录落地、页签归属、断言落位） | `core/ui/script_generator.py`/`locator_blocks.py`/`login_blocks.py`/`step_ctx.py`/`assertion_*.py` |
+| 执行编排（异步进度、停止杀进程树、失败截图、数/实例数口径、run 归档与历史页） | `web/exec_jobs.py`、`web/app2.py _run_pytest/_finalize_run`、`core/runs.py`、`web/runs_views.py`、平台根 `conftest.py` |
+| 报告（概述自动填充、执行环境/失败明细/覆盖度） | `core/reporter/report_autofill.py`/`deepening.py`/`result_stats.py` + `web/app2.view_report` |
+| 知识库按项目分文件（金样例/反馈/规则/修正/PRD 章节/文档登记）+ 反馈蒸馏注入 | `core/kb_store.py`（唯一入口）、`scripts/migrate_kb_per_project.py`、`core/generator/feedback_store.py` |
+| 通用性（双域动态验证、去领域化前置、项目名/业务词清零、词汇别名走项目配置） | `scripts/verify_generality.py` + `demo_biz_site.py`、`core/ui/selector_map.py`、`core/generator/glossary.py`、`data/projects/<项目>/config/vocab_alias.json` |
+| 质量门与四项指标基线 | `scripts/ci_gate.py`/`ci_gate_run.py`、`scripts/case_baseline.py` |
+| 回灌（结果分组 → 改用例建议 / 缺陷草稿 / 追问台账）+ 需求追溯 / 结构映射 | `core/generator/result_feedback.py`、`scripts/result_backfill.py`、`core/generator/trace_units.py` |
+| 用例库（内容指纹身份、结果挂条目、最多 20 轮） | `core/generator/case_repo.py` + `scripts/case_repo.py` |
+
+## 7. 用户偏好与恢复动作
+
+- 回复**先结论后依据**，砍客套话；讨厌无来源生成（用例必须来自 PRD）、讨厌重复手工操作（要批量、要一键）；要求页面适配（表格不能撑破页面）；关键节点人工审核（P0/P1 必审）；不需要每次提醒会话删除的事。
+- 工作协议见 `~/.dsh/AGENTS.md`：非平凡任务先给 ≤15 行方案等确认；单轮工具 ≤25；同一未知点最多查 3 次；不可逆动作先交「波及路径 → 恢复途径 → 备份在哪」三行清单；`SESSION_STATE.md` 压平前必须先列清单等确认，标出超 7 天没动的待办。
+- **恢复后的第一个动作**：按 `SESSION_STATE.md` 的待办/已知待修挑一项 → 动手前先看本文件 §4（尤其 1/2/7/8/9/42）→ 改完跑全量 + `verify_generality.py`，`ci_gate.min_passed` 同步。

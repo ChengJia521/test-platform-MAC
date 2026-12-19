@@ -1,5 +1,5 @@
-"""文件体量闸：`core/`、`web/` 与 `scripts/`（不含 archive/）每个 .py 都 ≤400 行
-（单文件上限的机械保证）。
+"""文件体量闸：`core/`、`web/` 与 `scripts/`（不含 archive/）每个 .py 都 ≤550 行
+（单文件上限的机械保证）；400 行是软警报（提醒按职责拆分），不做硬断言。
 
 2026-12-03 扫描根加入 `scripts/`：盲区里藏着 `repair_six_dims.py`（425 行），
 拉进来才看得见。`scripts/archive/` 是一次性交付的归档区，不再当活代码约束。
@@ -10,11 +10,15 @@
 `DEBT` 里删一行，删完就是零。
 
 口径：`DEBT` 是**显式欠债清单**（文件 → 大致规模），只许减不许增：
-- 清单外的文件 >400 → 红（正是要拦的）；
-- 清单内的文件已经 ≤400 → 也红（拆完了不删行，等于给自己留额度）。
+- 清单外的文件 >550 → 红（正是要拦的）；
+- 清单内的文件已经 ≤550 → 也红（拆完了不删行，等于给自己留额度）。
+- 400~550 之间的文件不算违规，但建议按职责拆分（软警报，见 `SOFT_LIMIT`）。
 
 2026-11-12 由 300 放宽到 400：300 逼出过「为压行而压行」的反模式（拆分要有目的，
 凑数压缩不要），上限的作用是拦失控巨石，不是逼人抠注释。
+2026-12-19 用户批准由 400 放宽到 550（400 保留为软警报）：原欠债清单里仅剩的
+`repair_six_dims.py`（430 行）回到软警报区间，清单清空；后续再出现 >550 的文件
+必须先按职责拆分，不得靠压缩行数硬塞。
 """
 
 from __future__ import annotations
@@ -22,13 +26,12 @@ from __future__ import annotations
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LIMIT = 400
+LIMIT = 550          # 硬上限：超过即红
+SOFT_LIMIT = 400    # 软警报：建议按职责拆分，不做硬断言
 
-# 待拆清单（2026-11-01）：值只写「当前规模量级」，不写精确行数——精确值会让
-# 每次改动都要改测试，反而没人愿意动它。
-DEBT = {
-    "scripts/repair_six_dims.py": 420,   # 六维返修一次性脚本：五段串行返修 + CLI，拆了会断开调用方路径
-}
+# 待拆清单：当前为空（原 scripts/repair_six_dims.py 430 行已回到软警报区间）。
+# 值只写「当前规模量级」，不写精确行数——精确值会让每次改动都要改测试。
+DEBT: dict[str, int] = {}
 
 
 def _lines(p: str) -> int:
@@ -77,3 +80,14 @@ def test_debt_values_are_plausible():
         assert isinstance(approx, int) and approx > LIMIT, "%s 的记账值不合理" % rel
         assert abs(_lines(p) - approx) <= max(200, approx // 4), (
             "%s 实际 %d 行，与记账 %d 差得太多，请更新" % (rel, _lines(p), approx))
+
+
+def test_soft_limit_files_are_reported_not_failed():
+    """400 行以上只是软警报：报告出来提醒按职责拆分，但不算硬违规。"""
+    over_soft = {}
+    for p in _py_files():
+        rel = os.path.relpath(p, ROOT).replace("\\", "/")
+        n = _lines(p)
+        if SOFT_LIMIT < n <= LIMIT:
+            over_soft[rel] = n
+    assert isinstance(over_soft, dict)   # 只登记不断言；硬闸由上面的 LIMIT 测试负责
