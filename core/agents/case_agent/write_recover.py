@@ -27,15 +27,17 @@ _LOCK = threading.RLock()
 
 
 def reset_outline_scope(project: str = "") -> None:
-    """开始新生成任务前清掉上一轮累积的章节范围。"""
+    """开始新生成任务前清掉上一轮累积的章节范围与进程级大纲兜底。"""
     with _LOCK:
+        _OUTLINE.clear()
         if project:
             _OUTLINE_SCOPE.pop(project, None)
         else:
             _OUTLINE_SCOPE.clear()
         job = current_job()
         if job is not None:
-            job.outline_scope.clear()
+            with job.lock:
+                job.outline_scope.clear()
 
 
 def split_by_gate(cases: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -57,20 +59,25 @@ def split_by_gate(cases: list[dict]) -> tuple[list[dict], list[dict]]:
 def note_outline(ids: list[str] | None) -> None:
     vals = [x for x in (ids or []) if x]
     with _LOCK:
-        _OUTLINE[:] = vals
         job = current_job()
         if job is not None:
-            job.outline[:] = vals
+            with job.lock:
+                job.outline[:] = vals
+            return
+        _OUTLINE[:] = vals
 
 
 def read_outline(box: dict) -> list[str]:
-    """优先读本次会话的 box，其次任务上下文，最后进程级兜底。"""
+    """有任务时以 job.outline 为准（缺失才看 box）；离线才回落进程级兜底。"""
+    job = current_job()
+    if job is not None:
+        with job.lock:
+            if job.outline:
+                return list(job.outline)
+        return [x for x in ((box or {}).get("outline") or []) if x]
     got = [x for x in ((box or {}).get("outline") or []) if x]
     if got:
         return got
-    job = current_job()
-    if job is not None and job.outline:
-        return list(job.outline)
     with _LOCK:
         return list(_OUTLINE)
 
@@ -110,12 +117,18 @@ def ensure_outline(project: str, scope_keys: list[str] | None) -> list[str]:
         if project and keys:
             job = current_job()
             with _LOCK:
-                seen = (job.outline_scope if job is not None
-                        else _OUTLINE_SCOPE.setdefault(project, []))
-                for k in keys:
-                    if k not in seen:
-                        seen.append(k)
-                keys = list(seen)
+                if job is not None:
+                    with job.lock:
+                        for k in keys:
+                            if k not in job.outline_scope:
+                                job.outline_scope.append(k)
+                        keys = list(job.outline_scope)
+                else:
+                    seen = _OUTLINE_SCOPE.setdefault(project, [])
+                    for k in keys:
+                        if k not in seen:
+                            seen.append(k)
+                    keys = list(seen)
         body = {k: v for k, v in ch.items() if not (v or {}).get("title_only")}
 
         def _ids(ks):

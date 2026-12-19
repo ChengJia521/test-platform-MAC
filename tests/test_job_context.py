@@ -171,3 +171,43 @@ def test_active_job_ignores_global_fallback_and_old_end_is_ignored():
     finally:
         tc.end_job(job)
     assert job.box == {} and job.outline == [] and job.outline_scope == []
+
+
+def test_outline_offline_compatibility():
+    try:
+        wr.reset_outline_scope("离线项目")
+        wr.note_outline(["TP-07", "TP-08"])
+        assert wr._OUTLINE == ["TP-07", "TP-08"]
+        assert wr.read_outline({}) == ["TP-07", "TP-08"]
+        assert wr.read_outline({"outline": ["TP-09"]}) == ["TP-09"]
+        wr.reset_outline_scope("离线项目")
+        assert wr._OUTLINE == []
+        assert wr.read_outline({}) == []
+    finally:
+        wr.reset_outline_scope()
+        wr.note_outline([])
+
+
+def test_active_job_outline_isolated_from_global_and_next_job():
+    try:
+        wr.note_outline(["TP-OLD"])
+        job1 = tc.begin_job("项目A")
+        try:
+            wr.reset_outline_scope("项目A")
+            assert wr._OUTLINE == []
+            wr.note_outline(["TP-11"])
+            assert wr._OUTLINE == []
+            assert job1.outline == ["TP-11"]
+            assert wr.read_outline({"outline": ["TP-STALE"]}) == ["TP-11"]
+        finally:
+            tc.end_job(job1)
+        wr._OUTLINE[:] = ["TP-OLD"]
+        job2 = tc.begin_job("项目B")
+        try:
+            assert wr.read_outline({}) == []
+            assert wr.read_outline({"outline": ["TP-12"]}) == ["TP-12"]
+        finally:
+            tc.end_job(job2)
+    finally:
+        wr.reset_outline_scope()
+        wr.note_outline([])
