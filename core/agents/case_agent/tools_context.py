@@ -20,6 +20,9 @@ __all__ = ["DEFAULT_PROJECT", "ctx_box", "pending_box", "set_fallback", "state",
 
 _SESSION: contextvars.ContextVar = contextvars.ContextVar("case_agent_state",
                                                           default=None)
+_SESSION_GEN: contextvars.ContextVar = contextvars.ContextVar("case_agent_state_gen",
+                                                              default=None)
+_UNBOUND = object()
 _LOCAL = threading.local()
 
 # 会话级兜底上下文：分批线程是普通 ThreadPoolExecutor（不复制 context），
@@ -28,16 +31,19 @@ _LOCAL = threading.local()
 # 通用兜底（2026-12-14 评审 B/C 定位）。set_context 同时登记到这里，
 # 新线程建 box 时用它做种子。
 _FALLBACK: dict = {}
+_FALLBACK_LOCK = threading.Lock()
 _PROJECT_LOCKS: dict = {}
 _JOBS_GUARD = threading.Lock()
 _JOB: "JobContext | None" = None
+_JOB_SEQ = 0
 
 
 class JobContext:
     """一次生成任务的显式上下文：替代原先散落的 _FALLBACK/_OUTLINE 全局量。"""
 
-    def __init__(self, project: str):
+    def __init__(self, project: str, gen: int = 0):
         self.project = project
+        self.gen = gen
         self.box: dict = {}
         self.outline: list = []
         self.outline_scope: list = []
@@ -50,8 +56,8 @@ def current_job() -> "JobContext | None":
 
 
 def begin_job(project: str) -> JobContext:
-    """占住项目级锁并登记当前任务；同项目或已有任务在跑时直接拒绝。"""
-    global _JOB
+    """登记当前任务；当前是进程级单任务锁（_JOB 单槽），不同项目也互斥。"""
+    global _JOB, _JOB_SEQ
     p = str(project or "").strip() or DEFAULT_PROJECT
     with _JOBS_GUARD:
         if _JOB is not None:
@@ -59,7 +65,8 @@ def begin_job(project: str) -> JobContext:
         lock = _PROJECT_LOCKS.setdefault(p, threading.Lock())
         if not lock.acquire(blocking=False):
             raise RuntimeError(f"「{p}」已有任务在跑（项目级锁被占用）。")
-        _JOB = JobContext(p)
+        _JOB_SEQ += 1
+        _JOB = JobContext(p, _JOB_SEQ)
         return _JOB
 
 
@@ -67,44 +74,59 @@ def end_job(job: "JobContext | None") -> None:
     global _JOB
     with _JOBS_GUARD:
         if job is not None and _JOB is job:
+            with job.lock:
+                job.box.clear()
+                job.outline.clear()
+                job.outline_scope.clear()
+                with _FALLBACK_LOCK:
+                    _FALLBACK.clear()
             _JOB = None
             lock = _PROJECT_LOCKS.get(job.project)
             if lock is not None and lock.locked():
                 lock.release()
 
 
-def _seed_box() -> dict:
-    job = current_job()
-    if job is not None and job.box:
+def _seed_box(job: "JobContext | None | object" = _UNBOUND) -> dict:
+    if job is _UNBOUND:
+        job = current_job()
+    if job is not None:
         with job.lock:
             return dict(job.box)
-    return dict(_FALLBACK)
+    with _FALLBACK_LOCK:
+        return dict(_FALLBACK)
 
 
 def state() -> dict:
     """当前生成会话的状态容器（首次访问时绑定到当前上下文）。"""
+    job = current_job()
+    gen = job.gen if job is not None else None
     sess = _SESSION.get()
-    if sess is not None:
+    bound = _SESSION_GEN.get()
+    if sess is not None and bound is not _UNBOUND and bound == gen:
         return sess
     sess = getattr(_LOCAL, "state", None)
-    if sess is None:
-        # ponytail: 兜底上下文按进程单份，同一时刻只跑一个生成任务够用；
-        # 若将来并行跑多个项目，改成按 project 分键。
-        sess = _LOCAL.state = {"ctx": _seed_box(), "pending": {}}
+    bound = getattr(_LOCAL, "state_gen", _UNBOUND)
+    if sess is None or bound is _UNBOUND or bound != gen:
+        sess = {"ctx": _seed_box(job), "pending": {}}
+        _LOCAL.state = sess
+        _LOCAL.state_gen = gen
     _SESSION.set(sess)          # 绑定后，ToolNode 线程池里的工具看得到同一份
+    _SESSION_GEN.set(gen)
     return sess
 
 
 def set_fallback(box: dict) -> None:
     """登记任务级兜底上下文（供后续新建线程的 box 复制）。"""
-    job = current_job()
-    if job is not None:
-        with job.lock:
-            job.box.clear()
-            job.box.update(box or {})
-        return
-    _FALLBACK.clear()
-    _FALLBACK.update(box or {})
+    with _JOBS_GUARD:
+        job = _JOB
+        if job is not None:
+            with job.lock:
+                job.box.clear()
+                job.box.update(box or {})
+            return
+    with _FALLBACK_LOCK:
+        _FALLBACK.clear()
+        _FALLBACK.update(box or {})
 
 
 def pending_box() -> dict:

@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """JobContext：显式任务上下文 + 项目级锁；跨线程共享状态，同项目互斥。"""
+import contextvars
 from concurrent.futures import ThreadPoolExecutor
+import threading
 
 import pytest
 
@@ -53,3 +55,119 @@ def test_reset_outline_scope_clears_job_scope():
         assert job.outline_scope == []
     finally:
         tc.end_job(job)
+
+
+def test_reused_pool_thread_drops_previous_job_state():
+    pool = ThreadPoolExecutor(max_workers=1)
+    job1 = tc.begin_job("项目A")
+    try:
+        def first():
+            tc.set_fallback({"project": "项目A", "requirement": "旧需求"})
+            tc.pending_box()["cases"] = [{"用例标题": "旧草稿"}]
+            return threading.get_ident(), tc.state()
+
+        ident, old_sess = pool.submit(first).result()
+        tc.end_job(job1)
+        job1 = None
+        job2 = tc.begin_job("项目B")
+        tc.set_fallback({"project": "项目B", "requirement": "新需求"})
+
+        def second():
+            assert threading.get_ident() == ident
+            assert tc.pending_box() == {}
+            assert tc.ctx_box() == {"project": "项目B", "requirement": "新需求"}
+            assert tc.state() is not old_sess
+            return tc.state()
+
+        new_sess = pool.submit(second).result()
+        assert new_sess is not old_sess
+    finally:
+        if job1 is not None:
+            tc.end_job(job1)
+        tc.end_job(tc.current_job())
+        pool.shutdown(wait=True)
+
+
+def test_reused_thread_without_new_job_does_not_see_old_state():
+    pool = ThreadPoolExecutor(max_workers=1)
+    job = tc.begin_job("项目A")
+    try:
+        def first():
+            tc.set_fallback({"project": "项目A"})
+            tc.pending_box()["file"] = "旧草稿.xlsx"
+            return threading.get_ident()
+
+        ident = pool.submit(first).result()
+        tc.end_job(job)
+        job = None
+
+        def after_end():
+            assert threading.get_ident() == ident
+            assert tc.ctx_box() == {}
+            assert tc.pending_box() == {}
+
+        pool.submit(after_end).result()
+    finally:
+        if job is not None:
+            tc.end_job(job)
+        pool.shutdown(wait=True)
+
+
+def test_copied_context_and_parent_drop_old_session():
+    job1 = tc.begin_job("项目A")
+    try:
+        tc.set_fallback({"project": "项目A"})
+        tc.pending_box()["cases"] = ["旧草稿"]
+        old_sess = tc.state()
+        copied = contextvars.copy_context()
+    finally:
+        tc.end_job(job1)
+    job2 = tc.begin_job("项目B")
+    try:
+        tc.set_fallback({"project": "项目B"})
+
+        def child():
+            assert tc.pending_box() == {}
+            assert tc.ctx_box() == {"project": "项目B"}
+            assert tc.state() is not old_sess
+
+        copied.run(child)
+        assert tc.pending_box() == {}
+        assert tc.ctx_box() == {"project": "项目B"}
+        assert tc.state() is not old_sess
+    finally:
+        tc.end_job(job2)
+
+
+def test_end_job_clears_job_state_and_global_fallback():
+    job = tc.begin_job("项目A")
+    tc.set_fallback({"project": "项目A"})
+    job.outline[:] = ["TP-01"]
+    job.outline_scope[:] = ["4.1"]
+    tc._FALLBACK["stale"] = "旧兜底"
+    tc.end_job(job)
+    assert job.box == {}
+    assert job.outline == []
+    assert job.outline_scope == []
+    assert tc._FALLBACK == {}
+
+
+def test_active_job_ignores_global_fallback_and_old_end_is_ignored():
+    old = tc.begin_job("项目A")
+    old.box["project"] = "项目A"
+    tc.end_job(old)
+    job = tc.begin_job("项目B")
+    try:
+        tc._FALLBACK["project"] = "项目A"
+        assert tc.ctx_box() == {}
+        tc.set_fallback({"project": "项目B"})
+        job.outline[:] = ["TP-01"]
+        job.outline_scope[:] = ["4.1"]
+        tc.end_job(old)
+        assert tc.current_job() is job
+        assert job.box == {"project": "项目B"}
+        assert job.outline == ["TP-01"]
+        assert job.outline_scope == ["4.1"]
+    finally:
+        tc.end_job(job)
+    assert job.box == {} and job.outline == [] and job.outline_scope == []
