@@ -17,6 +17,7 @@
   python scripts/ci_gate.py --run-id 20261029-210009
   python scripts/ci_gate.py --contract new.json  # 提供本轮契约，启用漂移维
   python scripts/ci_gate.py --json gate.json   # 机器可读结果
+  python scripts/ci_gate.py --mode offline     # 离线：仅依赖内网 runs/result.json 的通过率维标 SKIPPED (offline)
 
 契约漂移维没给 `--contract` 时显式标 SKIP（不算通过也不算失败）：拿基线跟
 自身比永远「无漂移」，那种绿灯是假的。
@@ -210,7 +211,11 @@ def evaluate(snap: dict, cfg: dict) -> dict:
                            if cov is not None else "未采集到断言口径",
                  "threshold": "≥%s" % _pct(cfg["min_judgeable"])})
 
-    if rate.get("skip"):
+    if cfg.get("mode") == "offline":
+        dims.append({"key": "pass_rate", "label": "全量通过率", "ok": True,
+                     "skip": True, "detail": "SKIPPED (offline)",
+                     "threshold": ""})
+    elif rate.get("skip"):
         dims.append({"key": "pass_rate", "label": "全量通过率", "ok": True,
                      "skip": True, "detail": rate.get("note", "已跳过"),
                      "threshold": ""})
@@ -260,7 +265,10 @@ def gather(cfg: dict) -> dict:
         snap["unit"] = collect_unit(cfg)
     gen = collect_generate(cfg)
     snap.update(gen)
-    snap["pass_rate"] = collect_pass_rate(cfg)
+    if cfg.get("mode") == "offline":
+        snap["pass_rate"] = {"skip": True, "note": "SKIPPED (offline)"}
+    else:
+        snap["pass_rate"] = collect_pass_rate(cfg)
     snap["drift"] = collect_drift(cfg)
     return snap
 
@@ -279,6 +287,8 @@ def main(argv: list[str] | None = None, gather_fn=None) -> int:
         cfg["contract_current"] = args[args.index("--contract") + 1]
     if "--no-unit" in args:
         cfg["skip_unit"] = True
+    if "--mode" in args:
+        cfg["mode"] = args[args.index("--mode") + 1]
     if proj:
         cfg["project"] = proj
     if "--print-config" in args:

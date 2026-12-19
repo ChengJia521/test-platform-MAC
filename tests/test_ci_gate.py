@@ -207,3 +207,22 @@ def test_config_file_override(tmp_path):
     assert cfg["min_judgeable"] == cg.DEFAULTS["min_judgeable"]
     repo = cg.load_config()                   # 仓库自带的 ci_gate.json 必须可读
     assert repo["min_passed"] >= 500 and repo["max_violations"] == 0
+
+
+def test_offline_mode_skips_pass_rate_without_hiding_failures():
+    """--mode offline：通过率维显式 SKIP (offline)，不拖累退出码；其余维照常判。"""
+    snap = _snap(pass_rate={"passed": 0, "total": 0, "reject": True})
+    res = cg.evaluate(snap, _cfg(mode="offline"))
+    pr = _dim(res, "pass_rate")
+    assert pr["skip"] is True and pr["ok"] is True
+    assert "SKIPPED (offline)" in pr["detail"]
+    assert res["ok"] is True
+    # 其余维度仍可单独失败，不被离线模式掩盖
+    bad = cg.evaluate(_snap(audit={"violations": 3}, pass_rate={"skip": True}), _cfg(mode="offline"))
+    assert bad["ok"] is False and _dim(bad, "audit")["ok"] is False
+
+
+def test_offline_mode_main_exit_code_zero_even_without_run():
+    snap = _snap(pass_rate={"passed": 0, "total": 0, "reject": True})
+    assert cg.main(["--mode", "offline", "--no-unit"], gather_fn=lambda cfg: snap) == 0
+    assert cg.main(["--mode", "offline", "--no-unit"], gather_fn=lambda cfg: _snap(audit={"violations": 1})) == 1
